@@ -7,7 +7,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, code_of, required_message};
+use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, required_message};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -44,7 +44,12 @@ impl Configurable for ForbiddenPattern {
     fn configured(options: ForbiddenOptions) -> Result<Self, String> {
         let pattern = options.pattern.ok_or("option `pattern` is missing")?.0;
         let message = required_message(options.message)?;
-        Ok(Self { pattern, unless: options.unless.map(|unless| unless.0), comment: options.comment, message })
+        Ok(Self {
+            pattern,
+            unless: options.unless.map(|unless| unless.0),
+            comment: optional_comment(options.comment, "comment")?,
+            message,
+        })
     }
 }
 

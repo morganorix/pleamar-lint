@@ -7,7 +7,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, QUOTED, code_of, required_message};
+use crate::model::rules::{ConfiguredPattern, QUOTED, code_of, optional_comment, required_message};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -70,7 +70,13 @@ impl Configurable for Duplicate {
         if minimum_files < 2 {
             return Err("option `minimum_files` must be 2 or more".to_owned());
         }
-        Ok(Self { pattern, minimum_files, mask_strings: options.mask_strings, comment: options.comment, message })
+        Ok(Self {
+            pattern,
+            minimum_files,
+            mask_strings: options.mask_strings,
+            comment: optional_comment(options.comment, "comment")?,
+            message,
+        })
     }
 }
 

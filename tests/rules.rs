@@ -257,3 +257,41 @@ fn rules_of_one_kind_under_two_names() {
     found.sort();
     assert_eq!(found, [(1, "red", "no red: `red`".to_owned()), (2, "blue", "no blue: `blue`".to_owned())]);
 }
+
+const SAME_VALUE: &str = r#"
+[rules.bar-height]
+kind = "same-value"
+files = ["src/Surfaces.plm", "menu.plm"]
+[rules.bar-height.options]
+message = "bar height differs"
+values = [
+    { file = "src/Surfaces.plm", pattern = 'let BAR_H += *([0-9.]+)' },
+    { file = "menu.plm", pattern = '^\s*reserve: *([0-9.]+)' },
+]
+"#;
+
+/// `(path, line)` of the findings of `bar-height`: `src/Surfaces.plm` declares 40, `menu` is `menu.plm`.
+fn same_values(menu: &'static str) -> Vec<(String, usize)> {
+    let configuration = Configuration::parse(SAME_VALUE).unwrap();
+    let rule = active_rules(&configuration).into_iter().next().unwrap();
+    let sources =
+        [Source { path: "menu.plm", text: menu }, Source { path: "src/Surfaces.plm", text: "let BAR_H = 40\n" }];
+    let mut findings = check_together(&rule, &sources, &configuration.names());
+    findings.sort();
+    findings.into_iter().map(|finding| (finding.path, finding.line)).collect()
+}
+
+#[test]
+fn same_value_faulty_is_found() {
+    assert_eq!(same_values("bar {\n  reserve: 42\n}\n"), [("menu.plm".to_owned(), 2)]);
+}
+
+#[test]
+fn same_value_correct_is_silent() {
+    assert_eq!(same_values("bar {\n  reserve: 40   // reserve: 42 in a comment is ignored\n}\n"), []);
+}
+
+#[test]
+fn same_value_exception_is_silent() {
+    assert_eq!(same_values("  reserve: 42   // pleamar-lint: allow bar-height -- the bar overlaps here\n"), []);
+}

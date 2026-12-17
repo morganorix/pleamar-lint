@@ -168,6 +168,82 @@ options = { pattern = '"[^"]*[àâçéèêëîïôûùÀÂÇÉÈÊËÎÏÔÛÙœ
 files = ["**/*.plm", "**/*.luau", "**/*.sh"]
 exclude = ["tests/Lint/lint.sh"]
 
+# l. 74: géométrie, littéraux de menu.plm = Surfaces (SURF_W, SURF_H, BAR_H)
+[rules.surface-width]
+kind = "same-value"
+files = ["src/View/Component/Surfaces.plm", "menu.plm"]
+[rules.surface-width.options]
+message = "differs from Surfaces.SURF_W"
+values = [
+    { file = "src/View/Component/Surfaces.plm", pattern = 'let SURF_W += *([0-9.]+)' },
+    { file = "menu.plm", pattern = '^\s*size: *([^,\s]+)' },
+]
+
+[rules.surface-height]
+kind = "same-value"
+files = ["src/View/Component/Surfaces.plm", "menu.plm"]
+[rules.surface-height.options]
+message = "differs from Surfaces.SURF_H"
+values = [
+    { file = "src/View/Component/Surfaces.plm", pattern = 'let SURF_H += *([0-9.]+)' },
+    { file = "menu.plm", pattern = '^\s*size: *[^,]*, *([^,\s]+)' },
+]
+
+[rules.bar-height]
+kind = "same-value"
+files = ["src/View/Component/Surfaces.plm", "menu.plm"]
+[rules.bar-height.options]
+message = "differs from Surfaces.BAR_H"
+values = [
+    { file = "src/View/Component/Surfaces.plm", pattern = 'let BAR_H += *([0-9.]+)' },
+    { file = "menu.plm", pattern = 'prop panel_h_s *= *([0-9.]+)' },
+    { file = "menu.plm", pattern = '^\s*reserve: *([0-9.]+)' },
+]
+
+# l. 378: durées, Links.GONE_MS = gone de Motion.Vanish, Links.VANISH_MS = shut
+[rules.vanish-gone]
+kind = "same-value"
+files = ["src/View/Theme/Motion.plm", "src/Core/Support/Links.luau"]
+[rules.vanish-gone.options]
+message = "differs from gone of Motion.Vanish"
+values = [
+    { file = "src/View/Theme/Motion.plm", pattern = 'gone: 1 ~0ms after ([0-9]+)ms' },
+    { file = "src/Core/Support/Links.luau", pattern = 'Links.GONE_MS = ([0-9]+)' },
+]
+
+[rules.vanish-shut]
+kind = "same-value"
+files = ["src/View/Theme/Motion.plm", "src/Core/Support/Links.luau"]
+[rules.vanish-shut.options]
+message = "differs from shut of Motion.Vanish"
+values = [
+    { file = "src/View/Theme/Motion.plm", pattern = 'shut: 1 ~settle after ([0-9]+)ms' },
+    { file = "src/Core/Support/Links.luau", pattern = 'Links.VANISH_MS = ([0-9]+)' },
+]
+
+# l. 500: plafonds, SCREEN_MAX = max du modèle screens_list
+[rules.screen-max]
+kind = "same-value"
+files = ["menu.plm"]
+[rules.screen-max.options]
+message = "differs from the max of model screens_list"
+values = [
+    { file = "menu.plm", pattern = 'model screens_list max ([0-9]+)' },
+    { file = "menu.plm", pattern = 'let SCREEN_MAX = ([0-9]+)' },
+]
+
+# l. 531: durées, chaque *_alive des .plm = gone de Motion.Vanish
+[rules.alive-duration]
+kind = "same-value"
+files = ["**/*.plm"]
+exclude = ["tests/**"]
+[rules.alive-duration.options]
+message = "differs from gone of Motion.Vanish"
+values = [
+    { file = "src/View/Theme/Motion.plm", pattern = 'gone: 1 ~0ms after ([0-9]+)ms' },
+    { file = "**/*.plm", pattern = '[a-z_]+_alive: 0 [^}]*after ([0-9]+)ms' },
+]
+
 # A changed page changes the order of the includes and content_h: menu.plm is checked with it.
 [[scope.links]]
 from = "src/View/Page/*.plm"

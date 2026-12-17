@@ -169,3 +169,32 @@ Correct:
 let PAD = 4
 component Button() { size: 0, 0 }
 ```
+
+## same-value
+
+**Purpose:** one value written in several files (a size, a duration, a maximum) must be the same everywhere. The
+rule compares several files: as soon as one of them is in the scope, it reads them all.
+
+**Options:** `values` (required, two entries or more: `file`, a file pattern, and `pattern`, whose first group is
+the value) and `message` (required). The first value found by the first entry is the one the others must equal; an
+entry that finds no value is itself a finding, on the first line of its file. Comments follow the extension of each
+file (`//`, `--`, `#`), as exceptions do.
+```toml
+[rules.bar-height]
+kind = "same-value"
+files = ["src/View/Component/Surfaces.plm", "menu.plm"]
+[rules.bar-height.options]
+message = "bar height differs"
+values = [
+    { file = "src/View/Component/Surfaces.plm", pattern = 'let BAR_H += *([0-9.]+)' },
+    { file = "menu.plm", pattern = '^\s*reserve: *([0-9.]+)' },
+]
+```
+Faulty (`let BAR_H = 40` in `Surfaces.plm`):
+```
+reserve: 42
+```
+Correct:
+```
+reserve: 40
+```

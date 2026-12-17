@@ -1,0 +1,103 @@
+# Rules of a project
+
+A rule that only one project needs is written in that project, in Rust, as a small crate next to its
+configuration: `<project>/.pleamar-lint/rules/`. Its rules run like those of the program: same table in
+`config.toml`, same one-line output, same exceptions, same cache, same scope.
+
+## How it runs
+
+- When `rules/Cargo.toml` exists next to the configuration file, `pleamar-lint` builds the crate with
+  `nice -n 19 cargo build --release -j 2`, then runs its binary with the same arguments and variables: the output
+  and exit code are those of that binary.
+- The build goes to `<git common folder>/pleamar-lint/<crate>/` of the project (inside `.git`, never
+  tracked); without git, to `<temporary folder>/pleamar-lint/<crate>/`, outside the project. `<crate>` is
+  a fingerprint of the crate path: two worktrees never share a build.
+- The binary must end with exit code 0, 1 or 2; any other end (a panic, a signal) is one line
+  `pleamar-lint: error: project rules: …`, exit code 2.
+- It is built again only when a file of the crate, or `pleamar-lint` itself, changed since the last build: once
+  built, a run costs the same as without project rules.
+- A crate that does not build stops the run: one line `pleamar-lint: error: project rules: build failed: ...`
+  (the first error of cargo), exit code 2.
+- The binary contains the program: a changed crate changes it, so the cache of clean results is not reused and the
+  scope is everything for that run ([scope.md](scope.md)).
+
+## The crate
+
+- `Cargo.toml`: a binary named `pleamar-lint-rules`, a dependency on `pleamar-lint` (by path or version), and an
+  empty `[workspace]` table, so that the crate stands alone.
+- Its `main` gives its kinds to `pleamar_lint::project::main`. A project kind may not have the name of a kind of
+  the program.
+- It uses only `pleamar_lint::project`:
+
+| Item | Use |
+|---|---|
+| `Rule` | `check(text)`: findings of one file; or `several_files` and `check_files(files)` to compare files; `needs_references` and `check_with(text, references)` to judge a file against its `references` |
+| `Configurable` | `Options` (its `[rules.<name>.options]` table, read with `serde`) and `configured(options)`: a missing option is an `Err` with a few words |
+| `Source` | one file given to a rule: `path` (from the project root) and `text` |
+| `LineFinding` | `LineFinding::new(line, message)`, line from 1 |
+| `numbered_lines(text)` | lines of a text, numbered from 1 |
+| `NoOptions` | options of a rule that has none |
+| `kind::<R>(name)`, `Kind` | a kind of rule, for `main` |
+| `main(&[Kind])` | the whole program, with these kinds besides its own |
+
+## Example
+
+`.pleamar-lint/rules/Cargo.toml`:
+```toml
+[package]
+name = "pleamar-lint-rules"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pleamar-lint = { path = "/home/me/pleamar/lint" }
+serde = { version = "1", features = ["derive"] }
+
+[workspace]
+```
+`.pleamar-lint/rules/src/main.rs`:
+```rust
+use pleamar_lint::project::{Configurable, LineFinding, Rule, kind, main as run, numbered_lines};
+use serde::Deserialize;
+use std::process::ExitCode;
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoTodoOptions {
+    word: String,
+}
+
+struct NoTodo {
+    word: String,
+}
+
+impl Configurable for NoTodo {
+    type Options = NoTodoOptions;
+
+    fn configured(options: NoTodoOptions) -> Result<Self, String> {
+        if options.word.is_empty() { Err("option `word` is missing".to_owned()) } else { Ok(Self { word: options.word }) }
+    }
+}
+
+impl Rule for NoTodo {
+    fn check(&self, text: &str) -> Vec<LineFinding> {
+        numbered_lines(text)
+            .filter(|(_, line)| line.contains(&self.word))
+            .map(|(number, _)| LineFinding::new(number, format!("`{}` left in the code", self.word)))
+            .collect()
+    }
+}
+
+fn main() -> ExitCode {
+    run(&[kind::<NoTodo>("no-todo")])
+}
+```
+`.pleamar-lint/config.toml`:
+```toml
+[rules.no-todo]
+files = ["src/**/*.plm"]
+options = { word = "TODO" }
+```
+Faulty: `label: "Hello" // TODO` gives `src/Root.plm:3: no-todo: `TODO` left in the code`. A whole example
+project: `tests/fixtures/project/`.

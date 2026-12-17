@@ -9,3 +9,15 @@ pub mod core;
 pub mod model;
 pub mod service;
 pub mod view;
+
+/// What the rules of a project use, and nothing else (`docs/project-rules.md`): the crate
+/// `<project>/.pleamar-lint/rules/` builds a binary whose `main` calls [`project::main`] with its kinds.
+pub mod project {
+    pub use crate::model::configuration::NoOptions;
+    pub use crate::model::finding::LineFinding;
+    pub use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
+    pub use crate::model::rules::{Kind, kind};
+    pub use crate::program::main;
+}
+
+pub mod program;

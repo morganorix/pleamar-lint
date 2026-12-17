@@ -137,3 +137,16 @@ fn open_output_receives_the_findings() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text(&output.stdout).lines().count(), 2);
 }
+
+#[test]
+fn reference_pattern_without_file_is_one_line_with_exit_code_two() {
+    let configuration = "[rules.springs]\nkind = \"declared-names\"\nfiles = [\"*.plm\"]\nreferences = [\"Motion.plm\"]\n\
+                         options = { uses = '~(\\w+)', declarations = 'spring (\\w+)', message = \"unknown spring\" }\n";
+    let project = Project::new("reference", configuration);
+    project.write("a.plm", "prop a = 0 ~calm\n");
+    let output = project.run(&["--all"]);
+    assert_eq!(output.status.code(), Some(2));
+    let error = text(&output.stderr);
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.contains("rule `springs`: reference pattern `Motion.plm` matches no file"), "{error}");
+}

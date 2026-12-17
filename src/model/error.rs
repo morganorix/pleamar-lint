@@ -23,6 +23,8 @@ pub enum Error {
         /// The system error.
         message: String,
     },
+    /// The crate of the project rules could not be built or run.
+    ProjectRules(String),
 }
 
 impl fmt::Display for Error {
@@ -34,6 +36,7 @@ impl fmt::Display for Error {
             Self::Configuration { path, line: Some(line), message } => {
                 write!(formatter, "{path}:{line}: {}", one_line(message))
             }
+            Self::ProjectRules(message) => write!(formatter, "project rules: {}", one_line(message)),
             Self::Configuration { path, line: None, message } | Self::Read { path, message } => {
                 write!(formatter, "{path}: {}", one_line(message))
             }

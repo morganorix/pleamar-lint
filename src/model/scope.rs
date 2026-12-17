@@ -5,7 +5,7 @@ use crate::core::path::extension;
 use crate::core::pattern::Pattern;
 use crate::core::words::words;
 use crate::model::configuration::Link;
-use crate::model::rules::{ActiveRule, QUOTED, compiled};
+use crate::model::rules::{ActiveRule, QUOTED, code_of, compiled};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -60,7 +60,7 @@ pub fn declared_names(path: &str, text: &str, lines: &BTreeSet<usize>) -> BTreeS
         .lines()
         .map(|line| {
             let unquoted = QUOTED.replace_all(line, "\"\"");
-            unquoted.split_once(comment).map_or(unquoted.as_ref(), |(code, _)| code).to_owned()
+            code_of(&unquoted, Some(comment)).to_owned()
         })
         .collect();
     let mut names = BTreeSet::new();

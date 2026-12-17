@@ -48,8 +48,9 @@ is itself a finding (`exception`).
 ## Configuration
 
 `<project>/.pleamar-lint/config.toml`: which rules run and on which files. A rule absent from it does not run;
-an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`, `duplicate`, `header-comment`)
-give as many named rules as the project declares, each with its own message.
+an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`, `duplicate`, `header-comment`,
+`same-value`) give as many named rules as the project declares, each with its own message. Rules of the project
+itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it changes (`docs/project-rules.md`).
 
 ## More
 

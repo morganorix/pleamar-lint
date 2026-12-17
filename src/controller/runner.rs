@@ -8,7 +8,7 @@ use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::Report;
 use crate::model::rule::Source;
-use crate::model::rules::{ActiveRule, Context, active_rules, check_file, check_together};
+use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::service::cache::{Cache, LastRun};
 use crate::service::files::{is_folder, project_files, read_text, running_program};
@@ -42,6 +42,15 @@ pub enum Outcome {
 /// [`Error::Configuration`] when the configuration is refused; [`Error::Usage`] when `LINT_ADD`
 /// names a file that is not in the project.
 pub fn run(request: &Request) -> Result<Outcome, Error> {
+    run_with(request, &[])
+}
+
+/// Runs `request` with the kinds of rules of the `project` besides those of the program.
+///
+/// # Errors
+///
+/// Those of [`run`].
+pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     if !is_folder(&request.root) {
         return Err(Error::Read { path: request.root.display().to_string(), message: "not a folder".to_owned() });
     }
@@ -51,7 +60,7 @@ pub fn run(request: &Request) -> Result<Outcome, Error> {
         line: None,
         message: no_path(&error),
     })?;
-    let configuration = Configuration::parse(&text).map_err(|error| Error::Configuration {
+    let configuration = Configuration::parse_with_project(&text, project).map_err(|error| Error::Configuration {
         path: configuration_path,
         line: error.line,
         message: error.message,

@@ -144,6 +144,16 @@ fn listed(output: &str) -> BTreeSet<String> {
     output.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect()
 }
 
+/// Data folder shared by every worktree of the repository of `root`.
+///
+/// # Errors
+///
+/// Git missing, or `root` in no repository.
+pub fn common_folder(root: &Path) -> Result<PathBuf, String> {
+    let found = run(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    Ok(PathBuf::from(found.trim_end_matches('\n')))
+}
+
 fn run(root: &Path, arguments: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")

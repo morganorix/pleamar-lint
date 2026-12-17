@@ -1,0 +1,4 @@
+// Root page.
+page Root {
+    label: "Hello"
+}

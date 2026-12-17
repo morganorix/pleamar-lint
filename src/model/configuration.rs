@@ -10,7 +10,7 @@ use std::rc::Rc;
 use toml::de::{DeTable, DeValue, ValueDeserializer};
 
 /// Builds the rule named by its first argument from its `[rules.<name>]` table.
-pub(crate) type Load = fn(&'static str, ValueDeserializer<'_>) -> Result<ConfiguredRule, toml::de::Error>;
+pub type Load = fn(&'static str, ValueDeserializer<'_>) -> Result<ConfiguredRule, toml::de::Error>;
 
 /// Whole configuration file: the rules of its `[rules]` table (a rule absent from it does not run)
 /// and the `[scope]` of the project.
@@ -286,6 +286,29 @@ mod tests {
     fn empty_file_list_is_an_error() {
         let error = Configuration::parse("[rules.luau-global]\nfiles = []\n").err().unwrap();
         assert_eq!(error.message, "rule `luau-global`: `files` is empty");
+    }
+
+    #[test]
+    fn empty_references_are_an_error_for_a_rule_that_needs_them() {
+        let text = "[rules.springs]\nkind = \"declared-names\"\nfiles = [\"*.plm\"]\n\
+                    options = { uses = '~(\\w+)', declarations = 'spring (\\w+)', message = \"unknown\" }\n";
+        let error = Configuration::parse(text).err().unwrap();
+        assert_eq!(error.message, "rule `springs`: `references` is empty");
+    }
+
+    #[test]
+    fn empty_comment_is_an_error() {
+        for kind in ["forbidden-pattern", "duplicate"] {
+            let text = format!(
+                "[rules.x]\nkind = \"{kind}\"\nfiles = [\"*\"]\noptions = {{ pattern = 'a', comment = '', message = 'm' }}\n"
+            );
+            let error = Configuration::parse(&text).err().unwrap();
+            assert!(error.message.contains("rule `x`: option `comment` is empty"), "{kind}: {}", error.message);
+        }
+        let text = "[rules.x]\nkind = \"declared-names\"\nfiles = [\"*\"]\nreferences = [\"r\"]\n\
+                    options = { uses = '(a)', declarations = '(a)', declaration_comment = '', message = 'm' }\n";
+        let error = Configuration::parse(text).err().unwrap();
+        assert!(error.message.contains("option `declaration_comment` is empty"), "{}", error.message);
     }
 
     #[test]

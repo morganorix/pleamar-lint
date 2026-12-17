@@ -3,3 +3,4 @@
 pub mod cache;
 pub mod files;
 pub mod git;
+pub mod project_rules;

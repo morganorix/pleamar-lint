@@ -23,7 +23,8 @@ const LAYERS: [(&str, &[&str]); 5] = [
 ];
 
 /// What `src/` may hold besides the layer folders (hidden files, such as editor swap files, are ignored).
-const ROOT_ENTRIES: [&str; 2] = ["lib.rs", "main.rs"];
+/// `program.rs` joins `controller` and `view`, like `main.rs`, so it stays outside the layers.
+const ROOT_ENTRIES: [&str; 3] = ["lib.rs", "main.rs", "program.rs"];
 
 /// Modules of `std` that reach outside the program, forbidden in `model` (no dependency of the
 /// crate reaches outside: `regex`, `serde`, `sha2` and `toml` only compute).

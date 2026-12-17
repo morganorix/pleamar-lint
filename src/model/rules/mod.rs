@@ -6,13 +6,14 @@ pub mod forbidden_pattern;
 pub mod header_comment;
 pub mod literal_outside_let;
 pub mod luau_global;
+pub mod same_value;
 pub mod whitespace;
 
 use crate::core::pattern::Pattern;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
 use crate::model::finding::{Finding, LineFinding};
-use crate::model::rule::{Rule, Source};
+use crate::model::rule::{Configurable, Rule, Source};
 use regex::Regex;
 use serde::Deserialize;
 use std::rc::Rc;
@@ -26,6 +27,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),
     (literal_outside_let::NAME, ConfiguredRule::load::<literal_outside_let::LiteralOutsideLet>),
     (luau_global::NAME, ConfiguredRule::load::<luau_global::LuauGlobal>),
+    (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
 ];
 
@@ -41,9 +43,40 @@ impl Configuration {
     }
 }
 
+/// A kind of rule: its name (the `kind` setting) and how to build it.
+pub type Kind = (&'static str, Load);
+
+/// The kind `name`, whose rules are built by `R`: how a project adds its own kinds.
+#[must_use]
+pub fn kind<R: Configurable>(name: &'static str) -> Kind {
+    (name, ConfiguredRule::load::<R>)
+}
+
+impl Configuration {
+    /// Reads a configuration from its TOML `text`, with the rules of the program and the kinds
+    /// of the `project`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Configuration::parse`], and a project kind that has the name of a kind of the program.
+    pub fn parse_with_project(text: &str, project: &[Kind]) -> Result<Self, ParseError> {
+        if let Some((name, _)) = project.iter().find(|(name, _)| TABLE.iter().any(|(own, _)| own == name)) {
+            return Err(ParseError { line: None, message: format!("project kind `{name}` is a kind of pleamar-lint") });
+        }
+        let registry: Vec<Kind> = TABLE.iter().chain(project).copied().collect();
+        Self::parse_with(text, &registry)
+    }
+}
+
 /// The `message` option of a rule, refused when empty.
 pub(crate) fn required_message(message: String) -> Result<String, String> {
     if message.is_empty() { Err("option `message` is missing".to_owned()) } else { Ok(message) }
+}
+
+/// The `comment` option of a rule, refused when empty: an empty token would cut every line at
+/// its start and leave the rule silent.
+pub(crate) fn optional_comment(comment: Option<String>, option: &str) -> Result<Option<String>, String> {
+    if comment.as_deref() == Some("") { Err(format!("option `{option}` is empty")) } else { Ok(comment) }
 }
 
 /// Quoted text of a source line, escapes included.
@@ -216,6 +249,13 @@ pub fn check_together(active: &ActiveRule, files: &[Source<'_>], known_rules: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_kind_with_the_name_of_a_kind_of_the_program_is_refused() {
+        let project = [kind::<whitespace::Whitespace>("whitespace")];
+        let error = Configuration::parse_with_project("", &project).err().unwrap();
+        assert_eq!(error.message, "project kind `whitespace` is a kind of pleamar-lint");
+    }
 
     #[test]
     fn absent_or_disabled_rules_do_not_run() {

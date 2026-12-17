@@ -1,0 +1,18 @@
+[package]
+name = "pleamar-lint-rules"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# At the root of the crate: `tests/naming.rs` refuses the folder name `src`.
+[[bin]]
+name = "pleamar-lint-rules"
+path = "main.rs"
+
+[dependencies]
+# Path of the skill (here: this repository); a project gives its own.
+pleamar-lint = { path = "../../../../.." }
+serde = { version = "1", features = ["derive"] }
+
+# A crate of its own, outside any workspace of the project.
+[workspace]

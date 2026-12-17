@@ -1,0 +1,7 @@
+# Example project: one rule of the program and one rule of the project (its crate in rules/).
+[rules.whitespace]
+files = ["**/*.plm"]
+
+[rules.no-todo]
+files = ["src/**/*.plm"]
+options = { word = "TODO" }

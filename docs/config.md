@@ -29,9 +29,23 @@ also = ["menu.plm"]
   read.
   A pattern with a `.` or `..` segment, or a `**` glued to other text (`src/**.plm`), is refused with exit code 2:
   it would silently match nothing.
+- **References.** A rule that judges files against references (`declared-names`) refuses an empty `references`
+  list, and a `references` pattern that matches no file of the project stops the run with exit code 2: either
+  would leave the rule silent. A `comment` option (or `declaration_comment`) may not be empty, for the same reason.
 - **Exception comments** follow the extension (`.plm`: `//`, `.luau`: `--`, `.sh`: `#`). A file without one of
   these extensions whose first line starts with `#!` (such as `bin/run`) takes `#`.
 - **Unknown keys are errors**, at every level (rule name, setting, option): a typo stops the run with exit code 2
   and one line, `pleamar-lint: error: <file>:<line>: unknown field ...`, instead of silencing a rule.
 
-The rules and their options: [rules.md](rules.md).
+- **Old markers of the menu.** `pleamar-lint` reads only its own exception form; the old `lint:` comments of the
+  menu are to be rewritten (the skill does not learn them):
+
+  | Old marker | Exception to write instead |
+  |---|---|
+  | `// lint: colonnes` (a number outside `let`) | `// pleamar-lint: allow literal-outside-let -- column count of the grid` |
+  | `-- lint: texte brut (sigle)` (a text glued by `..`) | `-- pleamar-lint: allow glued-texts -- raw text (an acronym, not translated)` |
+
+  The marker goes on the line of the finding or on the line above; the name is the one of the rule in the
+  configuration (`[rules.glued-texts]`), and the reason after `--` is required.
+
+The rules and their options: [rules.md](rules.md). Rules of the project itself: [project-rules.md](project-rules.md).

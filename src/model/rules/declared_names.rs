@@ -9,7 +9,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, code_of, required_message};
+use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, required_message};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -84,8 +84,8 @@ impl Configurable for DeclaredNames {
             declarations,
             allowed: options.allowed,
             declared: options.declared.unwrap_or(true),
-            comment: options.comment,
-            declaration_comment: options.declaration_comment,
+            comment: optional_comment(options.comment, "comment")?,
+            declaration_comment: optional_comment(options.declaration_comment, "declaration_comment")?,
             message,
         })
     }

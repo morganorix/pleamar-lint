@@ -269,10 +269,6 @@ mod tests {
     struct Comparing;
 
     impl Rule for Comparing {
-        fn name(&self) -> &'static str {
-            "comparing"
-        }
-
         fn several_files(&self) -> bool {
             true
         }
@@ -284,6 +280,7 @@ mod tests {
 
     fn rule(rule: Rc<dyn Rule>, references: &[&str]) -> ActiveRule {
         ActiveRule::new(&ConfiguredRule {
+            name: "comparing",
             enabled: true,
             files: vec!["*.plm".to_owned()],
             exclude: Vec::new(),

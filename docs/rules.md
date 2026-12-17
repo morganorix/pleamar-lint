@@ -70,3 +70,102 @@ local count = 0
 local function run()
 end
 ```
+
+## Generic kinds
+
+The kinds below have no fixed name: a project declares as many rules of each kind as it needs, each under its own
+name and with its own `message`, by giving `kind` ([config.md](config.md)). Patterns use the syntax of the Rust
+`regex` crate (no look-around); write them as TOML literal strings (`'...'`, or `'''...'''` when they hold a `'`).
+`comment`, where given, is the token from which the rest of a line is ignored (`"//"`, `"--"`); without it the
+whole line is read.
+
+## forbidden-pattern
+
+**Purpose:** a pattern that must not appear in the files of the rule. "Only in this file" is the same rule with that
+file in `exclude`; "this layer does not require that one" too.
+
+**Options:** `pattern` and `message` (required), `unless` (a line matching it is correct), `comment`.
+```toml
+[rules.colors]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["src/View/Theme/Tokens.plm"]
+options = { pattern = '#[0-9a-fA-F]{3,8}\b', comment = "//", message = "color outside the tokens" }
+```
+Faulty (in `src/View/Page/Root.plm`):
+```
+box { color: #ff0000 }
+```
+Correct:
+```
+box { color: line }   // #ff0000 in a comment is ignored
+```
+
+## declared-names
+
+**Purpose:** every name a file uses must be declared in the reference files of the rule (`references`, required):
+a spring defined in the theme, a translation key. With `declared = false`, a used name must **not** be declared
+there (a field reserved by a parent class).
+
+**Options:** `uses` and `declarations` (required; the first group of each match is the name), `message`
+(required), `allowed` (names always correct), `declared` (default `true`), `comment` (in the checked files),
+`declaration_comment` (in the references).
+```toml
+[rules.springs]
+kind = "declared-names"
+files = ["**/*.plm"]
+exclude = ["src/View/Theme/Motion.plm"]
+references = ["src/View/Theme/Motion.plm"]
+options = { uses = '~([A-Za-z0-9_(]+)', declarations = '\bspring +([a-z_]+) +=', allowed = ["0ms"], comment = "//", declaration_comment = "//", message = "unknown spring" }
+```
+Faulty (`Motion.plm` defines only `spring glide = 300, 30`):
+```
+prop dp = 0 ~calm
+```
+Correct:
+```
+prop dp = 0 ~glide
+prop gone = 1 ~0ms
+```
+
+## duplicate
+
+**Purpose:** the same text in `minimum_files` files or more: it is to be shared, not copied. Each file holding it
+gets a finding, on the first line where it appears. The rule reads all its files as soon as one is in the scope.
+
+**Options:** `pattern` and `message` (required; the first group of `pattern`, or the whole match, is the compared
+text), `minimum_files` (default 2), `mask_strings` (quoted texts read as `S` before matching), `comment`.
+```toml
+[rules.duplicate-local-function]
+kind = "duplicate"
+files = ["src/**/*.luau"]
+options = { pattern = '^local function ([A-Za-z_][A-Za-z0-9_]*)', comment = "--", message = "local function defined in several files" }
+```
+Faulty (in two files):
+```
+local function quality() end
+```
+Correct: the function in one shared module, required by both.
+
+## header-comment
+
+**Purpose:** a declaration has a comment just above it, which says what it is. Lines matching `skip` may stand
+between the two.
+
+**Options:** `declaration`, `comment` and `message` (required), `skip`.
+```toml
+[rules.component-header]
+kind = "header-comment"
+files = ["src/View/Component/*.plm"]
+options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(let |$)', message = "component without a comment above it" }
+```
+Faulty:
+```
+component Button() { size: 0, 0 }
+```
+Correct:
+```
+// Button of a row: its label and its action.
+let PAD = 4
+component Button() { size: 0, 0 }
+```

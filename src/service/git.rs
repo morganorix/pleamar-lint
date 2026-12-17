@@ -64,9 +64,16 @@ impl Repository {
     }
 
     /// Content of `path` in `base`; `None` when it was not there.
-    #[must_use]
-    pub fn content_in(&self, base: &str, path: &str) -> Option<String> {
-        self.run(&["show", "--end-of-options", &format!("{base}:./{path}")]).ok()
+    ///
+    /// # Errors
+    ///
+    /// Git failing to list `base` or to show a file it holds.
+    pub fn content_in(&self, base: &str, path: &str) -> Result<Option<String>, String> {
+        let listed = self.run(&["ls-tree", "--name-only", "-z", "--end-of-options", base, "--", path])?;
+        if listed.is_empty() {
+            return Ok(None);
+        }
+        self.run(&["show", "--end-of-options", &format!("{base}:./{path}")]).map(Some)
     }
 
     /// Changed line numbers of every file compared line by line with `base`. A file absent
@@ -155,6 +162,25 @@ fn run(root: &Path, arguments: &[&str]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_in_tells_an_absent_file_from_a_failure() {
+        let root = std::env::temp_dir().join(format!("pleamar-lint-git-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.plm"), "let a = 1\n").unwrap();
+        for arguments in [
+            &["init", "--quiet", "--initial-branch=main"][..],
+            &["add", "."],
+            &["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "x"],
+        ] {
+            run(&root, arguments).unwrap();
+        }
+        let repository = Repository::open(&root).unwrap();
+        assert_eq!(repository.content_in("main", "src/a.plm"), Ok(Some("let a = 1\n".to_owned())));
+        assert_eq!(repository.content_in("main", "src/b.plm"), Ok(None));
+        assert!(repository.content_in("no-such-base", "src/a.plm").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn lines_of_each_file_of_a_diff() {

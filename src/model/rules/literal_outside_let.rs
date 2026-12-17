@@ -7,12 +7,12 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{QUOTED, compiled};
+use crate::model::rules::{QUOTED, code_of, compiled};
 use regex::Regex;
 use serde::Deserialize;
 use std::sync::LazyLock;
 
-/// Name of the rule.
+/// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "literal-outside-let";
 
 static DECLARATION: LazyLock<Regex> = LazyLock::new(|| compiled(r"^\s*(let|spring)(\s|$)"));
@@ -51,21 +51,17 @@ impl LiteralOutsideLet {
 impl Configurable for LiteralOutsideLet {
     type Options = LiteralOptions;
 
-    fn configured(options: LiteralOptions) -> Self {
-        Self::new(options.allowed)
+    fn configured(options: LiteralOptions) -> Result<Self, String> {
+        Ok(Self::new(options.allowed))
     }
 }
 
 impl Rule for LiteralOutsideLet {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let mut findings = Vec::new();
         for (number, line) in numbered_lines(text) {
             let unquoted = QUOTED.replace_all(line, "\"\"");
-            let code = unquoted.split_once("//").map_or(unquoted.as_ref(), |(code, _)| code);
+            let code = code_of(&unquoted, Some("//"));
             if DECLARATION.is_match(code) {
                 continue;
             }

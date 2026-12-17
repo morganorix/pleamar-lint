@@ -4,7 +4,7 @@ use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 
-/// Name of the rule.
+/// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "whitespace";
 
 /// See the module documentation.
@@ -14,16 +14,12 @@ pub struct Whitespace;
 impl Configurable for Whitespace {
     type Options = NoOptions;
 
-    fn configured(_: NoOptions) -> Self {
-        Self
+    fn configured(_: NoOptions) -> Result<Self, String> {
+        Ok(Self)
     }
 }
 
 impl Rule for Whitespace {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-
     fn check(&self, text: &str) -> Vec<LineFinding> {
         numbered_lines(text)
             .filter_map(|(number, line)| {

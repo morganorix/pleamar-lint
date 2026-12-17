@@ -84,7 +84,7 @@ fn targeted(
     let mut hunks = repository.changed_lines(&request.base)?;
     for path in changed {
         let numbered = hunks.remove(path);
-        if let Some(text) = repository.content_in(&request.base, path) {
+        if let Some(text) = repository.content_in(&request.base, path)? {
             let old = numbered.as_ref().map_or_else(|| every_line(&text), |(old, _)| old.clone());
             sought.add(path, &text, &old);
         }

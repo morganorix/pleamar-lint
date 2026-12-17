@@ -3,19 +3,44 @@
 use crate::model::finding::LineFinding;
 use serde::de::DeserializeOwned;
 
-/// A check applied to the text of one file.
-pub trait Rule {
-    /// Name of the rule, as written in the configuration and in exceptions (`whitespace`).
-    fn name(&self) -> &'static str;
+/// One file given to a rule: its path, relative to the project root, and its whole content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source<'text> {
+    /// Path relative to the project root, with `/` separators.
+    pub path: &'text str,
+    /// Whole content of the file.
+    pub text: &'text str,
+}
 
+/// A check applied to the text of one file, or to several files read together.
+pub trait Rule {
     /// Whether the rule compares several files: it then reads all of them as soon as one is in
-    /// the scope, and its results are never cached.
+    /// the scope, its results come from [`Rule::check_files`] and are never cached.
     fn several_files(&self) -> bool {
+        false
+    }
+
+    /// Whether the rule judges files against its `references`: without them it would be silent.
+    fn needs_references(&self) -> bool {
         false
     }
 
     /// Findings of `text`, the whole content of one file.
     fn check(&self, text: &str) -> Vec<LineFinding>;
+
+    /// Findings of `text` judged against the `references` of the rule (its `references`
+    /// setting). By default the references are not needed.
+    fn check_with(&self, text: &str, references: &[Source<'_>]) -> Vec<LineFinding> {
+        let _ = references;
+        self.check(text)
+    }
+
+    /// Findings of the `files` read together, each with the index of its file in `files`.
+    /// Only for a rule whose [`Rule::several_files`] is true; by default none.
+    fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
+        let _ = files;
+        Vec::new()
+    }
 }
 
 /// A rule the configuration can build.
@@ -24,7 +49,11 @@ pub trait Configurable: Rule + Sized + 'static {
     type Options: Default + DeserializeOwned;
 
     /// The rule with these options.
-    fn configured(options: Self::Options) -> Self;
+    ///
+    /// # Errors
+    ///
+    /// Options that would leave the rule silent (a required option missing), in a few words.
+    fn configured(options: Self::Options) -> Result<Self, String>;
 }
 
 /// Lines of `text`, numbered from 1. A final line break does not add an empty line;

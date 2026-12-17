@@ -7,7 +7,8 @@ use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::Report;
-use crate::model::rules::{ActiveRule, active_rules, check_file};
+use crate::model::rule::Source;
+use crate::model::rules::{ActiveRule, Context, active_rules, check_file, check_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::service::cache::{Cache, LastRun};
 use crate::service::files::{is_folder, project_files, read_text, running_program};
@@ -84,7 +85,7 @@ pub fn run(request: &Request) -> Result<Outcome, Error> {
         let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
         // A malformed exception is found by reading with any rule: keep them all then.
         if !failed.contains(exception::RULE) {
-            rules.retain(|rule| failed.contains(rule.rule().name()));
+            rules.retain(|rule| failed.contains(rule.name()));
         }
         // The files that failed are checked again, even outside the scope.
         if let (Some(scope), Summary::Targeted { added, .. }) = (&mut decision.scope, &mut decision.summary) {
@@ -100,6 +101,7 @@ pub fn run(request: &Request) -> Result<Outcome, Error> {
         request,
         &project,
         &rules,
+        &configuration.names(),
         decision.scope.as_ref(),
         usable.map(|cache| (cache, &current)),
         retried.is_none(),
@@ -128,6 +130,7 @@ fn check(
     request: &Request,
     project: &[String],
     rules: &[ActiveRule],
+    known_rules: &[&str],
     scope: Option<&Scope>,
     cache: Option<(&Cache, &LastRun)>,
     every_rule: bool,
@@ -138,12 +141,32 @@ fn check(
             files.entry(path).or_default().push(rule.clone());
         }
     }
-    let mut references: BTreeMap<&str, String> = BTreeMap::new();
-    if cache.is_some() {
-        for path in project.iter().filter(|path| rules.iter().any(|rule| rule.refers_to(path))) {
-            references.insert(path, fingerprint(read_text(&request.root.join(path))?.as_bytes()));
-        }
+    // Reference files, read once: their texts for the rules, their fingerprints for the cache.
+    // Looked for in the whole project, even when only some files are checked.
+    let whole_project = match request.selection {
+        Selection::Files(_) if rules.iter().any(ActiveRule::has_references) => Some(project_files(&request.root)?),
+        _ => None,
+    };
+    let candidates = whole_project.as_deref().unwrap_or(project);
+    if let Some((rule, pattern)) =
+        rules.iter().find_map(|rule| rule.unmatched_reference(candidates).map(|pattern| (rule, pattern)))
+    {
+        return Err(Error::Configuration {
+            path: request.configuration.display().to_string(),
+            line: None,
+            message: format!("rule `{}`: reference pattern `{pattern}` matches no file", rule.name()),
+        });
     }
+    let mut reference_texts: BTreeMap<&str, String> = BTreeMap::new();
+    for path in candidates.iter().filter(|path| rules.iter().any(|rule| rule.refers_to(path))) {
+        reference_texts.insert(path, read_text(&request.root.join(path))?);
+    }
+    let references: BTreeMap<&str, String> =
+        reference_texts.iter().map(|(&path, text)| (path, fingerprint(text.as_bytes()))).collect();
+    let sources: Vec<Source<'_>> = reference_texts.iter().map(|(&path, text)| Source { path, text }).collect();
+    let context = Context { known_rules, references: &sources };
+    // Texts of the files read by a rule comparing several files, checked together at the end.
+    let mut together: BTreeMap<&str, String> = BTreeMap::new();
     let mut report = Report { rule_count: rules.len(), ..Report::default() };
     for (relative_path, mut file_rules) in files {
         let text = read_text(&request.root.join(relative_path))?;
@@ -153,7 +176,7 @@ fn check(
             parts.push(fingerprint(text.as_bytes()));
             // Clean only for the rules that judged it: in another scope, others may read it.
             parts.extend(
-                file_rules.iter().filter(|rule| !rule.rule().several_files()).map(|rule| rule.rule().name().to_owned()),
+                file_rules.iter().filter(|rule| !rule.rule().several_files()).map(|rule| rule.name().to_owned()),
             );
             for (path, content) in &references {
                 if file_rules.iter().any(|rule| rule.refers_to(path)) {
@@ -169,16 +192,23 @@ fn check(
                 continue;
             }
         }
-        let findings = check_file(relative_path, &text, &file_rules);
+        let findings = check_file(relative_path, &text, &file_rules, context);
         // A run of the failed rules only says nothing of the others.
         if let Some((cache, key)) = key.filter(|_| every_rule && !known_clean) {
-            let comparing =
-                |name| file_rules.iter().any(|rule| rule.rule().name() == name && rule.rule().several_files());
-            if findings.iter().all(|finding| comparing(finding.rule)) {
+            // `check_file` leaves the rules comparing several files out: their findings come later.
+            if findings.is_empty() {
                 cache.remember_clean(&key);
             }
         }
         report.findings.extend(findings);
+        if file_rules.iter().any(|rule| rule.rule().several_files()) {
+            together.insert(relative_path, text);
+        }
+    }
+    for rule in rules.iter().filter(|rule| rule.rule().several_files()) {
+        let files: Vec<Source<'_>> =
+            together.iter().filter(|(path, _)| rule.reads(path)).map(|(&path, text)| Source { path, text }).collect();
+        report.findings.extend(check_together(rule, &files, known_rules));
     }
     report.findings.sort();
     Ok(report)

@@ -1,18 +1,172 @@
-# The three rules with the paths of the menu (~/pleamar/menu), taken from tests/Lint/lint.sh.
+# The generic rules of the menu (~/pleamar/menu), taken from tests/Lint/lint.sh (line of each rule
+# given above it). The rules proper to the menu are not here (lot 3).
+# $plm in lint.sh: every .plm outside tests/; $luau: every .luau of src/ but src/Core/Host.luau, and menu.luau.
 
-# lint.sh l. 571: grep -rnP '\t| +$' --include='*.plm' --include='*.luau' --include='*.sh' . | grep -v '^./tests/Lint/lint.sh'
-[rules.whitespace]
-files = ["**/*.plm", "**/*.luau", "**/*.sh"]
-exclude = ["tests/Lint/lint.sh"]
+# l. 29: couleurs
+[rules.colors]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**", "src/View/Theme/Tokens.plm"]
+options = { pattern = '#[0-9a-fA-F]{3,8}\b', comment = "//", message = "color outside src/View/Theme/Tokens.plm" }
 
-# lint.sh l. 57-66: $V/Component/*.plm $V/Widget/*.plm $V/Page/*.plm $V/Layout/*.plm, V=src/View
+# l. 32: police
+[rules.font-family]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**"]
+options = { pattern = 'family:', unless = 'family: (Theme\.(font|icon_font)|ty_fam)\b', comment = "//", message = "family: Theme.font, Theme.icon_font or ty_fam" }
+
+# l. 46: paramètres ty_
+[rules.type-parameters]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**", "src/View/Theme/Type.plm"]
+options = { pattern = '\bty_[a-z_]+: *(text|number|color|bool)\b', comment = "//", message = "ty_ parameter outside src/View/Theme/Type.plm" }
+
+# l. 50: typo et formes
+[rules.token-families]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**", "src/View/Theme/**"]
+options = { pattern = '\bweight: *[a-z]|\bsize: *(w_|r_)[a-z]+ *(;|\}|$)|\bcorner: *(fs_|ic_|w_)', unless = 'weight: *(w_[a-z]+|wt) *(;|\}|$)', comment = "//", message = "size: fs_*/ic_*, weight: w_*, corner: r_*" }
+
+# l. 57: littéraux
 [rules.literal-outside-let]
 files = ["src/View/Component/*.plm", "src/View/Widget/*.plm", "src/View/Page/*.plm", "src/View/Layout/*.plm"]
 options = { allowed = ["0", "1", "2", "0.5"] }
 
-# lint.sh l. 230 and 241: every .luau of src/ (Host.luau included) and menu.luau
+# l. 98: glyphes (lint.sh reads comments too)
+[rules.glyphs]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**", "src/View/Theme/Icons.plm"]
+options = { pattern = '[\x{E000}-\x{F8FF}\x{F0000}-\x{FFFFD}]', message = "Nerd Font glyph outside src/View/Theme/Icons.plm" }
+
+# l. 102-106: ressorts
+[rules.springs]
+kind = "declared-names"
+files = ["**/*.plm"]
+exclude = ["tests/**", "src/View/Theme/Motion.plm"]
+references = ["src/View/Theme/Motion.plm"]
+options = { uses = '~([A-Za-z0-9_(]+)', declarations = '\bspring +([a-z_]+) +=', allowed = ["0ms"], comment = "//", declaration_comment = "//", message = "spring not defined in src/View/Theme/Motion.plm" }
+
+# l. 145: effets
+[rules.effects]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**", "src/View/Theme/Motion.plm"]
+options = { pattern = '^\s*(particles|clip path)\b', comment = "//", message = "effect outside src/View/Theme/Motion.plm" }
+
+# l. 161: en-tête (through tests/Lint/catalog.sh)
+[rules.component-header]
+kind = "header-comment"
+files = ["src/View/Theme/*.plm", "src/View/Component/*.plm", "src/View/Widget/*.plm"]
+options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(let |$)', message = "component without a comment above it" }
+
+# l. 230-236: globales pleamar
+[rules.engine-globals]
+kind = "forbidden-pattern"
+files = ["src/**/*.luau", "menu.luau"]
+exclude = ["src/Core/Host.luau"]
+options = { pattern = '''(^|[^.:A-Za-z0-9_"])((sys|fact|text|model)[.:\[]|(on|after|every|cancel|log)\(|os\.(time|date)|_G\b)''', comment = "--", message = "engine global outside src/Core/Host.luau" }
+
+# l. 238: pas de self.host
+[rules.controller-host]
+kind = "forbidden-pattern"
+files = ["src/Controller/*.luau"]
+options = { pattern = '\bhost\.', comment = "--", message = "the host only through the methods of Feature" }
+
+# l. 241: variable globale
 [rules.luau-global]
 files = ["src/**/*.luau", "menu.luau"]
+
+# l. 246: classes sœurs
+[rules.sibling-controllers]
+kind = "forbidden-pattern"
+files = ["src/Controller/*.luau"]
+options = { pattern = '''require[ (]*["'`]([./]*/)?src/Controller/''', comment = "--", message = "a controller requires no other controller" }
+
+# l. 249: appels de service
+[rules.service-calls]
+kind = "forbidden-pattern"
+files = ["src/Controller/*.luau"]
+options = { pattern = '(^|[^A-Za-z0-9_])(self|Feature)[:.](call|ask)\b', comment = "--", message = "self:try_call / self:try_ask in a controller" }
+
+# l. 252: messages
+[rules.notify-send]
+kind = "forbidden-pattern"
+files = ["src/**/*.luau"]
+exclude = ["src/Core/Notices.luau"]
+options = { pattern = 'notify-send', comment = "--", message = "notify-send outside src/Core/Notices.luau" }
+
+# l. 258: instruction copiée
+[rules.copied-instruction]
+kind = "duplicate"
+files = ["src/Controller/*.luau"]
+options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = true, comment = "--", message = "instruction copied into controllers (a method of src/Core/)" }
+
+# l. 274: textes collés
+[rules.glued-texts]
+kind = "forbidden-pattern"
+files = ["src/**/*.luau", "menu.luau"]
+options = { pattern = '("[^"]*( :|: |[A-Za-z] )[^"]*"[ \t]*\.\.|\.\.[ \t]*"[^"]*( :|: |[A-Za-z] )[^"]*")', unless = '(log|error|assert)\(', comment = "--", message = "text glued by .. (a tr(\"{…}\") template)" }
+
+# l. 283: champs de Feature
+[rules.feature-fields]
+kind = "declared-names"
+files = ["src/Controller/*.luau", "src/Core/LinkFeature.luau"]
+references = ["src/Core/Feature.luau"]
+options = { uses = 'self\.(_[A-Za-z0-9_]+)', declarations = 'self\.(_[A-Za-z0-9_]+)\s*=', declared = false, comment = "--", declaration_comment = "--", message = "field of src/Core/Feature.luau reused" }
+
+# l. 293: fonction locale définie dans deux fichiers
+[rules.duplicate-local-function]
+kind = "duplicate"
+files = ["src/Controller/**/*.luau", "src/Core/**/*.luau", "src/Service/**/*.luau"]
+options = { pattern = '^local function ([A-Za-z_][A-Za-z0-9_]*)', comment = "--", message = "local function defined in several files (src/Core/Support/)" }
+
+# l. 299: src/Core/Support/ ne requiert pas Feature
+[rules.support-layer]
+kind = "forbidden-pattern"
+files = ["src/Core/Support/*.luau"]
+options = { pattern = '''require[ (]*["'`]([./]*/)?src/Core/Feature["'`]''', comment = "--", message = "src/Core/Support/ requires no src/Core/Feature" }
+
+# l. 304: src/Core/ ne requiert ni Service ni Controller
+[rules.core-layer]
+kind = "forbidden-pattern"
+files = ["src/Core/**/*.luau"]
+options = { pattern = '''require[ (]*["'`]([./]*/)?src/(Service|Controller)/''', comment = "--", message = "src/Core/ requires neither src/Service/ nor src/Controller/" }
+
+# l. 309: classes de base
+[rules.base-classes-layer]
+kind = "forbidden-pattern"
+files = ["src/Core/*.luau"]
+options = { pattern = '''require[ (]*["'`]([./]*/)?src/Model/''', comment = "--", message = "a base class requires no src/Model/" }
+
+# l. 312: src/Service/ ne requiert pas Feature
+[rules.service-layer]
+kind = "forbidden-pattern"
+files = ["src/Service/*.luau"]
+options = { pattern = '''require[ (]*["'`]([./]*/)?src/Core/Feature["'`]''', comment = "--", message = "src/Service/ requires no src/Core/Feature" }
+
+# l. 359-362: clés de tr( et message(
+[rules.translation-keys]
+kind = "declared-names"
+files = ["src/**/*.luau", "menu.luau"]
+exclude = ["src/Core/Host.luau"]
+references = ["translations/fr.plm"]
+options = { uses = '(?:^|[^A-Za-z0-9_])(?:tr|message)\("([^"]*)"', declarations = '^\s*"(.*)" = ".*"\s*$', comment = "--", message = "key absent from translations/fr.plm" }
+
+# l. 366: textes source en anglais
+[rules.english-source]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["tests/**", "translations/**"]
+options = { pattern = '"[^"]*[àâçéèêëîïôûùÀÂÇÉÈÊËÎÏÔÛÙœŒ][^"]*"', comment = "//", message = "accented text outside translations/ (source in English)" }
+
+# l. 571: tabulation et espaces de fin
+[rules.whitespace]
+files = ["**/*.plm", "**/*.luau", "**/*.sh"]
+exclude = ["tests/Lint/lint.sh"]
 
 # A changed page changes the order of the includes and content_h: menu.plm is checked with it.
 [[scope.links]]

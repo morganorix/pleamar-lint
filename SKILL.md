@@ -48,7 +48,8 @@ is itself a finding (`exception`).
 ## Configuration
 
 `<project>/.pleamar-lint/config.toml`: which rules run and on which files. A rule absent from it does not run;
-an unknown key is an error.
+an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`, `duplicate`, `header-comment`)
+give as many named rules as the project declares, each with its own message.
 
 ## More
 

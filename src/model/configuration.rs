@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use toml::de::{DeTable, DeValue, ValueDeserializer};
 
-/// Builds a rule from its `[rules.<name>]` table.
-pub(crate) type Load = fn(ValueDeserializer<'_>) -> Result<ConfiguredRule, toml::de::Error>;
+/// Builds the rule named by its first argument from its `[rules.<name>]` table.
+pub(crate) type Load = fn(&'static str, ValueDeserializer<'_>) -> Result<ConfiguredRule, toml::de::Error>;
 
 /// Whole configuration file: the rules of its `[rules]` table (a rule absent from it does not run)
 /// and the `[scope]` of the project.
@@ -23,6 +23,8 @@ pub struct Configuration {
 /// One `[rules.<name>]` table, with its rule built from its options.
 #[derive(Clone)]
 pub struct ConfiguredRule {
+    /// Name of the rule: the key of its table, written in findings and exceptions.
+    pub name: &'static str,
     /// Whether the rule runs.
     pub enabled: bool,
     /// Patterns of the files the rule reads.
@@ -41,14 +43,17 @@ impl ConfiguredRule {
     /// # Errors
     ///
     /// A wrong type or an unknown key.
-    pub fn load<R: Configurable>(value: ValueDeserializer<'_>) -> Result<Self, toml::de::Error> {
+    pub fn load<R: Configurable>(name: &'static str, value: ValueDeserializer<'_>) -> Result<Self, toml::de::Error> {
         let settings = RuleSettings::<R::Options>::deserialize(value)?;
         Ok(Self {
+            name,
             enabled: settings.enabled,
             files: settings.files,
             exclude: settings.exclude,
             references: settings.references,
-            rule: Rc::new(R::configured(settings.options)),
+            rule: Rc::new(R::configured(settings.options).map_err(|message| {
+                <toml::de::Error as serde::de::Error>::custom(format!("rule `{name}`: {message}"))
+            })?),
         })
     }
 }
@@ -57,6 +62,10 @@ impl ConfiguredRule {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleSettings<T> {
+    /// Kind of the rule (`forbidden-pattern`); default: the name of the rule. Read before the
+    /// other settings, to choose how to build the rule.
+    #[serde(default)]
+    pub kind: Option<String>,
     /// Whether the rule runs (default: yes).
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
@@ -137,15 +146,31 @@ impl Configuration {
                 return Err(ParseError { line: Some(line), message: "`rules` must be a table".to_owned() });
             };
             for (key, value) in rules {
-                let Some(&(name, load)) = registry.iter().find(|&&(name, _)| name == key.get_ref()) else {
-                    return Err(unknown_field(line_of(text, key.span().start), key.get_ref(), &names(registry)));
+                let key_line = line_of(text, key.span().start);
+                let kind = kind_of(&value).unwrap_or(key.get_ref());
+                let Some(&(kind_name, load)) = registry.iter().find(|&&(name, _)| name == kind) else {
+                    let what = if kind == key.get_ref() { "field" } else { "kind" };
+                    return Err(unknown(key_line, what, kind, &names(registry)));
                 };
-                let configured = load(ValueDeserializer::from(value)).map_err(refused)?;
+                let name = rule_name(key.get_ref(), kind_name)
+                    .map_err(|message| ParseError { line: Some(key_line), message })?;
+                let configured = load(name, ValueDeserializer::from(value)).map_err(refused)?;
                 validate(name, &configured)?;
                 configuration.rules.insert(name, configured);
             }
         }
         Ok(configuration)
+    }
+
+    /// Every configured rule, enabled or not, by name.
+    pub fn rules(&self) -> impl Iterator<Item = &ConfiguredRule> {
+        self.rules.values()
+    }
+
+    /// Names of every configured rule: the names an exception may give.
+    #[must_use]
+    pub fn names(&self) -> Vec<&'static str> {
+        self.rules.keys().copied().collect()
     }
 
     /// The configured rule `name`, enabled or not.
@@ -159,6 +184,30 @@ impl Configuration {
     pub fn links(&self) -> &[Link] {
         &self.links
     }
+}
+
+/// The `kind` setting of a rule table, when it is a string.
+fn kind_of<'text>(value: &'text toml::Spanned<DeValue<'_>>) -> Option<&'text str> {
+    let DeValue::Table(table) = value.get_ref() else { return None };
+    table.iter().find(|(key, _)| key.get_ref() == "kind").and_then(|(_, value)| match value.get_ref() {
+        DeValue::String(kind) => Some(kind.as_ref()),
+        _ => None,
+    })
+}
+
+/// Name of the rule of the table `key`, of the kind `kind_name`.
+fn rule_name(key: &str, kind_name: &'static str) -> Result<&'static str, String> {
+    if key == kind_name {
+        return Ok(kind_name);
+    }
+    let well_formed = key.starts_with(|letter: char| letter.is_ascii_lowercase())
+        && key.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-');
+    if !well_formed || key == crate::model::exception::RULE {
+        return Err(format!("rule name `{key}`: lower-case letters, digits and `-`, not `exception`"));
+    }
+    // The configuration is read once per run and its rule names live until the end of it:
+    // leaking them gives the `&'static str` that findings carry, without a copy per finding.
+    Ok(String::leak(key.to_owned()))
 }
 
 fn names(registry: &[(&'static str, Load)]) -> Vec<&'static str> {
@@ -175,8 +224,12 @@ fn validated_links(links: Vec<Link>) -> Result<Vec<Link>, ParseError> {
 }
 
 fn unknown_field(line: usize, found: &str, expected: &[&str]) -> ParseError {
+    unknown(line, "field", found, expected)
+}
+
+fn unknown(line: usize, what: &str, found: &str, expected: &[&str]) -> ParseError {
     let expected = expected.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
-    ParseError { line: Some(line), message: format!("unknown field `{found}`, expected one of {expected}") }
+    ParseError { line: Some(line), message: format!("unknown {what} `{found}`, expected one of {expected}") }
 }
 
 /// Refuses settings that would leave the rule `name` silent.
@@ -184,6 +237,9 @@ fn validate(name: &str, configured: &ConfiguredRule) -> Result<(), ParseError> {
     let refused = |what: String| ParseError { line: None, message: format!("rule `{name}`: {what}") };
     if configured.files.is_empty() {
         return Err(refused("`files` is empty".to_owned()));
+    }
+    if configured.rule.needs_references() && configured.references.is_empty() {
+        return Err(refused("`references` is empty".to_owned()));
     }
     let mut patterns = configured.files.iter().chain(&configured.exclude).chain(&configured.references);
     match patterns.find_map(|text| Pattern::fault(text).map(|fault| (text, fault))) {
@@ -195,4 +251,99 @@ fn validate(name: &str, configured: &ConfiguredRule) -> Result<(), ParseError> {
 /// Line (from 1) of the byte `offset` in `text`.
 fn line_of(text: &str, offset: usize) -> usize {
     text.as_bytes().iter().take(offset).filter(|&&byte| byte == b'\n').count() + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_settings_are_read() {
+        let text = "[rules.literal-outside-let]\nfiles = [\"src/**/*.plm\"]\noptions = { allowed = [\"0\"] }\n";
+        let configuration = Configuration::parse(text).unwrap();
+        let settings = configuration.rule("literal-outside-let").unwrap();
+        assert!(settings.enabled);
+        assert_eq!(settings.files, ["src/**/*.plm"]);
+        assert_eq!(settings.rule.check("a: 0\n"), []);
+        assert_eq!(settings.rule.check("a: 3\n").len(), 1);
+        assert!(configuration.rule("whitespace").is_none());
+    }
+
+    #[test]
+    fn unknown_key_is_an_error_with_its_line() {
+        let error = Configuration::parse("[rules.whitespace]\nfiles = [\"*\"]\nfile = [\"x\"]\n").err().unwrap();
+        assert_eq!(error.line, Some(3));
+        assert!(error.message.contains("unknown field `file`"), "{}", error.message);
+    }
+
+    #[test]
+    fn unknown_rule_is_an_error() {
+        let error = Configuration::parse("[rules.whitespaces]\nfiles = [\"*\"]\n").err().unwrap();
+        assert!(error.message.contains("unknown field `whitespaces`"), "{}", error.message);
+    }
+
+    #[test]
+    fn empty_file_list_is_an_error() {
+        let error = Configuration::parse("[rules.luau-global]\nfiles = []\n").err().unwrap();
+        assert_eq!(error.message, "rule `luau-global`: `files` is empty");
+    }
+
+    #[test]
+    fn dot_segment_or_glued_double_star_is_refused() {
+        for pattern in ["./src/**/*.plm", "src/../a.plm", "src/**.plm", "src**/a.plm"] {
+            for settings in [format!("files = [\"{pattern}\"]"), format!("files = [\"*\"]\nexclude = [\"{pattern}\"]")]
+            {
+                let error = Configuration::parse(&format!("[rules.whitespace]\n{settings}\n")).err().unwrap();
+                assert!(
+                    error.message.starts_with(&format!("rule `whitespace`: pattern `{pattern}`: ")),
+                    "{}",
+                    error.message
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn well_formed_patterns_are_accepted() {
+        let text = "[rules.whitespace]\nfiles = [\"src/**/*.plm\", \"**/.hidden\", \"a*/..b\", \"*\"]\n";
+        assert!(Configuration::parse(text).is_ok());
+    }
+
+    #[test]
+    fn kind_gives_a_free_name() {
+        let text = "[rules.colors]\nkind = \"forbidden-pattern\"\nfiles = [\"*.plm\"]\noptions = { pattern = '#', message = \"m\" }\n";
+        let configuration = Configuration::parse(text).unwrap();
+        assert_eq!(configuration.names(), ["colors"]);
+        assert_eq!(configuration.rule("colors").unwrap().name, "colors");
+    }
+
+    #[test]
+    fn unknown_kind_is_an_error_with_its_line() {
+        let error = Configuration::parse("\n[rules.colors]\nkind = \"forbiden\"\nfiles = [\"*\"]\n").err().unwrap();
+        assert_eq!(error.line, Some(2));
+        assert!(error.message.starts_with("unknown kind `forbiden`, expected one of"), "{}", error.message);
+    }
+
+    #[test]
+    fn malformed_name_is_an_error() {
+        for name in ["Colors", "\"my colors\"", "exception"] {
+            let text = format!("[rules.{name}]\nkind = \"whitespace\"\nfiles = [\"*\"]\n");
+            let error = Configuration::parse(&text).err().unwrap();
+            assert!(error.message.starts_with("rule name `"), "{name}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn missing_required_option_is_an_error() {
+        let text = "[rules.colors]\nkind = \"forbidden-pattern\"\nfiles = [\"*\"]\noptions = { message = \"m\" }\n";
+        let error = Configuration::parse(text).err().unwrap();
+        assert_eq!(error.message, "rule `colors`: option `pattern` is missing");
+    }
+
+    #[test]
+    fn malformed_pattern_option_is_an_error() {
+        let text = "[rules.colors]\nkind = \"forbidden-pattern\"\nfiles = [\"*\"]\noptions = { pattern = '(', message = \"m\" }\n";
+        let error = Configuration::parse(text).err().unwrap();
+        assert!(error.message.starts_with("pattern `(`: "), "{}", error.message);
+    }
 }

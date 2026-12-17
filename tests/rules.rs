@@ -3,7 +3,10 @@
 
 use pleamar_lint::model::configuration::Configuration;
 use pleamar_lint::model::finding::Finding;
-use pleamar_lint::model::rules::{ActiveRule, active_rules, check_file};
+use pleamar_lint::model::rule::Source;
+use pleamar_lint::model::rules::{ActiveRule, Context, active_rules, check_file, check_together};
+
+const NAMES: [&str; 3] = ["whitespace", "literal-outside-let", "luau-global"];
 
 const CONFIGURATION: &str = r#"
 [rules.whitespace]
@@ -23,7 +26,7 @@ fn rules() -> Vec<ActiveRule> {
 
 /// `(line, rule)` of every finding of `text` read as the file `path`.
 fn found(path: &str, text: &str) -> Vec<(usize, &'static str)> {
-    let mut findings: Vec<Finding> = check_file(path, text, &rules());
+    let mut findings: Vec<Finding> = check_file(path, text, &rules(), Context { known_rules: &NAMES, references: &[] });
     findings.sort();
     findings.into_iter().map(|finding| (finding.line, finding.rule)).collect()
 }
@@ -96,10 +99,15 @@ fn rule_reads_only_its_files() {
 /// `(line, rule)` of the findings of an extension-less script read by `whitespace`.
 fn found_in_script(text: &str) -> Vec<(usize, &'static str)> {
     let configuration = Configuration::parse("[rules.whitespace]\nfiles = [\"bin/*\"]\n").unwrap();
-    check_file("bin/run", text, &active_rules(&configuration))
-        .into_iter()
-        .map(|finding| (finding.line, finding.rule))
-        .collect()
+    check_file(
+        "bin/run",
+        text,
+        &active_rules(&configuration),
+        Context { known_rules: &["whitespace"], references: &[] },
+    )
+    .into_iter()
+    .map(|finding| (finding.line, finding.rule))
+    .collect()
 }
 
 #[test]
@@ -112,4 +120,140 @@ fn shebang_script_exception_is_silent() {
 fn script_without_shebang_has_no_exception() {
     let text = "true\n# pleamar-lint: allow whitespace -- alignment\n\techo a\n";
     assert_eq!(found_in_script(text), [(3, "whitespace")]);
+}
+
+/// Rules of each generic kind, under free names, as a project declares them.
+const GENERIC: &str = r#"
+[rules.colors]
+kind = "forbidden-pattern"
+files = ["**/*.plm"]
+exclude = ["src/Tokens.plm"]
+options = { pattern = '#[0-9a-fA-F]{3,8}\b', comment = "//", message = "color outside the tokens" }
+
+[rules.springs]
+kind = "declared-names"
+files = ["src/**/*.plm"]
+exclude = ["src/Motion.plm"]
+references = ["src/Motion.plm"]
+options = { uses = '~([a-z_]+)', declarations = '\bspring +([a-z_]+) +=', comment = "//", message = "unknown spring" }
+
+[rules.local-function]
+kind = "duplicate"
+files = ["src/**/*.luau"]
+options = { pattern = '^local function ([A-Za-z_][A-Za-z0-9_]*)', comment = "--", message = "local function copied" }
+
+[rules.component-header]
+kind = "header-comment"
+files = ["src/**/*.plm"]
+options = { declaration = '^\s*component ', comment = '^\s*// ', message = "component without a comment" }
+"#;
+
+const MOTION: &str = "spring glide = 300, 30\n";
+
+/// `(line, rule)` of the findings of one file read by the generic rules, `src/Motion.plm` as reference.
+fn generic_found(path: &str, text: &str) -> Vec<(usize, &'static str)> {
+    let configuration = Configuration::parse(GENERIC).unwrap();
+    let references = [Source { path: "src/Motion.plm", text: MOTION }];
+    let context = Context { known_rules: &configuration.names(), references: &references };
+    let mut findings = check_file(path, text, &active_rules(&configuration), context);
+    findings.sort();
+    findings.into_iter().map(|finding| (finding.line, finding.rule)).collect()
+}
+
+/// `(path, line)` of the findings of `local-function` on files read together.
+fn duplicates(files: &[(&'static str, &'static str)]) -> Vec<(String, usize)> {
+    let configuration = Configuration::parse(GENERIC).unwrap();
+    let rule = active_rules(&configuration).into_iter().find(|rule| rule.name() == "local-function").unwrap();
+    let sources: Vec<Source<'_>> = files.iter().map(|&(path, text)| Source { path, text }).collect();
+    let mut findings = check_together(&rule, &sources, &configuration.names());
+    findings.sort();
+    findings.into_iter().map(|finding| (finding.path, finding.line)).collect()
+}
+
+#[test]
+fn forbidden_pattern_faulty_is_found() {
+    assert_eq!(generic_found("src/Page.plm", "// Page.\ncomponent P() { color: #ff0000 }\n"), [(2, "colors")]);
+}
+
+#[test]
+fn forbidden_pattern_correct_is_silent() {
+    assert_eq!(generic_found("src/Page.plm", "// #ff0000 is red\nbox { color: line }\n"), []);
+    assert_eq!(generic_found("src/Tokens.plm", "let red = #ff0000\n"), []);
+}
+
+#[test]
+fn forbidden_pattern_exception_is_silent() {
+    let text = "box { color: #ff0000 }   // pleamar-lint: allow colors -- brand color, fixed\n";
+    assert_eq!(generic_found("src/Page.plm", text), []);
+}
+
+#[test]
+fn declared_names_faulty_is_found() {
+    assert_eq!(generic_found("src/Page.plm", "prop a = 0 ~glide\nprop b = 0 ~calm\n"), [(2, "springs")]);
+}
+
+#[test]
+fn declared_names_correct_is_silent() {
+    assert_eq!(generic_found("src/Page.plm", "prop a = 0 ~glide // ~calm\n"), []);
+}
+
+#[test]
+fn declared_names_exception_is_silent() {
+    let text = "// pleamar-lint: allow springs -- engine spring, not in the theme\nprop b = 0 ~calm\n";
+    assert_eq!(generic_found("src/Page.plm", text), []);
+}
+
+#[test]
+fn header_comment_faulty_is_found() {
+    assert_eq!(generic_found("src/Button.plm", "box {}\ncomponent Button() {}\n"), [(2, "component-header")]);
+}
+
+#[test]
+fn header_comment_correct_is_silent() {
+    assert_eq!(generic_found("src/Button.plm", "// Button of a row.\ncomponent Button() {}\n"), []);
+}
+
+#[test]
+fn header_comment_exception_is_silent() {
+    let text = "component Button() {}   // pleamar-lint: allow component-header -- described by its file\n";
+    assert_eq!(generic_found("src/Button.plm", text), []);
+}
+
+#[test]
+fn duplicate_faulty_is_found() {
+    let found = duplicates(&[
+        ("src/a.luau", "local function quality() end\n"),
+        ("src/b.luau", "\nlocal function quality() end\n"),
+    ]);
+    assert_eq!(found, [("src/a.luau".to_owned(), 1), ("src/b.luau".to_owned(), 2)]);
+}
+
+#[test]
+fn duplicate_correct_is_silent() {
+    assert_eq!(
+        duplicates(&[("src/a.luau", "local function one() end\n"), ("src/b.luau", "local function two() end\n")]),
+        []
+    );
+}
+
+#[test]
+fn duplicate_exception_is_silent() {
+    let found = duplicates(&[
+        ("src/a.luau", "local function quality() end -- pleamar-lint: allow local-function -- two engines\n"),
+        ("src/b.luau", "local function quality() end\n"),
+    ]);
+    assert_eq!(found, [("src/b.luau".to_owned(), 1)]);
+}
+
+#[test]
+fn rules_of_one_kind_under_two_names() {
+    let text = "[rules.red]\nkind = \"forbidden-pattern\"\nfiles = [\"*.plm\"]\noptions = { pattern = 'red', message = \"no red\" }\n\
+                [rules.blue]\nkind = \"forbidden-pattern\"\nfiles = [\"*.plm\"]\noptions = { pattern = 'blue', message = \"no blue\" }\n";
+    let configuration = Configuration::parse(text).unwrap();
+    let context = Context { known_rules: &configuration.names(), references: &[] };
+    let findings = check_file("a.plm", "red\nblue\n", &active_rules(&configuration), context);
+    let mut found: Vec<(usize, &str, String)> =
+        findings.into_iter().map(|finding| (finding.line, finding.rule, finding.message)).collect();
+    found.sort();
+    assert_eq!(found, [(1, "red", "no red: `red`".to_owned()), (2, "blue", "no blue: `blue`".to_owned())]);
 }

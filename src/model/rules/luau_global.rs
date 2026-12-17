@@ -4,11 +4,11 @@
 use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::compiled;
+use crate::model::rules::{code_of, compiled};
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// Name of the rule.
+/// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "luau-global";
 
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| compiled(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=[^=]"));
@@ -22,20 +22,16 @@ pub struct LuauGlobal;
 impl Configurable for LuauGlobal {
     type Options = NoOptions;
 
-    fn configured(_: NoOptions) -> Self {
-        Self
+    fn configured(_: NoOptions) -> Result<Self, String> {
+        Ok(Self)
     }
 }
 
 impl Rule for LuauGlobal {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-
     fn check(&self, text: &str) -> Vec<LineFinding> {
         numbered_lines(text)
             .filter_map(|(number, line)| {
-                let code = line.split_once("--").map_or(line, |(code, _)| code);
+                let code = code_of(line, Some("--"));
                 let message = if let Some(found) = ASSIGNMENT.captures(code).and_then(|captures| captures.get(1)) {
                     format!("assignment to global `{}`", found.as_str())
                 } else if let Some(found) = FUNCTION.captures(code).and_then(|captures| captures.get(1)) {

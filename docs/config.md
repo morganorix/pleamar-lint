@@ -8,8 +8,13 @@ Nothing specific to a project is written in the program.
 enabled = true                 # optional, default true
 files = ["src/**/*.plm"]       # required, not empty: patterns of the files the rule reads
 exclude = ["tests/old.plm"]    # optional: patterns left out among `files`
+references = ["src/list.plm"]  # optional: files the rule reads to judge the others (scope.md)
 
 [rules.<rule>.options]         # optional: options of the rule (see rules.md)
+
+[[scope.links]]                # optional: links that names do not show (scope.md)
+from = "src/View/Page/*.plm"
+also = ["menu.plm"]
 ```
 
 - **A rule absent from `[rules]` does not run.** `enabled = false` turns a configured rule off.

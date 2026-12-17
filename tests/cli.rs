@@ -60,7 +60,7 @@ fn findings_are_sorted_one_per_line_with_exit_code_one() {
     let project = Project::new("findings", WHITESPACE);
     project.write("b.sh", "x \n");
     project.write("a/z.sh", "ok\n\tx\ny \n");
-    let output = project.run(&[]);
+    let output = project.run(&["--all"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output.stdout),
@@ -133,7 +133,7 @@ fn closed_output_does_not_panic() {
 fn open_output_receives_the_findings() {
     let project = Project::new("open", WHITESPACE);
     project.write("a.sh", "x \n");
-    let output = project.run(&[]);
+    let output = project.run(&["--all"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text(&output.stdout).lines().count(), 2);
 }

@@ -8,15 +8,27 @@ description: Lint a pleamar project (.plm, .luau, shell scripts) in under a seco
 ## Run
 
 ```sh
-<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [ROOT]
+<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [ROOT]
 ```
 
 `ROOT` is the project folder (default: current folder). Build the binary once, in the skill folder:
 `cargo build --release`.
 
+## Scope
+
+By default only the files changed since `main` and their dependents (by name) are checked.
+
+- `LINT_BASE=<git reference>`: count the changes from it instead of `main`.
+- `LINT_ADD="f1 f2"`: add files the names do not reach.
+- `LINT=all` (or `--all`): check everything.
+- `LINT_CACHE=0`: do not use the remembered clean results.
+- `LINT_FAILURES=1`: run only the rules that failed last time.
+
+A line `scope: ...` says what was checked. Details: `docs/scope.md`.
+
 ## Read the output
 
-- All green: one line, `pleamar-lint: ok (N files, M rules)`, exit code 0.
+- All green: one line, `pleamar-lint: ok (N files, M rules; scope: ...)`, exit code 0.
 - Findings: one line each, `file:line: rule: message` (path from the root), sorted by file then line,
   then `pleamar-lint: N findings (M rules)`; exit code 1. Fix each line, run again.
 - Usage or configuration error: one line `pleamar-lint: error: ...`, exit code 2.
@@ -41,4 +53,5 @@ an unknown key is an error.
 ## More
 
 - `docs/config.md`: configuration format.
+- `docs/scope.md`: targeted scope, cache, `--scope`.
 - `docs/rules.md`: every rule, its options, faulty and correct examples.

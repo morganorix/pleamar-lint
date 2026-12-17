@@ -43,6 +43,12 @@ pub fn read_text(path: &Path) -> Result<String, Error> {
     Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
+/// Content of the running program; `None` when the system does not give it.
+#[must_use]
+pub fn running_program() -> Option<Vec<u8>> {
+    std::env::current_exe().and_then(fs::read).ok()
+}
+
 /// Whether `path` is a folder.
 #[must_use]
 pub fn is_folder(path: &Path) -> bool {

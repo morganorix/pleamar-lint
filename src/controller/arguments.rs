@@ -1,4 +1,4 @@
-//! Command line: `pleamar-lint [--config FILE] [--all] [ROOT]`.
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [ROOT]` and the `LINT*` variables.
 
 use crate::model::error::Error;
 use std::path::PathBuf;
@@ -13,6 +13,15 @@ pub enum Selection {
     Files(Vec<String>),
 }
 
+/// Which part of the selection is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// Everything, as asked (`--all`, `LINT=all`).
+    All,
+    /// What changed since a git reference, and what depends on it.
+    Changed,
+}
+
 /// What a run must do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -22,13 +31,44 @@ pub struct Request {
     pub configuration: PathBuf,
     /// Files to read.
     pub selection: Selection,
+    /// Part of them that is checked.
+    pub reach: Reach,
+    /// Git reference the changes are counted from (`LINT_BASE`).
+    pub base: String,
+    /// Files added to the scope by hand (`LINT_ADD`).
+    pub added: Vec<String>,
+    /// Only write the files of the scope (`--scope`).
+    pub list_only: bool,
+    /// Whether clean results are remembered (off with `LINT_CACHE=0`).
+    pub cache: bool,
+    /// Only run the rules that failed last time (`LINT_FAILURES=1`).
+    pub failures_only: bool,
 }
 
 /// Configuration file of a project, relative to its root.
 pub const DEFAULT_CONFIGURATION: &str = ".pleamar-lint/config.toml";
 
-/// Reads the arguments (program name excluded). `--all` and the default both read every file
-/// in this version.
+/// Default git reference of the changes.
+const DEFAULT_BASE: &str = "main";
+
+impl Request {
+    /// Reads the `LINT*` variables through `variable`.
+    pub fn read_environment(&mut self, variable: impl Fn(&str) -> Option<String>) {
+        if variable("LINT").as_deref() == Some("all") {
+            self.reach = Reach::All;
+        }
+        if let Some(base) = variable("LINT_BASE").filter(|base| !base.is_empty()) {
+            self.base = base;
+        }
+        if let Some(added) = variable("LINT_ADD") {
+            self.added = added.split_whitespace().map(str::to_owned).collect();
+        }
+        self.cache = variable("LINT_CACHE").as_deref() != Some("0");
+        self.failures_only = variable("LINT_FAILURES").as_deref() == Some("1");
+    }
+}
+
+/// Reads the arguments (program name excluded).
 ///
 /// # Errors
 ///
@@ -36,10 +76,13 @@ pub const DEFAULT_CONFIGURATION: &str = ".pleamar-lint/config.toml";
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Error> {
     let mut root: Option<PathBuf> = None;
     let mut configuration: Option<PathBuf> = None;
+    let mut reach = Reach::Changed;
+    let mut list_only = false;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
-            "--all" => {}
+            "--all" => reach = Reach::All,
+            "--scope" => list_only = true,
             "--config" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--config` needs a file".to_owned()))?;
                 configuration = Some(PathBuf::from(value));
@@ -51,7 +94,17 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     }
     let root = root.unwrap_or_else(|| PathBuf::from("."));
     let configuration = configuration.unwrap_or_else(|| root.join(DEFAULT_CONFIGURATION));
-    Ok(Request { root, configuration, selection: Selection::All })
+    Ok(Request {
+        root,
+        configuration,
+        selection: Selection::All,
+        reach,
+        base: DEFAULT_BASE.to_owned(),
+        added: Vec::new(),
+        list_only,
+        cache: true,
+        failures_only: false,
+    })
 }
 
 #[cfg(test)]
@@ -75,6 +128,22 @@ mod tests {
         let request = parsed(&["--config", "c.toml", "--all", "/project"]).unwrap();
         assert_eq!(request.root, PathBuf::from("/project"));
         assert_eq!(request.configuration, PathBuf::from("c.toml"));
+    }
+
+    #[test]
+    fn variables_and_scope_option_are_read() {
+        let mut request = parsed(&["--scope"]).unwrap();
+        request.read_environment(|name| match name {
+            "LINT" => Some("all".to_owned()),
+            "LINT_BASE" => Some("topic".to_owned()),
+            "LINT_ADD" => Some("a.plm  b.luau".to_owned()),
+            "LINT_CACHE" => Some("0".to_owned()),
+            "LINT_FAILURES" => Some("1".to_owned()),
+            _ => None,
+        });
+        assert!(request.list_only && request.failures_only && !request.cache);
+        assert_eq!((request.reach, request.base.as_str()), (Reach::All, "topic"));
+        assert_eq!(request.added, ["a.plm", "b.luau"]);
     }
 
     #[test]

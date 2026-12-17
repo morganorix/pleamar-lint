@@ -1,24 +1,41 @@
-//! `pleamar-lint [--config FILE] [--all] [ROOT]`: exit code 0 when green, 1 with findings,
+//! `pleamar-lint [--config FILE] [--all] [--scope] [ROOT]`: exit code 0 when green, 1 with findings,
 //! 2 on a usage or configuration error.
 
+use pleamar_lint::controller::runner::Outcome;
 use pleamar_lint::controller::{arguments, runner};
 use pleamar_lint::model::error::Error;
-use pleamar_lint::view::report::{error_line, report_lines};
+use pleamar_lint::view::report::{error_line, scoped_lines};
 use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let request = utf8_arguments().and_then(arguments::parse);
+    let request = utf8_arguments().and_then(arguments::parse).map(|mut request| {
+        request.read_environment(|name| std::env::var(name).ok());
+        request
+    });
     match request.and_then(|request| runner::run(&request)) {
-        Ok(report) => {
-            // `println!` panics on a closed pipe (`| head`): the reader left, nothing to report.
-            match writeln!(std::io::stdout(), "{}", report_lines(&report).join("\n")) {
-                Err(error) if error.kind() != ErrorKind::BrokenPipe => fail(&format!("pleamar-lint: error: {error}")),
-                _ if report.is_clean() => ExitCode::SUCCESS,
-                _ => ExitCode::from(1),
+        Ok(Outcome::Listed { files, reason }) => {
+            if let Some(reason) = reason {
+                // The list stays alone on the standard output; the reason is only information.
+                let _ = writeln!(std::io::stderr(), "scope: all ({reason})");
             }
+            print(&files, ExitCode::SUCCESS)
+        }
+        Ok(Outcome::Checked { report, summary }) => {
+            let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            print(&scoped_lines(&report, &summary), code)
         }
         Err(error) => fail(&error_line(&error)),
+    }
+}
+
+/// Writes `lines` on the standard output and returns `code`.
+fn print(lines: &[String], code: ExitCode) -> ExitCode {
+    let mut output = std::io::stdout().lock();
+    // `println!` panics on a closed pipe (`| head`): the reader left, nothing to report.
+    match lines.iter().try_for_each(|line| writeln!(output, "{line}")) {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => fail(&error_line(&error)),
+        _ => code,
     }
 }
 

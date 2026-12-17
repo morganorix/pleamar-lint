@@ -1,7 +1,8 @@
 //! Lines printed for a report or an error.
 
-use crate::model::error::Error;
 use crate::model::finding::Report;
+use crate::model::scope::Summary;
+use std::fmt::Display;
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise one
 /// `path:line: rule: message` line per finding, then `pleamar-lint: N findings (M rules)`.
@@ -22,8 +23,32 @@ pub fn report_lines(report: &Report) -> Vec<String> {
 
 /// The single line printed for `error`.
 #[must_use]
-pub fn error_line(error: &Error) -> String {
+pub fn error_line(error: &dyn Display) -> String {
     format!("pleamar-lint: error: {error}")
+}
+
+/// Lines of a run with its scope: a `scope: ...` line before the findings, or between the
+/// parentheses of the single green line; nothing when everything was asked for.
+#[must_use]
+pub fn scoped_lines(report: &Report, summary: &Summary) -> Vec<String> {
+    let mut lines = report_lines(report);
+    let note = match summary {
+        Summary::Asked => return lines,
+        Summary::All(reason) => format!("scope: all ({reason})"),
+        Summary::Targeted { changed, dependents, added } => {
+            let total = counted(changed + dependents + added, "file");
+            let extra = if *added == 0 { String::new() } else { format!(", {added} added") };
+            format!("scope: {total} ({changed} changed, {}{extra})", counted(*dependents, "dependent"))
+        }
+    };
+    match lines.first_mut() {
+        Some(first) if report.is_clean() => {
+            let open = first.strip_suffix(')').unwrap_or(first).to_owned();
+            *first = format!("{open}; {note})");
+        }
+        _ => lines.insert(0, note),
+    }
+    lines
 }
 
 fn counted(count: usize, noun: &str) -> String {

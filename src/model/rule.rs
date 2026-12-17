@@ -8,6 +8,12 @@ pub trait Rule {
     /// Name of the rule, as written in the configuration and in exceptions (`whitespace`).
     fn name(&self) -> &'static str;
 
+    /// Whether the rule compares several files: it then reads all of them as soon as one is in
+    /// the scope, and its results are never cached.
+    fn several_files(&self) -> bool {
+        false
+    }
+
     /// Findings of `text`, the whole content of one file.
     fn check(&self, text: &str) -> Vec<LineFinding>;
 }

@@ -13,3 +13,8 @@ options = { allowed = ["0", "1", "2", "0.5"] }
 # lint.sh l. 230 and 241: every .luau of src/ (Host.luau included) and menu.luau
 [rules.luau-global]
 files = ["src/**/*.luau", "menu.luau"]
+
+# A changed page changes the order of the includes and content_h: menu.plm is checked with it.
+[[scope.links]]
+from = "src/View/Page/*.plm"
+also = ["menu.plm"]

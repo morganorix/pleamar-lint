@@ -5,18 +5,26 @@
 //! A number is a run of digits with an optional fraction and an optional `%` or `ms`, not glued
 //! to a letter, a digit, `_`, `.` or (before it) `#`: `w2`, `1.2.3` and `#202020` hold none.
 
-use crate::model::configuration::LiteralOptions;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::compiled;
+use crate::model::rules::{QUOTED, compiled};
 use regex::Regex;
+use serde::Deserialize;
 use std::sync::LazyLock;
 
 /// Name of the rule.
 pub const NAME: &str = "literal-outside-let";
 
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| compiled(r#""(?:[^"\\]|\\.)*""#));
 static DECLARATION: LazyLock<Regex> = LazyLock::new(|| compiled(r"^\s*(let|spring)(\s|$)"));
+
+/// Options of `literal-outside-let`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiteralOptions {
+    /// Numbers allowed anywhere, written as in the source (`"0.5"`). Default: none.
+    #[serde(default)]
+    pub allowed: Vec<String>,
+}
 
 /// See the module documentation.
 #[derive(Debug, Clone, Default)]

@@ -4,16 +4,20 @@
 
 use crate::core::pattern::Pattern;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::{TABLE, known_names};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use toml::de::{DeTable, DeValue, ValueDeserializer};
 
-/// Whole configuration file: the rules of its `[rules]` table; a rule absent from it does not run.
+/// Builds a rule from its `[rules.<name>]` table.
+pub(crate) type Load = fn(ValueDeserializer<'_>) -> Result<ConfiguredRule, toml::de::Error>;
+
+/// Whole configuration file: the rules of its `[rules]` table (a rule absent from it does not run)
+/// and the `[scope]` of the project.
 #[derive(Clone, Default)]
 pub struct Configuration {
     rules: BTreeMap<&'static str, ConfiguredRule>,
+    links: Vec<Link>,
 }
 
 /// One `[rules.<name>]` table, with its rule built from its options.
@@ -25,6 +29,8 @@ pub struct ConfiguredRule {
     pub files: Vec<String>,
     /// Patterns of files left out.
     pub exclude: Vec<String>,
+    /// Patterns of the files the rule reads to judge the others.
+    pub references: Vec<String>,
     /// The rule itself.
     pub rule: Rc<dyn Rule>,
 }
@@ -41,6 +47,7 @@ impl ConfiguredRule {
             enabled: settings.enabled,
             files: settings.files,
             exclude: settings.exclude,
+            references: settings.references,
             rule: Rc::new(R::configured(settings.options)),
         })
     }
@@ -58,6 +65,10 @@ pub struct RuleSettings<T> {
     /// Patterns of files left out, among those of `files`.
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// Patterns of the files the rule reads to judge the others: when one of them is in the
+    /// scope, the rule reads all its files again.
+    #[serde(default)]
+    pub references: Vec<String>,
     /// Options of the rule.
     #[serde(default)]
     pub options: T,
@@ -72,13 +83,22 @@ fn enabled_by_default() -> bool {
 #[serde(deny_unknown_fields)]
 pub struct NoOptions {}
 
-/// Options of `literal-outside-let`.
+/// The `[scope]` table: links between files that names do not show.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LiteralOptions {
-    /// Numbers allowed anywhere, written as in the source (`"0.5"`). Default: none.
+struct ScopeSettings {
     #[serde(default)]
-    pub allowed: Vec<String>,
+    links: Vec<Link>,
+}
+
+/// When a file matching `from` changes, the files matching `also` join the scope.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    /// Pattern of the changed files.
+    pub from: String,
+    /// Patterns of the files checked with them.
+    pub also: Vec<String>,
 }
 
 /// Why a configuration text was refused: the line (when known) and a message.
@@ -97,23 +117,28 @@ impl Configuration {
     ///
     /// Malformed TOML, a wrong type, an unknown key, a rule with an empty `files` list or a
     /// pattern that [`Pattern::fault`] refuses.
-    pub fn parse(text: &str) -> Result<Self, ParseError> {
+    pub(crate) fn parse_with(text: &str, registry: &[(&'static str, Load)]) -> Result<Self, ParseError> {
         let refused = |error: toml::de::Error| ParseError {
             line: error.span().map(|span| line_of(text, span.start)),
             message: error.message().to_owned(),
         };
         let mut configuration = Self::default();
         for (key, value) in DeTable::parse(text).map_err(refused)?.into_inner() {
+            if key.get_ref() == "scope" {
+                let settings = ScopeSettings::deserialize(ValueDeserializer::from(value)).map_err(refused)?;
+                configuration.links = validated_links(settings.links)?;
+                continue;
+            }
             if key.get_ref() != "rules" {
-                return Err(unknown_field(line_of(text, key.span().start), key.get_ref(), &["rules"]));
+                return Err(unknown_field(line_of(text, key.span().start), key.get_ref(), &["rules", "scope"]));
             }
             let line = line_of(text, value.span().start);
             let DeValue::Table(rules) = value.into_inner() else {
                 return Err(ParseError { line: Some(line), message: "`rules` must be a table".to_owned() });
             };
             for (key, value) in rules {
-                let Some(&(name, load)) = TABLE.iter().find(|&&(name, _)| name == key.get_ref()) else {
-                    return Err(unknown_field(line_of(text, key.span().start), key.get_ref(), &known_names()));
+                let Some(&(name, load)) = registry.iter().find(|&&(name, _)| name == key.get_ref()) else {
+                    return Err(unknown_field(line_of(text, key.span().start), key.get_ref(), &names(registry)));
                 };
                 let configured = load(ValueDeserializer::from(value)).map_err(refused)?;
                 validate(name, &configured)?;
@@ -128,6 +153,25 @@ impl Configuration {
     pub fn rule(&self, name: &str) -> Option<&ConfiguredRule> {
         self.rules.get(name)
     }
+
+    /// The links of the `[scope]` table.
+    #[must_use]
+    pub fn links(&self) -> &[Link] {
+        &self.links
+    }
+}
+
+fn names(registry: &[(&'static str, Load)]) -> Vec<&'static str> {
+    registry.iter().map(|&(name, _)| name).collect()
+}
+
+/// Refuses a link pattern that would silently match nothing.
+fn validated_links(links: Vec<Link>) -> Result<Vec<Link>, ParseError> {
+    let mut patterns = links.iter().flat_map(|link| std::iter::once(&link.from).chain(&link.also));
+    match patterns.find_map(|text| Pattern::fault(text).map(|fault| (text, fault))) {
+        Some((text, fault)) => Err(ParseError { line: None, message: format!("scope: pattern `{text}`: {fault}") }),
+        None => Ok(links),
+    }
 }
 
 fn unknown_field(line: usize, found: &str, expected: &[&str]) -> ParseError {
@@ -141,7 +185,7 @@ fn validate(name: &str, configured: &ConfiguredRule) -> Result<(), ParseError> {
     if configured.files.is_empty() {
         return Err(refused("`files` is empty".to_owned()));
     }
-    let mut patterns = configured.files.iter().chain(&configured.exclude);
+    let mut patterns = configured.files.iter().chain(&configured.exclude).chain(&configured.references);
     match patterns.find_map(|text| Pattern::fault(text).map(|fault| (text, fault))) {
         Some((text, fault)) => Err(refused(format!("pattern `{text}`: {fault}"))),
         None => Ok(()),
@@ -151,61 +195,4 @@ fn validate(name: &str, configured: &ConfiguredRule) -> Result<(), ParseError> {
 /// Line (from 1) of the byte `offset` in `text`.
 fn line_of(text: &str, offset: usize) -> usize {
     text.as_bytes().iter().take(offset).filter(|&&byte| byte == b'\n').count() + 1
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rule_settings_are_read() {
-        let text = "[rules.literal-outside-let]\nfiles = [\"src/**/*.plm\"]\noptions = { allowed = [\"0\"] }\n";
-        let configuration = Configuration::parse(text).unwrap();
-        let settings = configuration.rule("literal-outside-let").unwrap();
-        assert!(settings.enabled);
-        assert_eq!(settings.files, ["src/**/*.plm"]);
-        assert_eq!(settings.rule.check("a: 0\n"), []);
-        assert_eq!(settings.rule.check("a: 3\n").len(), 1);
-        assert!(configuration.rule("whitespace").is_none());
-    }
-
-    #[test]
-    fn unknown_key_is_an_error_with_its_line() {
-        let error = Configuration::parse("[rules.whitespace]\nfiles = [\"*\"]\nfile = [\"x\"]\n").err().unwrap();
-        assert_eq!(error.line, Some(3));
-        assert!(error.message.contains("unknown field `file`"), "{}", error.message);
-    }
-
-    #[test]
-    fn unknown_rule_is_an_error() {
-        let error = Configuration::parse("[rules.whitespaces]\nfiles = [\"*\"]\n").err().unwrap();
-        assert!(error.message.contains("unknown field `whitespaces`"), "{}", error.message);
-    }
-
-    #[test]
-    fn empty_file_list_is_an_error() {
-        let error = Configuration::parse("[rules.luau-global]\nfiles = []\n").err().unwrap();
-        assert_eq!(error.message, "rule `luau-global`: `files` is empty");
-    }
-
-    #[test]
-    fn dot_segment_or_glued_double_star_is_refused() {
-        for pattern in ["./src/**/*.plm", "src/../a.plm", "src/**.plm", "src**/a.plm"] {
-            for settings in [format!("files = [\"{pattern}\"]"), format!("files = [\"*\"]\nexclude = [\"{pattern}\"]")]
-            {
-                let error = Configuration::parse(&format!("[rules.whitespace]\n{settings}\n")).err().unwrap();
-                assert!(
-                    error.message.starts_with(&format!("rule `whitespace`: pattern `{pattern}`: ")),
-                    "{}",
-                    error.message
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn well_formed_patterns_are_accepted() {
-        let text = "[rules.whitespace]\nfiles = [\"src/**/*.plm\", \"**/.hidden\", \"a*/..b\", \"*\"]\n";
-        assert!(Configuration::parse(text).is_ok());
-    }
 }

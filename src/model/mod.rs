@@ -7,3 +7,4 @@ pub mod exception;
 pub mod finding;
 pub mod rule;
 pub mod rules;
+pub mod scope;

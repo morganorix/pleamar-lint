@@ -1,0 +1,15 @@
+# The three rules with the paths of the menu (~/pleamar/menu), taken from tests/Lint/lint.sh.
+
+# lint.sh l. 571: grep -rnP '\t| +$' --include='*.plm' --include='*.luau' --include='*.sh' . | grep -v '^./tests/Lint/lint.sh'
+[rules.whitespace]
+files = ["**/*.plm", "**/*.luau", "**/*.sh"]
+exclude = ["tests/Lint/lint.sh"]
+
+# lint.sh l. 57-66: $V/Component/*.plm $V/Widget/*.plm $V/Page/*.plm $V/Layout/*.plm, V=src/View
+[rules.literal-outside-let]
+files = ["src/View/Component/*.plm", "src/View/Widget/*.plm", "src/View/Page/*.plm", "src/View/Layout/*.plm"]
+options = { allowed = ["0", "1", "2", "0.5"] }
+
+# lint.sh l. 230 and 241: every .luau of src/ (Host.luau included) and menu.luau
+[rules.luau-global]
+files = ["src/**/*.luau", "menu.luau"]

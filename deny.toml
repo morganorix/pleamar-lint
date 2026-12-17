@@ -1,0 +1,27 @@
+# cargo-deny: `cargo deny check` (advisories, licenses, bans, sources).
+[graph]
+all-features = true
+
+[advisories]
+ignore = []
+
+[licenses]
+# Permissive licenses of regex, serde, sha2, toml and their dependencies.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# The crate itself is not published (`publish = false`): its own license is not checked.
+[licenses.private]
+ignore = true

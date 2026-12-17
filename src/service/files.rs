@@ -1,0 +1,71 @@
+//! Reading the project: its files and its configuration.
+
+use crate::core::path::relative;
+use crate::model::error::Error;
+use std::fs;
+use std::path::Path;
+
+/// Folder never entered: git internals hold no project file.
+const SKIPPED_FOLDER: &str = ".git";
+
+/// Every regular file under `root`, relative to it with `/` separators, sorted. Symbolic links
+/// are not followed, and `.git` folders are skipped.
+///
+/// # Errors
+///
+/// [`Error::Read`] when a folder cannot be listed.
+pub fn project_files(root: &Path) -> Result<Vec<String>, Error> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let entries = fs::read_dir(&folder).map_err(|error| read_error(&folder, &error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| read_error(&folder, &error))?;
+            let kind = entry.file_type().map_err(|error| read_error(&entry.path(), &error))?;
+            if kind.is_dir() && entry.file_name() != SKIPPED_FOLDER {
+                folders.push(entry.path());
+            } else if kind.is_file() {
+                found.extend(relative(root, &entry.path()));
+            }
+        }
+    }
+    found.sort_unstable();
+    Ok(found)
+}
+
+/// Content of a file as text; bytes that are not UTF-8 are replaced.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the file cannot be read.
+pub fn read_text(path: &Path) -> Result<String, Error> {
+    let bytes = fs::read(path).map_err(|error| read_error(path, &error))?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
+/// Whether `path` is a folder.
+#[must_use]
+pub fn is_folder(path: &Path) -> bool {
+    path.is_dir()
+}
+
+fn read_error(path: &Path, error: &std::io::Error) -> Error {
+    Error::Read { path: path.display().to_string(), message: error.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_files_are_relative_and_sorted() {
+        let root = std::env::temp_dir().join(format!("pleamar-lint-files-{}", std::process::id()));
+        fs::create_dir_all(root.join("b/.git")).unwrap();
+        fs::write(root.join("b/x.plm"), "").unwrap();
+        fs::write(root.join("b/.git/y.plm"), "").unwrap();
+        fs::write(root.join("a.sh"), "").unwrap();
+        let files = project_files(&root);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(files.unwrap(), ["a.sh", "b/x.plm"]);
+    }
+}

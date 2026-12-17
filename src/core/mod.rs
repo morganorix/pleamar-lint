@@ -1,0 +1,5 @@
+//! Building blocks without business logic: paths, fingerprints, file patterns.
+
+pub mod fingerprint;
+pub mod path;
+pub mod pattern;

@@ -6,12 +6,19 @@ configuration: `<project>/.pleamar-lint/rules/`. Its rules run like those of the
 
 ## How it runs
 
+Running `pleamar-lint` on a project with such a crate runs the code of that project (its `build.rs`, its
+binary): do not run it on a project you do not trust.
+
 - When `rules/Cargo.toml` exists next to the configuration file, `pleamar-lint` builds the crate with
   `nice -n 19 cargo build --release -j 2`, then runs its binary with the same arguments and variables: the output
   and exit code are those of that binary.
 - The build goes to `<git common folder>/pleamar-lint/<crate>/` of the project (inside `.git`, never
-  tracked); without git, to `<temporary folder>/pleamar-lint/<crate>/`, outside the project. `<crate>` is
-  a fingerprint of the crate path: two worktrees never share a build.
+  tracked); without git, to `$XDG_CACHE_HOME/pleamar-lint/<crate>/`, else `$HOME/.cache/pleamar-lint/<crate>/`.
+  `<crate>` is a fingerprint of the crate path: two worktrees never share a build.
+- That cache folder is created with mode 0700. One that belongs to another user, or is open to others, stops
+  the run: one line, exit code 2.
+- A crate modified while it is built is not recorded as built: one `pleamar-lint: warning: …` line, and the next
+  run builds it again.
 - The binary must end with exit code 0, 1 or 2; any other end (a panic, a signal) is one line
   `pleamar-lint: error: project rules: …`, exit code 2.
 - It is built again only when a file of the crate, or `pleamar-lint` itself, changed since the last build: once

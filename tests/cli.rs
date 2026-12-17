@@ -1,5 +1,8 @@
 //! The binary: one line when green, one line per finding, one line and exit code 2 on error.
 
+mod common;
+
+use common::text;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
@@ -36,10 +39,6 @@ impl Drop for Project {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 const WHITESPACE: &str = "[rules.whitespace]\nfiles = [\"**/*.sh\"]\n";

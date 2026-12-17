@@ -18,7 +18,7 @@ const ABBREVIATIONS: &[&str] = &[
 ];
 
 /// Names owned by `std` or a dependency: allowed anywhere.
-const EXTERNAL: &[&str] = &["CurDir", "PathBuf", "as_str", "fmt", "from_str", "str"];
+const EXTERNAL: &[&str] = &["CurDir", "DirBuilder", "DirBuilderExt", "PathBuf", "as_str", "fmt", "from_str", "str"];
 
 /// Names of `std` or a dependency allowed only as a member (`value.len()`, `#[cfg(…)]`, `std::env::args_os`):
 /// the same word naming a variable of the project fails.

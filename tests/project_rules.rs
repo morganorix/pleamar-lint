@@ -1,8 +1,12 @@
 //! Rules of a project (`tests/fixtures/project`): its crate is built when it changes, then its
 //! rules run like those of the program; a crate that does not build is one line, exit code 2.
 
+mod common;
+
+use common::text;
 use pleamar_lint::service::project_rules::target_folder;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -46,10 +50,6 @@ fn run(root: &Path) -> Output {
         .env("CARGO_NET_OFFLINE", "true")
         .output()
         .unwrap()
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn edit(path: &Path, from: &str, to: &str) {
@@ -117,15 +117,38 @@ fn each_crate_has_its_own_build_folder_outside_the_project() {
     fs::create_dir_all(&first).unwrap();
     fs::create_dir_all(&second).unwrap();
     assert!(Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status().unwrap().success());
-    let target = target_folder(&first, &root);
+    let target = target_folder(&first, &root).unwrap();
     assert!(target.starts_with(root.join(".git")), "{}", target.display());
-    assert_eq!(target, target_folder(&first, &root));
-    assert_ne!(target, target_folder(&second, &root));
+    assert_eq!(target, target_folder(&first, &root).unwrap());
+    assert_ne!(target, target_folder(&second, &root).unwrap());
 
     // Outside any repository (the temporary folder of the system).
     let alone = std::env::temp_dir().join(format!("pleamar-lint-test-{}", std::process::id()));
     fs::create_dir_all(alone.join(CRATE)).unwrap();
-    let target = target_folder(&alone.join(CRATE), &alone);
+    let target = target_folder(&alone.join(CRATE), &alone).unwrap();
     fs::remove_dir_all(&alone).unwrap();
     assert!(!target.starts_with(&alone), "{}", target.display());
+}
+
+/// Without git, a cache folder open to others may hold the binary of someone else: nothing is run.
+#[test]
+fn cache_folder_open_to_others_is_one_line_with_exit_code_two() {
+    let root = std::env::temp_dir().join(format!("pleamar-lint-open-{}", std::process::id()));
+    let project = root.join("project");
+    fs::create_dir_all(project.join(CRATE)).unwrap();
+    fs::write(project.join(".pleamar-lint/config.toml"), "").unwrap();
+    fs::write(project.join(CRATE).join("Cargo.toml"), "").unwrap();
+    let cache = root.join("cache/pleamar-lint");
+    fs::create_dir_all(&cache).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o777)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
+        .arg(&project)
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    let error = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.starts_with("pleamar-lint: error: project rules: cache folder "), "{error}");
 }

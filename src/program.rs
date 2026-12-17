@@ -6,11 +6,10 @@ use crate::controller::arguments::{self, Request};
 use crate::controller::runner::{self, Outcome};
 use crate::model::error::Error;
 use crate::model::rules::Kind;
-use crate::service::project_rules;
+use crate::service::project_rules::{self, Built};
 use crate::view::report::{error_line, scoped_lines};
 use std::io::{ErrorKind, Write};
-use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 /// `pleamar-lint`: runs the binary of the project rules when the project has a crate of rules
 /// (built first if it changed), the rules of the program alone otherwise.
@@ -20,7 +19,7 @@ pub fn skill_main() -> ExitCode {
         Err(error) => return fail(&error_line(&error)),
     };
     match project_rules::binary(&request.configuration, &request.root) {
-        Ok(Some(binary)) => delegate(&binary),
+        Ok(Some(built)) => delegate(&built),
         Ok(None) => finish(runner::run(&request)),
         Err(error) => fail(&error_line(&error)),
     }
@@ -43,26 +42,23 @@ fn request() -> Result<Request, Error> {
     })
 }
 
-/// Runs `binary` with the same arguments and variables; its output is ours, and its exit code when
-/// it is one of `pleamar-lint` (0, 1, 2). Any other end (a panic, a signal) is one error line, code 2.
-fn delegate(binary: &Path) -> ExitCode {
-    let output = match Command::new(binary).args(std::env::args_os().skip(1)).output() {
-        Ok(output) => output,
-        Err(error) => {
-            return fail(&error_line(&Error::ProjectRules(format!("cannot run `{}`: {error}", binary.display()))));
-        }
-    };
-    let code = output.status.code().and_then(|code| u8::try_from(code).ok()).filter(|code| *code <= 2);
-    if let Some(code) = code {
-        // Nowhere left to report a failure to write: the reader may have left (`| head`).
-        let _ = std::io::stdout().write_all(&output.stdout);
-        let _ = std::io::stderr().write_all(&output.stderr);
-        return ExitCode::from(code);
+/// Runs the binary of the project with the same arguments and variables; its output and exit code
+/// are ours.
+fn delegate(built: &Built) -> ExitCode {
+    if built.changed_during_build {
+        // Only information: nowhere left to report a failure to write it.
+        let _ = writeln!(
+            std::io::stderr(),
+            "pleamar-lint: warning: project rules: crate changed during its build, built again on the next run"
+        );
     }
-    let errors = String::from_utf8_lossy(&output.stderr);
-    let first = errors.lines().find(|line| !line.trim().is_empty()).unwrap_or("no message");
-    let end = output.status.code().map_or_else(|| "a signal".to_owned(), |code| format!("exit code {code}"));
-    fail(&error_line(&Error::ProjectRules(format!("`{}` ended with {end}: {first}", binary.display()))))
+    let (code, output) = match project_rules::run(&built.path, std::env::args_os().skip(1)) {
+        Ok(ran) => ran,
+        Err(error) => return fail(&error_line(&error)),
+    };
+    // Nowhere left to report a failure to write the error output.
+    let _ = std::io::stderr().write_all(&output.stderr);
+    written(std::io::stdout().write_all(&output.stdout), ExitCode::from(code))
 }
 
 /// Prints the outcome of a run and returns its exit code.
@@ -86,8 +82,13 @@ fn finish(outcome: Result<Outcome, Error>) -> ExitCode {
 /// Writes `lines` on the standard output and returns `code`.
 fn print(lines: &[String], code: ExitCode) -> ExitCode {
     let mut output = std::io::stdout().lock();
+    written(lines.iter().try_for_each(|line| writeln!(output, "{line}")), code)
+}
+
+/// `code`, unless the standard output could not be written.
+fn written(result: std::io::Result<()>, code: ExitCode) -> ExitCode {
     // `println!` panics on a closed pipe (`| head`): the reader left, nothing to report.
-    match lines.iter().try_for_each(|line| writeln!(output, "{line}")) {
+    match result {
         Err(error) if error.kind() != ErrorKind::BrokenPipe => fail(&error_line(&error)),
         _ => code,
     }

@@ -1,7 +1,8 @@
 //! `whitespace`: no tab character and no trailing space on any line.
 
+use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Rule, numbered_lines};
+use crate::model::rule::{Configurable, Rule, numbered_lines};
 
 /// Name of the rule.
 pub const NAME: &str = "whitespace";
@@ -9,6 +10,14 @@ pub const NAME: &str = "whitespace";
 /// See the module documentation.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Whitespace;
+
+impl Configurable for Whitespace {
+    type Options = NoOptions;
+
+    fn configured(_: NoOptions) -> Self {
+        Self
+    }
+}
 
 impl Rule for Whitespace {
     fn name(&self) -> &'static str {

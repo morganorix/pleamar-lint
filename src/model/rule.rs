@@ -1,6 +1,7 @@
 //! What every rule provides.
 
 use crate::model::finding::LineFinding;
+use serde::de::DeserializeOwned;
 
 /// A check applied to the text of one file.
 pub trait Rule {
@@ -9,6 +10,15 @@ pub trait Rule {
 
     /// Findings of `text`, the whole content of one file.
     fn check(&self, text: &str) -> Vec<LineFinding>;
+}
+
+/// A rule the configuration can build.
+pub trait Configurable: Rule + Sized + 'static {
+    /// Content of its `[rules.<name>.options]` table.
+    type Options: Default + DeserializeOwned;
+
+    /// The rule with these options.
+    fn configured(options: Self::Options) -> Self;
 }
 
 /// Lines of `text`, numbered from 1. A final line break does not add an empty line;

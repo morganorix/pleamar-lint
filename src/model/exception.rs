@@ -24,6 +24,13 @@ pub fn comment_token(relative_path: &str) -> Option<&'static str> {
     }
 }
 
+/// Like [`comment_token`]; a file without a known extension whose text starts with `#!` is a
+/// script, commented with `#`.
+#[must_use]
+pub fn comment_token_of(relative_path: &str, text: &str) -> Option<&'static str> {
+    comment_token(relative_path).or_else(|| text.starts_with("#!").then_some("#"))
+}
+
 /// Exceptions of one file: which rule each line allows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exceptions {

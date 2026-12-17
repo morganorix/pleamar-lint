@@ -29,6 +29,17 @@ impl Pattern {
         Self { text: text.to_owned(), segments }
     }
 
+    /// Why `text` must be refused: written that way, it would silently match no file.
+    #[must_use]
+    pub fn fault(text: &str) -> Option<&'static str> {
+        text.split('/').find_map(|part| match part {
+            "." | ".." => Some("`.` and `..` segments are not allowed"),
+            "**" => None,
+            _ if part.contains("**") => Some("`**` must be a whole segment"),
+            _ => None,
+        })
+    }
+
     /// The pattern as written.
     #[must_use]
     pub fn as_str(&self) -> &str {

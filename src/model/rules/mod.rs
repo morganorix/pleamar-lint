@@ -5,25 +5,50 @@ pub mod luau_global;
 pub mod whitespace;
 
 use crate::core::pattern::Pattern;
-use crate::model::configuration::{Configuration, RuleSettings};
+use crate::model::configuration::{Configuration, ConfiguredRule};
 use crate::model::exception::{self, Exceptions};
 use crate::model::finding::Finding;
 use crate::model::rule::Rule;
+use regex::Regex;
+use std::rc::Rc;
+use toml::de::ValueDeserializer;
 
-/// Names of every rule of the program, in the order they run.
-pub const KNOWN: [&str; 3] = [literal_outside_let::NAME, luau_global::NAME, whitespace::NAME];
+/// Builds a rule from its `[rules.<name>]` table.
+pub(crate) type Load = fn(ValueDeserializer<'_>) -> Result<ConfiguredRule, toml::de::Error>;
+
+/// Every rule of the program, in the order they run: its name and how to build it.
+pub(crate) const TABLE: &[(&str, Load)] = &[
+    (literal_outside_let::NAME, ConfiguredRule::load::<literal_outside_let::LiteralOutsideLet>),
+    (luau_global::NAME, ConfiguredRule::load::<luau_global::LuauGlobal>),
+    (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
+];
+
+/// Names of every rule of the program.
+#[must_use]
+pub fn known_names() -> Vec<&'static str> {
+    TABLE.iter().map(|&(name, _)| name).collect()
+}
+
+/// Compiles a pattern written in the source of a rule.
+fn compiled(pattern: &str) -> Regex {
+    Regex::new(pattern).unwrap_or_else(|error| unreachable!("constant pattern {pattern}: {error}"))
+}
 
 /// A rule turned on by the configuration, with the files it reads.
 pub struct ActiveRule {
-    rule: Box<dyn Rule>,
+    rule: Rc<dyn Rule>,
     files: Vec<Pattern>,
     exclude: Vec<Pattern>,
 }
 
 impl ActiveRule {
-    fn new<T>(rule: Box<dyn Rule>, settings: &RuleSettings<T>) -> Self {
+    fn new(configured: &ConfiguredRule) -> Self {
         let patterns = |texts: &[String]| texts.iter().map(|text| Pattern::new(text)).collect();
-        Self { rule, files: patterns(&settings.files), exclude: patterns(&settings.exclude) }
+        Self {
+            rule: Rc::clone(&configured.rule),
+            files: patterns(&configured.files),
+            exclude: patterns(&configured.exclude),
+        }
     }
 
     /// The rule itself.
@@ -40,30 +65,23 @@ impl ActiveRule {
     }
 }
 
-/// The rules the configuration turns on, in the order of [`KNOWN`].
+/// The rules the configuration turns on, in the order of the table of rules.
 #[must_use]
 pub fn active_rules(configuration: &Configuration) -> Vec<ActiveRule> {
-    let rules = &configuration.rules;
-    let mut active = Vec::new();
-    if let Some(settings) = rules.literal_outside_let.as_ref().filter(|settings| settings.enabled) {
-        let rule = literal_outside_let::LiteralOutsideLet::new(settings.options.allowed.clone());
-        active.push(ActiveRule::new(Box::new(rule), settings));
-    }
-    if let Some(settings) = rules.luau_global.as_ref().filter(|settings| settings.enabled) {
-        active.push(ActiveRule::new(Box::new(luau_global::LuauGlobal), settings));
-    }
-    if let Some(settings) = rules.whitespace.as_ref().filter(|settings| settings.enabled) {
-        active.push(ActiveRule::new(Box::new(whitespace::Whitespace), settings));
-    }
-    active
+    TABLE
+        .iter()
+        .filter_map(|&(name, _)| configuration.rule(name))
+        .filter(|configured| configured.enabled)
+        .map(ActiveRule::new)
+        .collect()
 }
 
 /// Findings of the file `relative_path`, whose content is `text`: every rule of `rules` that reads
 /// it, minus the lines its exceptions allow, plus its malformed exceptions. Not sorted.
 #[must_use]
 pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule]) -> Vec<Finding> {
-    let (exceptions, malformed) = match exception::comment_token(relative_path) {
-        Some(comment) => Exceptions::scan(text, comment, &KNOWN),
+    let (exceptions, malformed) = match exception::comment_token_of(relative_path, text) {
+        Some(comment) => Exceptions::scan(text, comment, &known_names()),
         None => (Exceptions::default(), Vec::new()),
     };
     let mut findings: Vec<Finding> = malformed

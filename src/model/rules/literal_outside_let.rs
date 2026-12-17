@@ -5,20 +5,18 @@
 //! A number is a run of digits with an optional fraction and an optional `%` or `ms`, not glued
 //! to a letter, a digit, `_`, `.` or (before it) `#`: `w2`, `1.2.3` and `#202020` hold none.
 
+use crate::model::configuration::LiteralOptions;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Rule, numbered_lines};
+use crate::model::rule::{Configurable, Rule, numbered_lines};
+use crate::model::rules::compiled;
 use regex::Regex;
 use std::sync::LazyLock;
 
 /// Name of the rule.
 pub const NAME: &str = "literal-outside-let";
 
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#""(?:[^"\\]|\\.)*""#).unwrap_or_else(|error| unreachable!("constant pattern: {error}"))
-});
-static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(let|spring)(\s|$)").unwrap_or_else(|error| unreachable!("constant pattern: {error}"))
-});
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| compiled(r#""(?:[^"\\]|\\.)*""#));
+static DECLARATION: LazyLock<Regex> = LazyLock::new(|| compiled(r"^\s*(let|spring)(\s|$)"));
 
 /// See the module documentation.
 #[derive(Debug, Clone, Default)]
@@ -39,6 +37,14 @@ impl LiteralOutsideLet {
             Unit::Milliseconds => true,
             Unit::None => self.allowed.iter().any(|allowed| allowed == number.digits),
         }
+    }
+}
+
+impl Configurable for LiteralOutsideLet {
+    type Options = LiteralOptions;
+
+    fn configured(options: LiteralOptions) -> Self {
+        Self::new(options.allowed)
     }
 }
 

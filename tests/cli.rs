@@ -1,8 +1,10 @@
 //! The binary: one line when green, one line per finding, one line and exit code 2 on error.
 
+use std::ffi::OsString;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// A throwaway project folder, removed when dropped.
 struct Project(PathBuf);
@@ -87,4 +89,51 @@ fn missing_configuration_and_bad_usage_exit_with_two() {
     let usage = project.run(&["--fast"]);
     assert_eq!(usage.status.code(), Some(2));
     assert_eq!(text(&usage.stderr).lines().count(), 1);
+}
+
+#[test]
+fn argument_that_is_not_utf8_is_one_line_with_exit_code_two() {
+    let output =
+        Command::new(env!("CARGO_BIN_EXE_pleamar-lint")).arg(OsString::from_vec(b"a\xff".to_vec())).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let error = text(&output.stderr);
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.contains("argument is not valid UTF-8"), "{error}");
+}
+
+#[test]
+fn utf8_argument_that_is_not_ascii_is_read() {
+    let project = Project::new("accent-é", WHITESPACE);
+    let output = project.run(&["--all"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+/// Runs the binary with an output nobody reads any more.
+fn run_with_closed_output(project: &Project) -> Output {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
+        .arg(project.path())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn closed_output_does_not_panic() {
+    let project = Project::new("closed", WHITESPACE);
+    project.write("a.sh", "x \n");
+    let output = run_with_closed_output(&project);
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn open_output_receives_the_findings() {
+    let project = Project::new("open", WHITESPACE);
+    project.write("a.sh", "x \n");
+    let output = project.run(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout).lines().count(), 2);
 }

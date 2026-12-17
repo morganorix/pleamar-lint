@@ -17,6 +17,10 @@ exclude = ["tests/old.plm"]    # optional: patterns left out among `files`
   name, and a whole `**` segment matches any number of folders (none included). `src/View/Page/*.plm` reads the
   pages but not their sub-folders; `**/*.sh` reads every shell script. `.git` folders and symbolic links are never
   read.
+  A pattern with a `.` or `..` segment, or a `**` glued to other text (`src/**.plm`), is refused with exit code 2:
+  it would silently match nothing.
+- **Exception comments** follow the extension (`.plm`: `//`, `.luau`: `--`, `.sh`: `#`). A file without one of
+  these extensions whose first line starts with `#!` (such as `bin/run`) takes `#`.
 - **Unknown keys are errors**, at every level (rule name, setting, option): a typo stops the run with exit code 2
   and one line, `pleamar-lint: error: <file>:<line>: unknown field ...`, instead of silencing a rule.
 

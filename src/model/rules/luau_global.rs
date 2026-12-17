@@ -1,8 +1,10 @@
 //! `luau-global`: in Luau, at the top level, no assignment to a bare name, no
 //! `function name(` and no `_G`. Text after `--` is a comment and is ignored.
 
+use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Rule, numbered_lines};
+use crate::model::rule::{Configurable, Rule, numbered_lines};
+use crate::model::rules::compiled;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -13,13 +15,17 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| compiled(r"^([A-Za-z_][A-Z
 static FUNCTION: LazyLock<Regex> = LazyLock::new(|| compiled(r"^function ([A-Za-z_][A-Za-z0-9_]*)\("));
 static GLOBAL_TABLE: LazyLock<Regex> = LazyLock::new(|| compiled(r"(^|[^A-Za-z0-9_])_G\b"));
 
-fn compiled(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|error| unreachable!("constant pattern {pattern}: {error}"))
-}
-
 /// See the module documentation.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LuauGlobal;
+
+impl Configurable for LuauGlobal {
+    type Options = NoOptions;
+
+    fn configured(_: NoOptions) -> Self {
+        Self
+    }
+}
 
 impl Rule for LuauGlobal {
     fn name(&self) -> &'static str {

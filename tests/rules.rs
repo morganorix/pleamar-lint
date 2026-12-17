@@ -92,3 +92,24 @@ fn rule_reads_only_its_files() {
     assert_eq!(found("tests/a.plm", "box { width: 12 }\n"), []);
     assert_eq!(found("README.md", "\tx\n"), []);
 }
+
+/// `(line, rule)` of the findings of an extension-less script read by `whitespace`.
+fn found_in_script(text: &str) -> Vec<(usize, &'static str)> {
+    let configuration = Configuration::parse("[rules.whitespace]\nfiles = [\"bin/*\"]\n").unwrap();
+    check_file("bin/run", text, &active_rules(&configuration))
+        .into_iter()
+        .map(|finding| (finding.line, finding.rule))
+        .collect()
+}
+
+#[test]
+fn shebang_script_exception_is_silent() {
+    let text = "#!/bin/sh\n# pleamar-lint: allow whitespace -- alignment\n\techo a\n";
+    assert_eq!(found_in_script(text), []);
+}
+
+#[test]
+fn script_without_shebang_has_no_exception() {
+    let text = "true\n# pleamar-lint: allow whitespace -- alignment\n\techo a\n";
+    assert_eq!(found_in_script(text), [(3, "whitespace")]);
+}

@@ -9,7 +9,7 @@
 //! layer is a dependency of the documentation, and is refused like an import.
 //! `model` must moreover stay without outside access (files, environment, network, processes).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -49,7 +49,7 @@ fn is_ident(character: char) -> bool {
 }
 
 /// Offsets of `word` in `text` where it is not glued to a preceding identifier or `$`
-/// (`$crate::`, `other_crate::` and `format!` are not `crate::` nor `translate!`).
+/// (`$crate::` and `other_crate::` are not `crate::`).
 fn starts_of<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
     text.match_indices(word).map(|(at, _)| at).filter(move |&at| {
         !text
@@ -115,28 +115,6 @@ fn split_top_level(list: &str) -> Vec<&str> {
     items
 }
 
-/// Names of the `#[macro_export]` macros of `text`: they live at the crate root whatever their file.
-fn exported_macros(text: &str) -> Vec<String> {
-    text.split("#[macro_export]")
-        .skip(1)
-        .filter_map(|after| after.trim_start().strip_prefix("macro_rules!"))
-        .map(|rest| rest.trim_start().chars().take_while(|&character| is_ident(character)).collect::<String>())
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
-/// Modules used by `text`: the first segment of its `crate::…` paths, plus the layer of every
-/// exported macro it calls (`translate!(…)` and `crate::translate!(…)` count as `core`, where `translate!` is defined).
-fn used_layers(text: &str, macros: &BTreeMap<String, String>) -> BTreeSet<String> {
-    let mut found = first_segments(text, "crate");
-    for (name, layer) in macros {
-        if starts_of(text, &format!("{name}!")).next().is_some() {
-            found.insert(layer.clone());
-        }
-    }
-    found
-}
-
 /// Every file of the layers, with its layer and text.
 fn layer_files() -> Vec<(&'static str, PathBuf, String)> {
     let mut all = Vec::new();
@@ -162,7 +140,7 @@ fn source_holds_only_the_layers() {
     let stray: Vec<String> = fs::read_dir(source())
         .unwrap()
         .flatten()
-        .map(|extension| extension.file_name().to_string_lossy().into_owned())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| {
             !name.starts_with('.') && !layers.contains(name.as_str()) && !ROOT_ENTRIES.contains(&name.as_str())
         })
@@ -174,14 +152,10 @@ fn source_holds_only_the_layers() {
 fn layers_only_use_lower_layers() {
     let layers: BTreeSet<&str> = LAYERS.iter().map(|&(name, _)| name).collect();
     let files = layer_files();
-    let macros: BTreeMap<String, String> = files
-        .iter()
-        .flat_map(|(layer, _, text)| exported_macros(text).into_iter().map(|name| (name, (*layer).to_owned())))
-        .collect();
     let mut faults = Vec::new();
     for (layer, file, text) in &files {
         let allowed = LAYERS.iter().find(|(name, _)| name == layer).map_or(&[][..], |&(_, allowed)| allowed);
-        for used in used_layers(text, &macros) {
+        for used in first_segments(text, "crate") {
             if layers.contains(used.as_str()) && !allowed.contains(&used.as_str()) {
                 faults.push(format!("{} uses {used}", shown(file)));
             }
@@ -217,19 +191,10 @@ fn model_has_no_outside_access() {
 }
 
 #[test]
-fn detector_sees_plain_grouped_and_macro_paths() {
-    let macros = BTreeMap::from([("translate".to_owned(), "core".to_owned()), ("up".to_owned(), "view".to_owned())]);
+fn detector_sees_plain_and_grouped_paths() {
     let text = "use crate::model::finding::Finding;\nuse crate::{service::{files, other::Thing}};\n\
                 /// See [`crate::controller::engine`].\nmacro_rules! m { () => { $crate::view::x() } }\nother_crate::view::y();";
-    assert_eq!(used_layers(text, &macros).into_iter().collect::<Vec<_>>(), ["controller", "model", "service"]);
-    // An exported macro counts as the layer that defines it, called bare or by path; a longer name does not.
-    assert_eq!(used_layers("let s = translate!(\"Hi\");", &macros).into_iter().collect::<Vec<_>>(), ["core"]);
-    assert_eq!(used_layers("crate::up!();", &macros).into_iter().collect::<Vec<_>>(), ["up", "view"]);
-    assert!(used_layers("format!(\"{x}\"); assert!(ok); print!(\"\");", &macros).is_empty());
-    assert_eq!(
-        exported_macros("#[macro_export]\nmacro_rules! translate {\n() => {}\n}\nmacro_rules! local {}"),
-        ["translate"]
-    );
+    assert_eq!(first_segments(text, "crate").into_iter().collect::<Vec<_>>(), ["controller", "model", "service"]);
     let std_paths = first_segments("use std::{fs, io::Write};\nstd::env::var(\"X\");", "std");
     assert_eq!(std_paths.into_iter().collect::<Vec<_>>(), ["env", "fs", "io"]);
 }

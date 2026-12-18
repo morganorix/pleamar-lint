@@ -121,7 +121,30 @@ impl<'de> Deserialize<'de> for ConfiguredPattern {
 
 /// The code of `line`: the text before `comment`, or the whole line without `comment`.
 pub(crate) fn code_of<'line>(line: &'line str, comment: Option<&str>) -> &'line str {
-    comment.and_then(|comment| line.split_once(comment)).map_or(line, |(code, _)| code)
+    comment.and_then(|comment| split_comment(line, comment)).map_or(line, |(code, _)| code)
+}
+
+/// The code and the comment of `line`, cut at the first `comment` that is not inside a text between
+/// double quotes (`"https://..."`).
+pub(crate) fn split_comment<'line>(line: &'line str, comment: &str) -> Option<(&'line str, &'line str)> {
+    line.match_indices(comment).find_map(|(start, _)| {
+        let (code, rest) = line.split_at_checked(start)?;
+        (!ends_inside_text(code)).then(|| (code, rest.strip_prefix(comment).unwrap_or(rest)))
+    })
+}
+
+/// Whether a text opened in `code` by a double quote is still open at its end.
+fn ends_inside_text(code: &str) -> bool {
+    let (mut inside, mut escaped) = (false, false);
+    for letter in code.chars() {
+        match letter {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => inside = !inside,
+            _ => {}
+        }
+    }
+    inside
 }
 
 /// A rule turned on by the configuration, with the files it reads.
@@ -315,6 +338,14 @@ pub fn check_found(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comment_token_inside_a_text_starts_no_comment() {
+        assert_eq!(split_comment(r#"let a = "https://b" // note"#, "//"), Some((r#"let a = "https://b" "#, " note")));
+        assert_eq!(split_comment(r#"local a = "x \" -- y""#, "--"), None);
+        assert_eq!(code_of(r#"let a = "https://b""#, Some("//")), r#"let a = "https://b""#);
+        assert_eq!(code_of("let a = 1 // it's \"b", Some("//")), "let a = 1 ");
+    }
 
     #[test]
     fn project_kind_with_the_name_of_a_kind_of_the_program_is_refused() {

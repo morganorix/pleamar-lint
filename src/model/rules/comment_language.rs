@@ -7,7 +7,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::optional_comment;
+use crate::model::rules::{optional_comment, split_comment};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -65,7 +65,7 @@ impl Rule for CommentLanguage {
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let mut findings = Vec::new();
         for (number, line) in numbered_lines(text) {
-            let Some((_, comment)) = line.split_once(self.comment.as_str()) else { continue };
+            let Some((_, comment)) = split_comment(line, &self.comment) else { continue };
             let lowered = comment.to_lowercase();
             let betrayed: BTreeSet<&str> = lowered
                 .split(|letter: char| !letter.is_alphabetic())
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn english_comment_one_foreign_word_or_accents_alone_are_silent() {
-        let text = "-- Button of a row, for the settings page\n-- Zoé et the rest\n-- Café of Münster\ncode_without_comment()\n";
+        let text = "-- Button of a row, for the settings page\n-- Zoé et the rest\n-- Café of Münster\nlocal url = \"https--des pour les\"\n";
         assert_eq!(lines("comment = '--'", text), []);
     }
 

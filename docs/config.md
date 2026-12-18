@@ -26,7 +26,8 @@ also = ["menu.plm"]
 - **Report mode.** With `report = true`, the findings of the rule never change the exit code and are not printed
   one by one: a single last line counts them (`pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`),
   and nothing is printed when there are none. They are left out of the baseline and of `LINT_FAILURES`; `allow`
-  exceptions work as usual. The count covers the scope of the run only.
+  exceptions work as usual. The count covers the scope of the run only. Only clean results are
+  remembered between runs: a rule in report mode that finds faults reads its files again each time.
 - **`--plan`.** Writes to the standard output, in Markdown, the faults of the rules in report mode: a summary
   table (rule, faults, files), then per file the line, the current name, the proposed name and the number of files
   holding that name. It reads every file, does not use the cache, changes no file, and is refused with `--scope`

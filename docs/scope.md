@@ -60,8 +60,8 @@ declares reading besides (`Rule::cache_inputs`: an external program, a variable)
 key: the rule runs again. A rule that is not clean is never remembered.
 
 `Rule::cache_inputs` returns `None` by default. For a rule comparing several files that means "undeclared": it is not
-cached, since it might read anything (a program, a variable). The two rules of the program (`duplicate`, `same-value`)
-declare `Some(vec![])`: nothing besides their files. For a rule checking one file `None` changes nothing (it judges
+cached, since it might read anything (a program, a variable). The rules of the program (`duplicate`, `same-value`,
+`similar-code`) declare `Some(vec![])`: nothing besides their files. For a rule checking one file `None` changes nothing (it judges
 its file alone); `Some(parts)` adds the parts to the key. See [project-rules.md](project-rules.md).
 
 ### Rules that run a tool

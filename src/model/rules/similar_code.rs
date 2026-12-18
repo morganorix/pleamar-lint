@@ -8,8 +8,8 @@
 //! Each line of code is reduced to a shape (`local I = N`). Every window of `minimum_lines`
 //! lines is looked up in a table of the windows already seen: two equal windows are extended
 //! while the following lines still match. A block in which more than half of the lines repeat a
-//! shape already seen in it is a list (constants, handlers): data, not a copy. Each block is a finding on its first line; of
-//! blocks that overlap, only the longest is kept, never its pieces.
+//! shape already seen in it is a list (constants, handlers): data, not a copy. Each block is a
+//! finding on its first line; of blocks that overlap, only the longest is kept, never its pieces.
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
@@ -146,6 +146,13 @@ fn shape_of(code: &str, in_table: bool) -> (String, usize, bool) {
     (shape, tokens.len(), matches!(tokens.last(), Some(&("{" | ","))))
 }
 
+/// Whether more than half of the lines repeat a shape already seen among `shapes`: a table of
+/// constants or a row of `on press` handlers, which is data and not a copy.
+fn is_list(shapes: &[usize]) -> bool {
+    let distinct: HashSet<&usize> = shapes.iter().collect();
+    distinct.len() * 2 < shapes.len()
+}
+
 impl SimilarCode {
     /// The lines of code of `files`: their numbers, the identifier of their shape (equal shapes
     /// share one) and, for each file, the range of its lines.
@@ -206,11 +213,8 @@ impl SimilarCode {
                 extended.extend((0..length).map(|offset| (earlier + offset, start + offset)));
                 let tokens: usize =
                     codes.get(earlier..earlier + length).map_or(0, |lines| lines.iter().map(|code| code.tokens).sum());
-                let distinct: HashSet<&usize> = identifiers
-                    .get(earlier..earlier + length)
-                    .map_or_else(HashSet::new, |shapes| shapes.iter().collect());
-                // A list (a table of constants, a row of `on press` handlers) repeats one shape: it is data, not a copy.
-                if length < window || tokens < self.minimum_tokens || distinct.len() * 2 < length {
+                let shapes = identifiers.get(earlier..earlier + length).unwrap_or_default();
+                if length < window || tokens < self.minimum_tokens || is_list(shapes) {
                     continue;
                 }
                 let (Some(left), Some(right)) = (codes.get(earlier), codes.get(start)) else { continue };

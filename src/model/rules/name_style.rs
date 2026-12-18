@@ -9,10 +9,11 @@
 //! conversion is sure (`page_height` → `pageHeight`), never otherwise.
 
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::identifier::{Fault, Style, is_identifier, message_of, segments, split_underscores, tokens};
-use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, required_message};
-use regex::Regex;
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::ConfiguredPattern;
+use crate::model::rules::identifier::{
+    DeclaredNames, Fault, Style, is_identifier, segments, split_underscores, tokens,
+};
 use serde::Deserialize;
 
 /// Name of the kind of rule.
@@ -52,12 +53,10 @@ pub struct NameStyleOptions {
 /// See the module documentation.
 #[derive(Debug, Clone)]
 pub struct NameStyle {
-    declaration: Regex,
+    declared: DeclaredNames,
     styles: Vec<Style>,
     prefixes: Vec<String>,
     allowed: Vec<String>,
-    comment: Option<String>,
-    message: String,
 }
 
 impl NameStyle {
@@ -116,10 +115,6 @@ impl Configurable for NameStyle {
     type Options = NameStyleOptions;
 
     fn configured(options: NameStyleOptions) -> Result<Self, String> {
-        let declaration = options.declaration.ok_or("option `declaration` is missing")?.0;
-        if declaration.capture_names().count() < 2 {
-            return Err("option `declaration` needs a group: the name".to_owned());
-        }
         let texts = match options.style.ok_or("option `style` is missing")? {
             StyleSetting::One(text) => vec![text],
             StyleSetting::Several(texts) => texts,
@@ -139,29 +134,17 @@ impl Configurable for NameStyle {
             return Err("option `prefixes` has an empty prefix".to_owned());
         }
         Ok(Self {
-            declaration,
+            declared: DeclaredNames::configured(options.declaration, options.comment, options.message)?,
             styles,
             prefixes: options.prefixes,
             allowed: options.allowed,
-            comment: optional_comment(options.comment, "comment")?,
-            message: required_message(options.message)?,
         })
     }
 }
 
 impl Rule for NameStyle {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        let mut findings = Vec::new();
-        for (number, line) in numbered_lines(text) {
-            let code = code_of(line, self.comment.as_deref());
-            for name in self.declaration.captures_iter(code).filter_map(|found| found.get(1)).map(|name| name.as_str())
-            {
-                if let Some(fault) = self.fault(name) {
-                    findings.push(LineFinding::new(number, message_of(&self.message, name, fault.proposed.as_deref())));
-                }
-            }
-        }
-        findings
+        self.declared.findings(text, |name| self.fault(name))
     }
 }
 

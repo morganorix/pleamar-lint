@@ -186,7 +186,7 @@ fn rules_in_report_mode_stay_out_of_the_baseline_and_a_clean_run_says_nothing() 
     project.write("a.plm", "fact page_height = 1\n");
     let written = project.run(&["--write-baseline"]);
     assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
-    let baseline = fs::read_to_string(project.path().join(".pleamar-lint/baseline.toml")).unwrap_or_default();
+    let baseline = fs::read_to_string(project.path().join(".pleamar-lint/baseline.toml")).unwrap();
     assert!(!baseline.contains("naming"), "{baseline}");
     project.write("a.plm", "fact pageHeight = 1\n");
     assert_eq!(text(&project.run(&["--all"]).stdout), "pleamar-lint: ok (1 file, 2 rules)\n");

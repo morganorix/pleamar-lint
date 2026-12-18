@@ -200,6 +200,7 @@ fn abbreviations_are_found_in_both_languages() {
             fault(1, "abbreviation: write whole words: `cfg` (proposed `configuration`)"),
             fault(2, "abbreviation: write whole words: `msgOf` (proposed `messageOf`)"),
             fault(3, "abbreviation: write whole words: `valOf` (proposed `valueOf`)"),
+            fault(4, "abbreviation: write whole words: `id` (proposed `identifier`)"),
             fault(6, "abbreviation: write whole words: `Cfg` (proposed `Configuration`)"),
         ]
     );

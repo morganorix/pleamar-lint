@@ -31,7 +31,7 @@ files = ["**/*.plm"]
 options = { declaration = '^\s*let\s+([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(?:[^-0-9#"\s.]|-[^0-9.\s]|-?\.?[0-9][0-9.]*(?:ms|s|px|deg|%)?\s*[-+*/<>=!?:(,&|])', style = ["camelCase", "UPPER_CASE"], comment = "//", message = "let that is worked out: camelCase or UPPER_CASE" }
 ```
 
-Names the scene declares for itself. The language reference (`~/pleamar/upstream/docs/11-language-reference.md`)
+Names the scene declares for itself. The language reference of pleamar (`docs/11-language-reference.md`)
 imposes no name on these declarations: the names it reserves (`screens`, `locale`) are refused by the compiler, not
 written by the project, so nothing is excluded here.
 
@@ -70,14 +70,14 @@ options = { declaration = '\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*bool\b', style = "ca
 Luau names. Variables and functions are `camelCase`; a name that starts with a capital is not judged here (a module
 read with `require`, a class, a constant: the rules below). A leading underscore marks a private name and does not
 count. The metamethods of Luau (`__index`, `__tostring`...) are imposed by the language, not chosen by the project:
-they are allowed.
+the rule of functions allows them.
 
 ```toml
 [rules.naming-luau-variable]
 kind = "name-style"
 report = true
 files = ["**/*.luau"]
-options = { declaration = '^\s*local\s+([a-z_][A-Za-z0-9_]*)', style = "camelCase", allowed = ["__index", "__newindex", "__call", "__tostring", "__eq", "__lt", "__le", "__len", "__concat", "__unm", "__add", "__sub", "__mul", "__div", "__mod", "__pow", "__iter", "__mode", "__metatable", "__name"], comment = "--", message = "variable: camelCase" }
+options = { declaration = '^\s*local\s+([a-z_][A-Za-z0-9_]*)', style = "camelCase", comment = "--", message = "variable: camelCase" }
 
 [rules.naming-luau-function]
 kind = "name-style"
@@ -88,7 +88,7 @@ options = { declaration = '^\s*(?:local\s+)?function\s+(?:[A-Za-z0-9_]+[.:])*([A
 
 A constant is a top-level `local` of a written value (a number or a double-quoted text); one that starts with a capital is
 `UPPER_CASE` or `camelCase`. A table that serves as a class (built with `setmetatable` or `Class(`, or the one
-that receives `__index`) and a `type` are `PascalCase`; the metamethods of Luau are allowed, as above.
+that receives `__index`) and a `type` are `PascalCase`.
 
 ```toml
 [rules.naming-luau-constant]
@@ -101,13 +101,13 @@ options = { declaration = '^local\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:-?[0-9]+(?:\.[
 kind = "name-style"
 report = true
 files = ["**/*.luau"]
-options = { declaration = '^local\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:setmetatable|Class)\s*\(', style = "PascalCase", allowed = ["__index", "__newindex", "__call", "__tostring", "__eq", "__lt", "__le", "__len", "__concat", "__unm", "__add", "__sub", "__mul", "__div", "__mod", "__pow", "__iter", "__mode", "__metatable", "__name"], comment = "--", message = "class: PascalCase" }
+options = { declaration = '^local\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:setmetatable|Class)\s*\(', style = "PascalCase", comment = "--", message = "class: PascalCase" }
 
 [rules.naming-luau-class-index]
 kind = "name-style"
 report = true
 files = ["**/*.luau"]
-options = { declaration = '^([A-Za-z_][A-Za-z0-9_]*)\.__index\s*=', style = "PascalCase", allowed = ["__index", "__newindex", "__call", "__tostring", "__eq", "__lt", "__le", "__len", "__concat", "__unm", "__add", "__sub", "__mul", "__div", "__mod", "__pow", "__iter", "__mode", "__metatable", "__name"], comment = "--", message = "class: PascalCase" }
+options = { declaration = '^([A-Za-z_][A-Za-z0-9_]*)\.__index\s*=', style = "PascalCase", comment = "--", message = "class: PascalCase" }
 
 [rules.naming-luau-type]
 kind = "name-style"
@@ -127,24 +127,25 @@ options = { declaration = '^\s*local\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:true|fa
 ```
 
 Abbreviations. A word of the short list of the program (`btn`, `cfg`, `idx`, `msg`, `nb`, `tmp`, `val`, `pos`,
-`bg`, `pg`...) or of three letters or fewer is a fault. The words allowed here are not abbreviations: the letters
-of axes and sizes, units (`px`, `ms`), acronyms with no longer form (`id`, `ok`, `ui`, `ip`, `db`) and the short
-words of English that are whole words (`of`, `is`, `to`, `in`...: `isOpen` starts with one).
+`bg`, `pg`...), or a word shorter than three letters, is a fault. The words allowed here are whole words: the axes
+(`x`, `y`, `z`) and the short words of English (`of`, `is`, `to`...: `isOpen` starts with one). `words` adds
+abbreviations with their whole word. A project that accepts `id`, `w` or `px` adds them to `allowed`, and takes
+`id` out of `words`.
 
 ```toml
 [rules.abbreviation-plm]
 kind = "abbreviation"
 report = true
 files = ["**/*.plm"]
-options = { declaration = '^\s*(?:let|prop|fact|text|model|event|page|spring|part|library|component)\s+([A-Za-z_][A-Za-z0-9_.]*)', allowed = ["x", "y", "z", "w", "h", "id", "ok", "px", "ms", "ui", "ip", "db", "of", "to", "in", "on", "at", "by", "is", "as", "or", "no", "up", "if", "do"], comment = "//", message = "abbreviation: write whole words" }
+options = { declaration = '^\s*(?:let|prop|fact|text|model|event|page|spring|part|library|component)\s+([A-Za-z_][A-Za-z0-9_.]*)', allowed = ["x", "y", "z", "ok", "of", "to", "in", "on", "at", "by", "is", "as", "or", "no", "up", "if", "do"], words = { id = "identifier", max = "maximum", min = "minimum", uid = "identifier", url = "address" }, comment = "//", message = "abbreviation: write whole words" }
 
 [rules.abbreviation-luau]
 kind = "abbreviation"
 report = true
 files = ["**/*.luau"]
-options = { declaration = '^\s*(?:local\s+function|local|function|(?:export\s+)?type)\s+(?:[A-Za-z0-9_]+[.:])*([A-Za-z_][A-Za-z0-9_]*)', allowed = ["x", "y", "z", "w", "h", "id", "ok", "px", "ms", "ui", "ip", "db", "of", "to", "in", "on", "at", "by", "is", "as", "or", "no", "up", "if", "do"], comment = "--", message = "abbreviation: write whole words" }
+options = { declaration = '^\s*(?:local\s+function|local|function|(?:export\s+)?type)\s+(?:[A-Za-z0-9_]+[.:])*([A-Za-z_][A-Za-z0-9_]*)', allowed = ["x", "y", "z", "ok", "of", "to", "in", "on", "at", "by", "is", "as", "or", "no", "up", "if", "do"], words = { id = "identifier", max = "maximum", min = "minimum", uid = "identifier", url = "address" }, comment = "--", message = "abbreviation: write whole words" }
 ```
 
-The names the engine imposes were looked for in `~/pleamar/upstream/docs/11-language-reference.md` and
-`10-luau-logic.md`: none is written by a project in a declaration of these rules, except the metamethods of Luau.
+The names the engine imposes were looked for in the documentation of pleamar (`11-language-reference.md`,
+`10-luau-logic.md`): none is written by a project in a declaration of these rules, except the metamethods of Luau.
 Add to `allowed` of a rule any name the engine of your project imposes, with one sentence above the block that says why.

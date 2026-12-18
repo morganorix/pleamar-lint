@@ -8,10 +8,9 @@
 //! ignored), `message` (required). A name is cut into words at `_`, capitals and digits; digits are not words.
 
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::identifier::{Fault, is_identifier, message_of, segments, split_underscores, tokens};
-use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, required_message};
-use regex::Regex;
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::ConfiguredPattern;
+use crate::model::rules::identifier::{DeclaredNames, Fault, is_identifier, segments, split_underscores, tokens};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -90,12 +89,10 @@ pub struct AbbreviationOptions {
 /// See the module documentation.
 #[derive(Debug, Clone)]
 pub struct Abbreviation {
-    declaration: Regex,
+    declared: DeclaredNames,
     words: BTreeMap<String, String>,
     minimum_length: usize,
     allowed: Vec<String>,
-    comment: Option<String>,
-    message: String,
 }
 
 impl Abbreviation {
@@ -157,10 +154,6 @@ impl Configurable for Abbreviation {
     type Options = AbbreviationOptions;
 
     fn configured(options: AbbreviationOptions) -> Result<Self, String> {
-        let declaration = options.declaration.ok_or("option `declaration` is missing")?.0;
-        if declaration.capture_names().count() < 2 {
-            return Err("option `declaration` needs a group: the name".to_owned());
-        }
         let mut words: BTreeMap<String, String> =
             KNOWN.iter().map(|&(short, whole)| (short.to_owned(), whole.to_owned())).collect();
         for (short, whole) in options.words {
@@ -171,29 +164,17 @@ impl Configurable for Abbreviation {
             words.insert(short, whole);
         }
         Ok(Self {
-            declaration,
+            declared: DeclaredNames::configured(options.declaration, options.comment, options.message)?,
             words,
             minimum_length: options.minimum_length.unwrap_or(3),
             allowed: options.allowed,
-            comment: optional_comment(options.comment, "comment")?,
-            message: required_message(options.message)?,
         })
     }
 }
 
 impl Rule for Abbreviation {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        let mut findings = Vec::new();
-        for (number, line) in numbered_lines(text) {
-            let code = code_of(line, self.comment.as_deref());
-            for name in self.declaration.captures_iter(code).filter_map(|found| found.get(1)).map(|name| name.as_str())
-            {
-                if let Some(fault) = self.fault(name) {
-                    findings.push(LineFinding::new(number, message_of(&self.message, name, fault.proposed.as_deref())));
-                }
-            }
-        }
-        findings
+        self.declared.findings(text, |name| self.fault(name))
     }
 }
 

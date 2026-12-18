@@ -1,7 +1,9 @@
 //! What the naming rules (`name-style`, `abbreviation`) share: the styles of a name, its words, and the
 //! message that carries the proposed name (read back by `--plan`).
 
-use crate::model::rules::compiled;
+use crate::model::finding::LineFinding;
+use crate::model::rule::numbered_lines;
+use crate::model::rules::{ConfiguredPattern, code_of, compiled, optional_comment, required_message};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -141,6 +143,44 @@ pub(crate) fn is_identifier(segment: &str) -> bool {
 /// A name judged faulty, with the name to use instead when the conversion is sure.
 pub(crate) struct Fault {
     pub(crate) proposed: Option<String>,
+}
+
+/// The names that the files of a naming rule declare, and what its findings say.
+#[derive(Debug, Clone)]
+pub(crate) struct DeclaredNames {
+    declaration: Regex,
+    comment: Option<String>,
+    message: String,
+}
+
+impl DeclaredNames {
+    /// The options `declaration`, `comment` and `message` of a naming rule.
+    pub(crate) fn configured(
+        declaration: Option<ConfiguredPattern>,
+        comment: Option<String>,
+        message: String,
+    ) -> Result<Self, String> {
+        let declaration = declaration.ok_or("option `declaration` is missing")?.0;
+        if declaration.capture_names().count() < 2 {
+            return Err("option `declaration` needs a group: the name".to_owned());
+        }
+        Ok(Self { declaration, comment: optional_comment(comment, "comment")?, message: required_message(message)? })
+    }
+
+    /// A finding for each name declared in `text` in which `fault` sees one.
+    pub(crate) fn findings(&self, text: &str, fault: impl Fn(&str) -> Option<Fault>) -> Vec<LineFinding> {
+        let mut findings = Vec::new();
+        for (number, line) in numbered_lines(text) {
+            let code = code_of(line, self.comment.as_deref());
+            for name in self.declaration.captures_iter(code).filter_map(|found| found.get(1)).map(|name| name.as_str())
+            {
+                if let Some(found) = fault(name) {
+                    findings.push(LineFinding::new(number, message_of(&self.message, name, found.proposed.as_deref())));
+                }
+            }
+        }
+        findings
+    }
 }
 
 /// `segment` without its leading underscores (`_open_card` → `open_card`) and those underscores.

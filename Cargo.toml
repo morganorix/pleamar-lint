@@ -3,6 +3,7 @@ name = "pleamar-lint"
 version = "0.1.0"
 edition = "2024"
 description = "Fast, low-token linter for pleamar projects (Claude Code skill)"
+license = "MIT"
 publish = false
 
 [lib]

@@ -64,6 +64,16 @@ cached, since it might read anything (a program, a variable). The two rules of t
 declare `Some(vec![])`: nothing besides their files. For a rule checking one file `None` changes nothing (it judges
 its file alone); `Some(parts)` adds the parts to the key. See [project-rules.md](project-rules.md).
 
+### Rules that run a tool
+
+`shell-check` and `luau-types` run one process per file, as many at once as the machine has cores. What the tool said
+for a file is remembered **even when it found faults** (under `pleamar-lint/output/` of the git folder; a file the
+baseline covers does not run the tool again). The key is made of the program of the tool (its content), the options,
+the path and content of the file, and what the result depends on: the files it sources (`shell-check`), the modules it
+`require`s, transitively, and the content of the definitions (`luau-types`). Each part is written with its length. A
+remembered output that cannot be read back whole is not believed: the tool runs again. `LINT_CACHE=0` turns it off. Without
+a repository outputs are not kept (the definitions are, in the temporary folder).
+
 ## Retry
 
 `LINT_FAILURES=1` runs only the rules that had findings at the last run, on the scope and on the files that failed.

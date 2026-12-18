@@ -1,0 +1,329 @@
+//! The rules that run a tool (`shell-check`, `luau-types`), with small scripts for tools: the output,
+//! the exceptions and the baseline, what is kept between runs, and what a missing or broken tool does.
+//! The tests that need the real tools are ignored: `cargo test --test tools -- --ignored`.
+
+mod common;
+
+use common::text;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Reports a line `BAD` of the file, and a line 2 when `lib.sh` has one.
+const FAKE_SHELLCHECK: &str = r#"#!/bin/sh
+for argument; do last=$argument; done
+echo "$@" >> "$FAKE_LOG"
+found=$(grep -n BAD "$last" | cut -d: -f1)
+for number in $found; do echo "$last:$number:1: warning: bad word [SC2086]"; done
+if grep -q BAD lib.sh 2>/dev/null; then echo "$last:2:1: warning: bad sourced file [SC1090]"; found=1; fi
+[ -n "$found" ] && exit 1
+exit 0
+"#;
+
+/// Reports each `emit("name")` whose name is not a line of the definitions, and a bad module.
+const FAKE_LUAU: &str = r#"#!/bin/sh
+for argument; do case $argument in --definitions=*) definitions=${argument#--definitions=} ;; analyze) ;; *) last=$argument ;; esac; done
+echo "$@" >> "$FAKE_LOG"
+echo "[INFO] Loading definitions" >&2
+errors=$(grep -n 'emit("' "$last" | while IFS=: read -r number rest; do
+    name=$(echo "$rest" | sed 's/.*emit("\([^"]*\)").*/\1/')
+    grep -qx "$name" "$definitions" || echo "$last($number,1): TypeError: unknown event $name"
+done)
+if grep -q 'require("mod")' "$last" && grep -q BAD mod.luau; then errors="$errors
+$last(1,1): TypeError: module is bad"; fi
+# Like luau-lsp: type errors on the error output, and exit code 1.
+if [ -n "$errors" ]; then echo "$errors" >&2; exit 1; fi
+exit 0
+"#;
+
+/// The definitions are the scene itself.
+const FAKE_PLEAMAR: &str = "#!/bin/sh\necho run >> \"$FAKE_PLEAMAR_LOG\"\ncat \"$2\"\n";
+
+const SHELL: &str = "[rules.shell-check]\nfiles = [\"bin/*.sh\"]\n";
+const LUAU: &str = "[rules.luau-types]\nfiles = [\"src/*.luau\"]\n[rules.luau-types.options]\nscene = \"menu.plm\"\n";
+
+/// A throwaway project, a git repository, with its folder of fake tools.
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, configuration: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("pleamar-lint-tools-{name}-{}", std::process::id()));
+        let project = Self(root);
+        project.write(".pleamar-lint/config.toml", configuration);
+        project.script("tools/shellcheck", FAKE_SHELLCHECK);
+        project.script("tools/luau-lsp", FAKE_LUAU);
+        project.script("tools/pleamar", FAKE_PLEAMAR);
+        project.write("menu.plm", "known\n");
+        let status = Command::new("git").arg("-C").arg(&project.0).args(["init", "--quiet"]).status().unwrap();
+        assert!(status.success());
+        project
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let file = self.0.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    fn script(&self, path: &str, text: &str) {
+        self.write(path, text);
+        fs::set_permissions(self.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// `(exit code, standard output and error output)`.
+    fn run(&self, arguments: &[&str]) -> (i32, String) {
+        self.run_with(&[], arguments)
+    }
+
+    fn run_with(&self, variables: &[(&str, &Path)], arguments: &[&str]) -> (i32, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"));
+        for name in ["LINT", "LINT_BASE", "LINT_ADD", "LINT_CACHE", "LINT_FAILURES"] {
+            command.env_remove(name);
+        }
+        command
+            .env("PLEAMAR_LINT_VENDOR", self.0.join("tools"))
+            .env("PLEAMAR", self.0.join("tools/pleamar"))
+            .env("FAKE_LOG", self.0.join("tool.log"))
+            .env("FAKE_PLEAMAR_LOG", self.0.join("pleamar.log"))
+            .envs(variables.iter().copied());
+        let output = command.args(arguments).arg(&self.0).output().unwrap();
+        (output.status.code().unwrap(), format!("{}{}", text(&output.stdout), text(&output.stderr)))
+    }
+
+    /// How many times the tool ran so far.
+    fn tool_runs(&self) -> usize {
+        fs::read_to_string(self.0.join("tool.log")).map_or(0, |log| log.lines().count())
+    }
+
+    fn pleamar_runs(&self) -> usize {
+        fs::read_to_string(self.0.join("pleamar.log")).map_or(0, |log| log.lines().count())
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn shell_check_reports_the_line_with_the_code_and_the_text() {
+    let project = Project::new("shell-line", SHELL);
+    project.write("bin/a.sh", "echo a\necho BAD\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.starts_with("bin/a.sh:2: shell-check: SC2086 bad word\n"), "{shown}");
+}
+
+#[test]
+fn an_exception_and_the_baseline_silence_a_tool_finding() {
+    let project = Project::new("shell-quiet", SHELL);
+    project.write("bin/a.sh", "echo a\necho BAD\n");
+    project.write("bin/b.sh", "echo b\n# pleamar-lint: allow shell-check -- needed\necho BAD\n");
+    assert_eq!(project.run(&["--all"]).0, 1);
+    let (code, shown) = project.run(&["--write-baseline"]);
+    assert_eq!(code, 0, "{shown}");
+    let runs = project.tool_runs();
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, project.tool_runs()), (0, runs), "a file the baseline covers runs the tool again: {shown}");
+    assert!(shown.contains("baseline"), "{shown}");
+}
+
+#[test]
+fn an_unused_exception_of_a_tool_rule_is_reported() {
+    let project = Project::new("shell-unused", SHELL);
+    project.write("bin/a.sh", "# pleamar-lint: allow shell-check -- not needed\necho a\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("bin/a.sh:1: exception:"), "{shown}");
+}
+
+#[test]
+fn the_output_is_kept_even_with_faults_and_a_changed_file_runs_again() {
+    let project = Project::new("shell-kept", SHELL);
+    project.write("bin/a.sh", "echo BAD\n");
+    project.write("bin/b.sh", "echo b\n");
+    let first = project.run(&["--all"]);
+    assert_eq!((first.0, project.tool_runs()), (1, 2), "{}", first.1);
+    let second = project.run(&["--all"]);
+    assert_eq!((second.0, project.tool_runs()), (1, 2), "{}", second.1);
+    assert_eq!(first.1, second.1);
+    project.write("bin/b.sh", "echo changed\n");
+    project.run(&["--all"]);
+    assert_eq!(project.tool_runs(), 3);
+    assert_eq!(project.run_with(&[], &["--all"]).0, 1);
+    assert_eq!(project.run(&["--all"]).0, 1);
+    assert_eq!(project.tool_runs(), 3);
+}
+
+#[test]
+fn lint_cache_off_runs_the_tool_again() {
+    let project = Project::new("shell-off", SHELL);
+    project.write("bin/a.sh", "echo a\n");
+    project.run(&["--all"]);
+    let off = Path::new("0");
+    project.run_with(&[("LINT_CACHE", off)], &["--all"]);
+    assert_eq!(project.tool_runs(), 2);
+}
+
+#[test]
+fn a_sourced_file_that_changed_runs_the_tool_again() {
+    let project = Project::new("shell-sourced", SHELL);
+    project.write("bin/a.sh", ". ./lib.sh\necho a\n");
+    project.write("lib.sh", "echo lib\n");
+    assert_eq!(project.run(&["--all"]).0, 0);
+    assert_eq!(project.run(&["--all"]).0, 0);
+    assert_eq!(project.tool_runs(), 1);
+    project.write("lib.sh", "echo BAD\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, project.tool_runs()), (1, 2), "{shown}");
+    assert!(shown.contains("bin/a.sh:2: shell-check: SC1090"), "{shown}");
+}
+
+#[test]
+fn a_tool_that_was_replaced_runs_again() {
+    let project = Project::new("shell-replaced", SHELL);
+    project.write("bin/a.sh", "echo a\n");
+    project.run(&["--all"]);
+    project.script("tools/shellcheck", &format!("{FAKE_SHELLCHECK}# another version\n"));
+    project.run(&["--all"]);
+    assert_eq!(project.tool_runs(), 2);
+}
+
+#[test]
+fn options_reach_the_tool_and_a_shebang_keeps_the_dialect() {
+    let configuration = "[rules.shell-check]\nfiles = [\"bin/*.sh\"]\n[rules.shell-check.options]\n\
+                         severity = \"info\"\nshell = \"dash\"\nexclude_codes = [\"SC2034\"]\n";
+    let project = Project::new("shell-options", configuration);
+    project.write("bin/plain.sh", "echo a\n");
+    project.write("bin/shebang.sh", "#!/bin/bash\necho a\n");
+    project.run(&["--all"]);
+    let log = fs::read_to_string(project.0.join("tool.log")).unwrap();
+    let plain = log.lines().find(|line| line.ends_with("./bin/plain.sh")).unwrap();
+    let shebang = log.lines().find(|line| line.ends_with("./bin/shebang.sh")).unwrap();
+    assert!(plain.contains("--severity=info") && plain.contains("--shell=dash") && plain.contains("--exclude=2034"));
+    assert!(!shebang.contains("--shell"), "{shebang}");
+}
+
+#[test]
+fn luau_types_reports_an_unknown_event_and_keeps_its_output() {
+    let project = Project::new("luau-event", LUAU);
+    project.write("src/a.luau", "emit(\"known\")\nemit(\"unknown\")\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.starts_with("src/a.luau:2: luau-types: TypeError: unknown event unknown\n"), "{shown}");
+    project.run(&["--all"]);
+    assert_eq!((project.tool_runs(), project.pleamar_runs()), (1, 1));
+}
+
+#[test]
+fn a_required_module_that_changed_runs_the_tool_again() {
+    let project = Project::new("luau-module", LUAU);
+    project.write("src/a.luau", "local m = require(\"mod\")\nreturn m\n");
+    project.write("mod.luau", "return 1\n");
+    assert_eq!(project.run(&["--all"]).0, 0);
+    assert_eq!(project.run(&["--all"]).0, 0);
+    assert_eq!(project.tool_runs(), 1);
+    project.write("mod.luau", "return BAD\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, project.tool_runs()), (1, 2), "{shown}");
+    assert!(shown.contains("module is bad"), "{shown}");
+}
+
+#[test]
+fn changed_definitions_make_them_again_and_run_the_tool_again() {
+    let project = Project::new("luau-definitions", LUAU);
+    project.write("src/a.luau", "emit(\"later\")\n");
+    assert_eq!(project.run(&["--all"]).0, 1);
+    assert_eq!(project.run(&["--all"]).0, 1);
+    assert_eq!((project.tool_runs(), project.pleamar_runs()), (1, 1));
+    project.write("menu.plm", "known\nlater\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, project.tool_runs(), project.pleamar_runs()), (0, 2, 2), "{shown}");
+}
+
+#[test]
+fn a_changed_pleamar_program_makes_the_definitions_again() {
+    let project = Project::new("luau-program", LUAU);
+    project.write("src/a.luau", "emit(\"known\")\n");
+    project.run(&["--all"]);
+    project.script("tools/pleamar", &format!("{FAKE_PLEAMAR}# another version\n"));
+    project.run(&["--all"]);
+    assert_eq!(project.pleamar_runs(), 2);
+}
+
+#[test]
+fn ignored_diagnostics_are_left_out() {
+    let configuration = format!("{LUAU}ignore = [\"TypeError\"]\n");
+    let project = Project::new("luau-ignore", &configuration);
+    project.write("src/a.luau", "emit(\"unknown\")\n");
+    assert_eq!(project.run(&["--all"]).0, 0);
+}
+
+#[test]
+fn a_missing_tool_is_an_error_that_says_how_to_install_it() {
+    let project = Project::new("missing", SHELL);
+    project.write("bin/a.sh", "echo a\n");
+    fs::remove_file(project.0.join("tools/shellcheck")).unwrap();
+    // The `PATH` may hold one: the test gives an empty one.
+    let (code, shown) = project.run_with(&[("PATH", Path::new(""))], &["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(shown.contains("`shellcheck` not found") && shown.contains("vendor/install.sh"), "{shown}");
+}
+
+#[test]
+fn a_failing_tool_and_an_unreadable_output_are_errors_not_green() {
+    let project = Project::new("broken", SHELL);
+    project.write("bin/a.sh", "echo a\n");
+    project.script("tools/shellcheck", "#!/bin/sh\necho 'something else'\nexit 1\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, shown.lines().count()), (2, 1), "{shown}");
+    assert!(shown.contains("unreadable") && shown.contains("vendor/install.sh"), "{shown}");
+    project.script("tools/shellcheck", "#!/bin/sh\necho 'cannot' >&2\nexit 4\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("failed"), "{shown}");
+}
+
+#[test]
+fn an_unreadable_kept_output_is_not_believed() {
+    let project = Project::new("corrupt", SHELL);
+    project.write("bin/a.sh", "echo BAD\n");
+    assert_eq!(project.run(&["--all"]).0, 1);
+    let folder = project.0.join(".git/pleamar-lint/output");
+    for entry in fs::read_dir(&folder).unwrap().flatten() {
+        fs::write(entry.path(), "garbage\n0\n").unwrap();
+    }
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, project.tool_runs()), (1, 2), "{shown}");
+}
+
+#[test]
+fn a_failing_pleamar_is_an_error() {
+    let project = Project::new("no-pleamar", LUAU);
+    project.write("src/a.luau", "emit(\"known\")\n");
+    project.script("tools/pleamar", "#!/bin/sh\necho 'no scene' >&2\nexit 3\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("luau-types") && shown.contains("failed"), "{shown}");
+}
+
+/// With the real tools of `vendor/install.sh`: a variable left unquoted, then an unknown event.
+#[test]
+#[ignore = "needs the real tools: vendor/install.sh, and pleamar (PLEAMAR)"]
+fn real_tools_find_an_unquoted_variable_and_an_unknown_event() {
+    let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/linux-x86_64");
+    let configuration = "[rules.shell-check]\nfiles = [\"bin/*.sh\"]\n[rules.shell-check.options]\nseverity = \"info\"\n\
+        [rules.luau-types]\nfiles = [\"src/*.luau\"]\n[rules.luau-types.options]\nscene = \"menu.plm\"\n";
+    let project = Project::new("real", configuration);
+    project.write("bin/a.sh", "#!/bin/sh\nx=$1\necho $x\n");
+    project.write("menu.plm", "scene Menu {\n    surface { size: 300, 60; anchor: top; margin: 60; screens: \"HDMI-A-1\" }\n    event go\n}\n");
+    project.write("src/a.luau", "--!strict\nemit(\"inexistant\")\n");
+    let pleamar = std::env::var_os("PLEAMAR").map(PathBuf::from).unwrap();
+    let (code, shown) = project.run_with(&[("PLEAMAR_LINT_VENDOR", &vendor), ("PLEAMAR", &pleamar)], &["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("bin/a.sh:3: shell-check: SC2086"), "{shown}");
+    assert!(shown.contains("src/a.luau:2: luau-types: TypeError:"), "{shown}");
+}

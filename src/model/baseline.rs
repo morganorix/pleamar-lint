@@ -70,15 +70,17 @@ impl Baseline {
             line: error.span().map(|span| line_at(text, span.start)),
             message: error.message().to_owned(),
         })?;
-        let headers: Vec<usize> = text
+        let headers: Vec<usize> =
+            text.lines().enumerate().filter(|(_, line)| is_entry_header(line)).map(|(index, _)| index + 1).collect();
+        let inline = text
             .lines()
-            .enumerate()
-            .filter(|(_, line)| line.trim() == "[[entry]]")
-            .map(|(index, _)| index + 1)
-            .collect();
+            .position(|line| {
+                line.trim_start().strip_prefix("entry").is_some_and(|rest| rest.trim_start().starts_with('='))
+            })
+            .map(|index| index + 1);
         let mut entries = Vec::new();
         for (index, entry) in document.entry.into_iter().enumerate() {
-            let line = headers.get(index).copied().unwrap_or(1);
+            let line = headers.get(index).copied().or(inline).unwrap_or(1);
             if entry.count == 0 {
                 return Err(ParseError { line: Some(line), message: "`count` must be at least 1".to_owned() });
             }
@@ -200,6 +202,13 @@ fn line_at(text: &str, offset: usize) -> usize {
     text.bytes().take(offset).filter(|byte| *byte == b'\n').count() + 1
 }
 
+/// Whether `line` opens an entry: `[[entry]]`, with a comment after it or not.
+fn is_entry_header(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("[[entry]]")
+        .is_some_and(|rest| rest.trim().is_empty() || rest.trim_start().starts_with('#'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +251,14 @@ mod tests {
         assert!(stale.findings[0].message.starts_with("stale entry"));
         let not_read = baseline.apply(Vec::new(), &BTreeSet::new());
         assert_eq!(not_read, Applied::default());
+    }
+
+    #[test]
+    fn the_line_of_an_entry_is_found_with_a_comment_or_in_the_inline_form() {
+        let commented = "# note\n[[entry]] # why\nrule = \"a\"\nfile = \"b\"\nline = \"c\"\ncount = 0\n";
+        assert_eq!(Baseline::parse(commented).unwrap_err().line, Some(2));
+        let inline = "\nentry = [{ rule = \"a\", file = \"b\", line = \"c\", count = 0 }]\n";
+        assert_eq!(Baseline::parse(inline).unwrap_err().line, Some(2));
     }
 
     #[test]

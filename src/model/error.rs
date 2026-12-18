@@ -25,6 +25,13 @@ pub enum Error {
     },
     /// The crate of the project rules could not be built or run.
     ProjectRules(String),
+    /// A tool run by a rule is missing, failed or gave an output that cannot be read.
+    Tool {
+        /// The rule.
+        rule: String,
+        /// What is wrong, with how to fix it.
+        message: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -40,6 +47,7 @@ impl fmt::Display for Error {
             Self::Configuration { path, line: Some(line), message } => {
                 write!(formatter, "{path}:{line}: {}", one_line(message))
             }
+            Self::Tool { rule, message } => write!(formatter, "rule `{rule}`: {}", one_line(message)),
             Self::ProjectRules(message) => write!(formatter, "project rules: {}", one_line(message)),
             Self::Configuration { path, line: None, message } | Self::Read { path, message } => {
                 write!(formatter, "{path}: {}", one_line(message))

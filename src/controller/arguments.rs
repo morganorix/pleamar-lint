@@ -101,7 +101,6 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         return Err(Error::Usage("`--scope` and `--write-baseline` exclude each other".to_owned()));
     }
     if write_baseline {
-        // The baseline notes the faults of the whole project.
         reach = Reach::All;
     }
     let root = root.unwrap_or_else(|| PathBuf::from("."));

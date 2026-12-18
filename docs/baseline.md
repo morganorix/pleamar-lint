@@ -35,6 +35,8 @@ This covers the rules of a project (`docs/project-rules.md`) too: their binary r
   Only a full run (`--all`) judges every entry of the rules that are on.
 - The last line says how many faults the baseline keeps quiet, when there are some:
   `pleamar-lint: ok (12 files, 3 rules, 2 baselined)`.
+- An entry for an `exception` finding that was fixed is not reported as stale: the exceptions are judged in every file, not
+  by a rule that read it, so the baseline cannot tell. Remove such an entry by hand, or write the baseline again.
 - The name `baseline` is reserved (like `exception`): no rule may have it.
 - The baseline is read at each run, so editing it takes effect on the next one. A file whose faults are all noted is
   not clean, hence never cached as clean ([scope.md](scope.md)). Changing `.pleamar-lint/` since `LINT_BASE`

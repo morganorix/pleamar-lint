@@ -1,6 +1,7 @@
 //! What every rule provides.
 
 use crate::model::finding::LineFinding;
+use crate::model::tool::ToolRule;
 use serde::de::DeserializeOwned;
 
 /// One file given to a rule: its path, relative to the project root, and its whole content.
@@ -27,6 +28,12 @@ pub trait Rule {
     /// is then never cached, since it might read anything; a rule checking one file is, as it
     /// judges nothing but its file. `Some(Vec::new())` declares that the rule reads nothing else.
     fn cache_inputs(&self) -> Option<Vec<String>> {
+        None
+    }
+
+    /// The external program the rule runs: its findings then come from the service that runs it
+    /// (`several_files` must be true) and not from [`Rule::check`]. By default none.
+    fn tool(&self) -> Option<&dyn ToolRule> {
         None
     }
 

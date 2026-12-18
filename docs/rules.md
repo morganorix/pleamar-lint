@@ -76,6 +76,51 @@ local function run()
 end
 ```
 
+## shell-check
+
+**Purpose** (shell scripts): runs [ShellCheck](https://www.shellcheck.net) on each file, following the files it sources
+(`-x`: `. ./lib.sh`, `source lib.sh`, or a `# shellcheck source=lib.sh` line; a path built with a variable is not
+followed, as ShellCheck itself does not). A finding says `SCxxxx` and the text of ShellCheck.
+**Options:** `severity` (`error`, `warning`, `info` or `style`; default `warning`), `shell` (the dialect of the files
+with no `#!` line; a file with one keeps its own), `exclude_codes` (codes such as `"SC2034"` left out).
+The program is looked for in `vendor/<platform>/` of the skill, then in `PATH`; see [vendor/README.md](../vendor/README.md).
+
+Faulty (`severity = "info"`):
+```
+x=$1
+echo $x
+```
+Correct:
+```
+x=$1
+echo "$x"
+```
+Exception: `# pleamar-lint: allow shell-check -- the value is a number` on the line or the line above.
+Missing program, failure or unreadable output: one error line and exit code 2, never a green run.
+
+## luau-types
+
+**Purpose** (`.luau`): runs [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) on each file against the Luau
+definitions of a scene, written by `pleamar --luau-types` (the program of `PLEAMAR`, else of `PATH`) into the cache
+folder of the repository, never into the project. An unknown event (`emit("inexistant")`) or a value of the wrong type is
+a finding, said as `Name: text` on one line (cut at 160 characters). Type errors need `--!strict` in the file. A name of a
+fact that the scene does not declare is not seen: the definitions let any name through.
+**Options:** `scene` (required, e.g. `"menu.plm"`), `ignore` (names of diagnostics left out, e.g. `"SameLineStatement"`).
+
+Faulty:
+```
+--!strict
+emit("inexistant")
+```
+Correct:
+```
+--!strict
+emit("go")
+```
+Exception: `-- pleamar-lint: allow luau-types -- the engine accepts it` on the line or the line above.
+Errors are as for `shell-check`; the definitions are made again only when a `.plm` file, the logic next to the scene
+(`menu.luau` for `menu.plm`) or the program `pleamar` changed. See [scope.md](scope.md) for what is kept between runs.
+
 ## Generic kinds
 
 The kinds below have no fixed name: a project declares as many rules of each kind as it needs, each under its own

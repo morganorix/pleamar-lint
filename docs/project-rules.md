@@ -76,7 +76,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-pleamar-lint = { path = "/home/me/pleamar/lint" }
+pleamar-lint = { path = "/path/to/pleamar-lint" }
 serde = { version = "1", features = ["derive"] }
 
 [workspace]

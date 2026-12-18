@@ -1,6 +1,6 @@
-# The generic rules of the menu (~/pleamar/menu), taken from tests/Lint/lint.sh (line of each rule
-# given above it). The rules proper to the menu are not here (lot 3).
-# $plm in lint.sh: every .plm outside tests/; $luau: every .luau of src/ but src/Core/Host.luau, and menu.luau.
+# The generic rules of a menu project, taken from its former lint script (the line of each rule is given above it).
+# The rules proper to the project are not here.
+# In that script: $plm is every .plm outside tests/; $luau is every .luau of src/ but src/Core/Host.luau, and menu.luau.
 
 # l. 29: couleurs
 [rules.colors]

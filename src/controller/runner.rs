@@ -9,13 +9,14 @@ use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::Report;
 use crate::model::rule::Source;
-use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_together};
+use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_found, check_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::service::cache::{Cache, LastRun};
 use crate::service::files::{
     is_folder, project_files, read_text, read_text_if_present, running_program, write_text_atomically,
 };
 use crate::service::git::Repository;
+use crate::service::tools::{self, Environment};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a run gives.
@@ -126,13 +127,20 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     }
 
     let usable = cache.as_ref().filter(|_| request.cache && program.is_some());
+    // Definitions need a folder even without git; outputs are kept only where clean results are.
+    let storage = cache.clone().unwrap_or_else(|| Cache::new(&std::env::temp_dir()));
+    let remembered = Remembered {
+        clean: usable.map(|cache| (cache, &current)),
+        storage: &storage,
+        outputs: request.cache && cache.is_some(),
+    };
     let (mut report, judged) = check(
         request,
         &project,
         &rules,
         &configuration.names(),
         decision.scope.as_ref(),
-        usable.map(|cache| (cache, &current)),
+        &remembered,
         retried.is_none() && !request.write_baseline,
     )?;
     let mut written = None;
@@ -142,7 +150,6 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         let (added, removed) = baseline::changes(&old, &entries);
         write_text_atomically(&baseline_path, &baseline::render(&entries))?;
         written = Some(Outcome::Written { added, removed, total: entries.len() });
-        // What was noted is quiet from now on.
         report.findings.clear();
     } else {
         let applied = noted.apply(std::mem::take(&mut report.findings), &judged);
@@ -180,6 +187,16 @@ fn listed(scope: Option<Scope>, summary: Summary, project: Vec<String>) -> Outco
     Outcome::Listed { files, reason }
 }
 
+/// What earlier runs left that this one may use.
+struct Remembered<'run> {
+    /// Clean results, with the state of this run.
+    clean: Option<(&'run Cache, &'run LastRun)>,
+    /// Where the outputs of tools and the definitions are kept.
+    storage: &'run Cache,
+    /// Whether the outputs kept may be used.
+    outputs: bool,
+}
+
 /// Checks each file with the rules that read it in this scope. A file whose rules comparing one
 /// file were clean on the same contents is not checked again by them.
 fn check(
@@ -188,9 +205,10 @@ fn check(
     rules: &[ActiveRule],
     known_rules: &[&str],
     scope: Option<&Scope>,
-    cache: Option<(&Cache, &LastRun)>,
+    remembered: &Remembered<'_>,
     every_rule: bool,
 ) -> Result<(Report, BTreeSet<(String, String)>), Error> {
+    let cache = remembered.clean;
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
         for path in files_of_rule(rule, project, scope) {
@@ -200,7 +218,9 @@ fn check(
     // Reference files, read once: their texts for the rules, their fingerprints for the cache.
     // Looked for in the whole project, even when only some files are checked.
     let whole_project = match request.selection {
-        Selection::Files(_) if rules.iter().any(ActiveRule::has_references) => Some(project_files(&request.root)?),
+        Selection::Files(_) if rules.iter().any(|rule| rule.has_references() || rule.rule().tool().is_some()) => {
+            Some(project_files(&request.root)?)
+        }
         _ => None,
     };
     let candidates = whole_project.as_deref().unwrap_or(project);
@@ -238,8 +258,7 @@ fn check(
             // Clean only for the rules that judged it: in another scope, others may read it.
             for rule in file_rules.iter().filter(|rule| !rule.rule().several_files()) {
                 parts.push(rule.name().to_owned());
-                // What the rule declares reading besides the file (`Rule::cache_inputs`).
-                parts.extend(rule.rule().cache_inputs().unwrap_or_default());
+                parts.extend(written_inputs(rule));
             }
             for (path, content) in &references {
                 if file_rules.iter().any(|rule| rule.refers_to(path)) {
@@ -277,7 +296,18 @@ fn check(
         if key.as_ref().is_some_and(|(cache, key)| cache.is_clean(key)) {
             continue;
         }
-        let findings = check_together(rule, &files, known_rules);
+        let findings = if let Some(tool) = rule.rule().tool() {
+            let environment = Environment {
+                root: &request.root,
+                project: whole_project.as_deref().unwrap_or(project),
+                storage: remembered.storage,
+                use_outputs: remembered.outputs,
+            };
+            let found = tools::run(rule.name(), tool, &environment, &files)?;
+            check_found(rule, &files, &found, known_rules)
+        } else {
+            check_together(rule, &files, known_rules)
+        };
         if let Some((cache, key)) = key.filter(|_| every_rule && findings.is_empty()) {
             cache.remember_clean(&key);
         }
@@ -285,6 +315,15 @@ fn check(
     }
     report.findings.sort();
     Ok((report, judged))
+}
+
+/// What the rule declares reading besides its files (`Rule::cache_inputs`), each text written with its
+/// length so that two lists of inputs cannot make the same key.
+fn written_inputs(rule: &ActiveRule) -> Vec<String> {
+    let inputs = rule.rule().cache_inputs().unwrap_or_default();
+    let mut written = vec![format!("inputs {}", inputs.len())];
+    written.extend(inputs.iter().map(|input| format!("{}:{input}", input.len())));
+    written
 }
 
 /// What a clean result of a rule comparing several files depends on: the program, the
@@ -297,15 +336,10 @@ fn several_key(
     current: &LastRun,
     references: &BTreeMap<&str, String>,
 ) -> Option<String> {
-    let inputs = rule.rule().cache_inputs()?;
-    let mut parts = vec![
-        "several-files".to_owned(),
-        current.binary.clone(),
-        current.configuration.clone(),
-        rule.name().to_owned(),
-        format!("inputs {}", inputs.len()),
-    ];
-    parts.extend(inputs);
+    rule.rule().cache_inputs()?;
+    let mut parts =
+        vec!["several-files".to_owned(), current.binary.clone(), current.configuration.clone(), rule.name().to_owned()];
+    parts.extend(written_inputs(rule));
     parts.push("files".to_owned());
     for source in files {
         parts.extend([source.path.to_owned(), fingerprint(source.text.as_bytes())]);

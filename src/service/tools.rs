@@ -1,0 +1,293 @@
+//! Running the external programs of the rules that have one (`shell-check`, `luau-types`): finding
+//! the program, making the Luau definitions, running it on many files at once, and keeping what it
+//! said, faults included, so that a file that did not change does not run it again.
+
+use crate::core::fingerprint::fingerprint;
+use crate::model::error::Error;
+use crate::model::finding::LineFinding;
+use crate::model::rule::Source;
+use crate::model::tool::{ToolOutput, ToolRule};
+use crate::service::cache::Cache;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Folder of the tools, when the variable names one (tests give theirs); else `vendor/<platform>/` of the skill.
+const VENDOR_VARIABLE: &str = "PLEAMAR_LINT_VENDOR";
+/// The program of pleamar that writes the Luau definitions, when the variable names one; else searched in `PATH`.
+const PLEAMAR_VARIABLE: &str = "PLEAMAR";
+const FIX: &str = "run vendor/install.sh";
+
+/// What a run of a tool needs besides its rule.
+#[derive(Debug, Clone, Copy)]
+pub struct Environment<'run> {
+    /// Project root: the working folder of the tool.
+    pub root: &'run Path,
+    /// Every file of the project, sorted.
+    pub project: &'run [String],
+    /// Where outputs and definitions are kept.
+    pub storage: &'run Cache,
+    /// Whether outputs kept before may be used (`LINT_CACHE=0` turns it off).
+    pub use_outputs: bool,
+}
+
+/// The findings of `tool` on `files`, each with the index of its file in `files`.
+///
+/// # Errors
+///
+/// [`Error::Tool`] when the program is missing, cannot be run, fails or gives an output that cannot
+/// be read, or when the Luau definitions cannot be made.
+pub fn run(
+    rule: &str,
+    tool: &dyn ToolRule,
+    environment: &Environment<'_>,
+    files: &[Source<'_>],
+) -> Result<Vec<(usize, LineFinding)>, Error> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let error = |message: String| Error::Tool { rule: rule.to_owned(), message };
+    let broken = |message: String| error(format!("{message}; {FIX}"));
+    let name = tool.program();
+    let program = find_tool(name).ok_or_else(|| broken(format!("`{name}` not found")))?;
+    let program_fingerprint = program_fingerprint(&program, environment.storage)
+        .map_err(|read| broken(format!("`{}`: {read}", program.display())))?;
+    let mut reader = Reader { environment: *environment, texts: BTreeMap::new() };
+    let definitions = tool.scene().map(|scene| definitions(scene, &mut reader)).transpose().map_err(&error)?;
+    let definitions_path = definitions.as_ref().map(|(path, _)| path.display().to_string());
+    let definitions_fingerprint = definitions.as_ref().map_or("", |(_, found)| found.as_str());
+
+    // `(file index, key, arguments)` of each file whose output is not already known.
+    let mut found: Vec<(usize, LineFinding)> = Vec::new();
+    let mut pending: Vec<(usize, String, Vec<String>)> = Vec::new();
+    for (index, source) in files.iter().enumerate() {
+        let arguments = tool.arguments(source.path, source.text, definitions_path.as_deref());
+        let mut parts = vec![
+            "tool-output".to_owned(),
+            program_fingerprint.clone(),
+            tool.settings(),
+            definitions_fingerprint.to_owned(),
+            source.path.to_owned(),
+            fingerprint(source.text.as_bytes()),
+            tool.arguments(source.path, source.text, None).join("\u{1}"),
+        ];
+        let mut read = |path: &str| reader.read(path);
+        for dependency in tool.dependencies(source.path, source.text, &mut read) {
+            let content = reader.read(&dependency).unwrap_or_default();
+            parts.extend([dependency, fingerprint(content.as_bytes())]);
+        }
+        let key = fingerprint(joined(&parts).as_bytes());
+        let kept = environment.use_outputs.then(|| environment.storage.output(&key)).flatten();
+        match kept.and_then(|output| tool.interpret(source.path, &output).ok()) {
+            Some(findings) => found.extend(findings.into_iter().map(|finding| (index, finding))),
+            None => pending.push((index, key, arguments)),
+        }
+    }
+
+    let outputs = run_all(&program, environment.root, &pending);
+    for ((index, key, _), output) in pending.iter().zip(outputs) {
+        let source = files.get(*index).ok_or_else(|| error("internal: no such file".to_owned()))?;
+        let output = output.map_err(|message| broken(format!("`{name}`: {message}")))?;
+        let findings = tool.interpret(source.path, &output).map_err(&broken)?;
+        if environment.use_outputs {
+            environment.storage.remember_output(key, &output);
+        }
+        found.extend(findings.into_iter().map(|finding| (*index, finding)));
+    }
+    Ok(found)
+}
+
+/// The fingerprint of the content of `program`. A program is big (some tens of megabytes): its
+/// fingerprint is kept with its state (place, size, times of change and of replacement, which a copy
+/// that keeps the date cannot forge) and made again when the state differs.
+fn program_fingerprint(program: &Path, storage: &Cache) -> Result<String, std::io::Error> {
+    let state = std::fs::metadata(program)?;
+    let stamp = format!(
+        "{} {} {} {} {}.{} {}.{}",
+        program.display(),
+        state.dev(),
+        state.ino(),
+        state.size(),
+        state.mtime(),
+        state.mtime_nsec(),
+        state.ctime(),
+        state.ctime_nsec()
+    );
+    if let Some(kept) = storage.program_fingerprint(&stamp) {
+        return Ok(kept);
+    }
+    let found = fingerprint(&std::fs::read(program)?);
+    storage.remember_program_fingerprint(&stamp, &found);
+    Ok(found)
+}
+
+/// Reads the files of the project, each once.
+struct Reader<'run> {
+    environment: Environment<'run>,
+    texts: BTreeMap<String, Option<String>>,
+}
+
+impl Reader<'_> {
+    /// The text of the project file `path`; `None` when the project has no such file.
+    fn read(&mut self, path: &str) -> Option<String> {
+        if let Some(known) = self.texts.get(path) {
+            return known.clone();
+        }
+        let text = self
+            .environment
+            .project
+            .binary_search_by(|candidate| candidate.as_str().cmp(path))
+            .ok()
+            .and_then(|_| std::fs::read(self.environment.root.join(path)).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        self.texts.insert(path.to_owned(), text.clone());
+        text
+    }
+}
+
+/// The parts of a key, each written with its length: no two lists of parts make the same text.
+fn joined(parts: &[String]) -> String {
+    parts.iter().fold(String::new(), |mut text, part| {
+        let _ = writeln!(text, "{}:{part}", part.len());
+        text
+    })
+}
+
+/// The definitions of `scene`: the file and the fingerprint of its content. Made again only when a
+/// `.plm` file, the logic next to the scene or the program that writes them changed.
+fn definitions(scene: &str, reader: &mut Reader<'_>) -> Result<(PathBuf, String), String> {
+    let program = find_pleamar().ok_or_else(|| {
+        format!(
+            "`pleamar` not found, needed for the definitions of `{scene}`: set {PLEAMAR_VARIABLE} or add it to PATH"
+        )
+    })?;
+    let program_fingerprint = program_fingerprint(&program, reader.environment.storage)
+        .map_err(|error| format!("`{}`: {error}", program.display()))?;
+    let logic = format!("{}.luau", scene.strip_suffix(".plm").unwrap_or(scene));
+    let mut parts = vec!["definitions".to_owned(), program_fingerprint, scene.to_owned()];
+    let scenes: Vec<String> = reader
+        .environment
+        .project
+        .iter()
+        .filter(|path| {
+            Path::new(path.as_str()).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("plm"))
+                || *path == scene
+                || **path == logic
+        })
+        .cloned()
+        .collect();
+    for path in scenes {
+        let text = reader.read(&path).unwrap_or_default();
+        parts.extend([path, fingerprint(text.as_bytes())]);
+    }
+    let key = fingerprint(joined(&parts).as_bytes());
+    let storage = reader.environment.storage;
+    if let Some(path) = storage.definitions(&key)
+        && let Ok(text) = std::fs::read(&path)
+    {
+        return Ok((path, fingerprint(&text)));
+    }
+    let output = Command::new(&program)
+        .arg("--luau-types")
+        .arg(format!("./{scene}"))
+        .current_dir(reader.environment.root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run `{}`: {error}", program.display()))?;
+    if !output.status.success() || output.stdout.is_empty() {
+        let first = String::from_utf8_lossy(&output.stderr).lines().next().unwrap_or("no message").to_owned();
+        return Err(format!("`pleamar --luau-types {scene}` failed: {first}"));
+    }
+    let path = storage
+        .remember_definitions(&key, &String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "cannot keep the definitions in the cache folder".to_owned())?;
+    Ok((path, fingerprint(&output.stdout)))
+}
+
+/// Runs `program` once for each of `jobs` (their arguments), as many at once as the machine has
+/// cores. The outputs come in the order of the jobs.
+fn run_all(program: &Path, root: &Path, jobs: &[(usize, String, Vec<String>)]) -> Vec<Result<ToolOutput, String>> {
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<Result<ToolOutput, String>>>> = Mutex::new(jobs.iter().map(|_| None).collect());
+    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(jobs.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let position = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((_, _, arguments)) = jobs.get(position) else { break };
+                    let result = run_one(program, root, arguments);
+                    if let Ok(mut slots) = results.lock()
+                        && let Some(slot) = slots.get_mut(position)
+                    {
+                        *slot = Some(result);
+                    }
+                }
+            });
+        }
+    });
+    let slots = results.into_inner().unwrap_or_default();
+    jobs.iter()
+        .enumerate()
+        .map(|(position, _)| slots.get(position).cloned().flatten().unwrap_or_else(|| Err("did not run".to_owned())))
+        .collect()
+}
+
+/// One run: no shell, the arguments are given one by one.
+fn run_one(program: &Path, root: &Path, arguments: &[String]) -> Result<ToolOutput, String> {
+    let output = Command::new(program)
+        .args(arguments)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run it: {error}"))?;
+    Ok(ToolOutput {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+/// The tool `name`: in the tools folder, else in `PATH`.
+fn find_tool(name: &str) -> Option<PathBuf> {
+    let folder = std::env::var_os(VENDOR_VARIABLE).map_or_else(
+        || {
+            let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor").join(platform)
+        },
+        PathBuf::from,
+    );
+    let own = folder.join(name);
+    if own.is_file() {
+        return Some(own);
+    }
+    in_path(name)
+}
+
+fn find_pleamar() -> Option<PathBuf> {
+    match std::env::var_os(PLEAMAR_VARIABLE) {
+        Some(path) if !path.is_empty() => Some(PathBuf::from(path)).filter(|found| found.is_file()),
+        _ => in_path("pleamar"),
+    }
+}
+
+fn in_path(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths).map(|folder| folder.join(name)).find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_of_a_key_cannot_run_into_each_other() {
+        let one = joined(&["a\nb".to_owned(), "c".to_owned()]);
+        let other = joined(&["a".to_owned(), "b\nc".to_owned()]);
+        assert_ne!(one, other);
+    }
+}

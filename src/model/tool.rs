@@ -1,0 +1,105 @@
+//! What a rule that runs an external program tells the service that runs it: no process, no file here.
+
+use crate::model::finding::LineFinding;
+
+/// What a run of the program gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutput {
+    /// Exit code; `None` when a signal ended the program.
+    pub code: Option<i32>,
+    /// Standard output.
+    pub stdout: String,
+    /// Error output.
+    pub stderr: String,
+}
+
+/// Reads a file of the project by its path relative to the root; `None` when it is not one.
+pub type ReadProject<'read> = &'read mut dyn FnMut(&str) -> Option<String>;
+
+/// A rule whose findings come from an external program run on each file it reads.
+pub trait ToolRule {
+    /// Name of the program, searched in the `vendor` folder of the skill then in `PATH`.
+    fn program(&self) -> &'static str;
+
+    /// The options that change what the program says, as text: written into the key of the cache.
+    fn settings(&self) -> String;
+
+    /// The scene whose Luau definitions the program is given, if it needs them.
+    fn scene(&self) -> Option<&str> {
+        None
+    }
+
+    /// Arguments that check the file `path` (relative to the project root, which is the working
+    /// folder), whose content is `text`. `definitions` is the file of definitions, when `scene` is given.
+    fn arguments(&self, path: &str, text: &str, definitions: Option<&str>) -> Vec<String>;
+
+    /// The files, besides the file itself, that its result depends on, transitively: `read` gives
+    /// the content of a project file.
+    fn dependencies(&self, path: &str, text: &str, read: ReadProject<'_>) -> Vec<String>;
+
+    /// The findings of the file `path` in `output`.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with an output that cannot be trusted (failure, text of no known shape).
+    fn interpret(&self, path: &str, output: &ToolOutput) -> Result<Vec<LineFinding>, String>;
+}
+
+/// The path `reference`, written in the file `from`, as a path relative to the project root;
+/// `None` when it leaves the project or is absolute.
+#[must_use]
+pub fn resolve(from: &str, reference: &str) -> Option<String> {
+    if reference.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = from.rsplit_once('/').map_or("", |(folder, _)| folder).split('/').collect();
+    parts.retain(|part| !part.is_empty());
+    for part in reference.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// `text` on one line: spaces folded, cut to `limit` characters with `…`.
+#[must_use]
+pub fn short(text: &str, limit: usize) -> String {
+    let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if folded.chars().count() <= limit {
+        return folded;
+    }
+    let mut cut: String = folded.chars().take(limit.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+/// `path` as the program writes it: without a leading `./`.
+#[must_use]
+pub fn plain(path: &str) -> &str {
+    path.strip_prefix("./").unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_are_resolved_from_the_folder_of_the_file() {
+        assert_eq!(resolve("bin/a", "./lib.sh").as_deref(), Some("bin/lib.sh"));
+        assert_eq!(resolve("bin/a", "../lib/x.sh").as_deref(), Some("lib/x.sh"));
+        assert_eq!(resolve("a", "x").as_deref(), Some("x"));
+        assert_eq!(resolve("a", "../x"), None);
+        assert_eq!(resolve("a", "/etc/x"), None);
+    }
+
+    #[test]
+    fn short_text_is_folded_and_cut() {
+        assert_eq!(short("a\n\tb   c", 10), "a b c");
+        assert_eq!(short("abcdefgh", 5), "abcd…");
+    }
+}

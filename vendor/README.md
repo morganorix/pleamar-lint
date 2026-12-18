@@ -1,0 +1,17 @@
+# Vendored tools
+
+`install.sh` downloads two programs into `vendor/linux-x86_64/` (ignored by git). It checks the
+SHA-256 of each archive and refuses to install when it differs. Run it again: nothing is downloaded
+when the tools are already in place. Other platforms: it prints one error line.
+
+| Tool | Version | Licence | Source |
+|---|---|---|---|
+| luau-lsp | 1.71.0 | MIT | https://github.com/JohnnyMorganz/luau-lsp/tree/1.71.0 |
+| ShellCheck | 0.12.0 | GPLv3 | https://github.com/koalaman/shellcheck/tree/v0.12.0 |
+
+ShellCheck is a separate program, run as its own process; `pleamar-lint` is not linked with it.
+Its source for this exact version is at the link above.
+
+Variables: `VENDOR_MIRROR` replaces `https://github.com` in the download addresses (tests);
+`PLEAMAR_LINT_VENDOR` names the folder where `pleamar-lint` looks for the tools (else this
+`vendor/<platform>/`, then `PATH`).

@@ -1,0 +1,244 @@
+//! `luau-types`: luau-lsp type-checks each Luau file against the definitions of a scene (written
+//! by `pleamar --luau-types`), so an unknown event or a value of the wrong type is a finding. A
+//! finding says the name of the diagnostic and its text on one line (luau-lsp exits with 1 on a type
+//! error, and writes it on its error output). A name of a fact that the
+//! scene does not declare is not seen: the definitions let any name through.
+//!
+//! Options: `scene` (required, e.g. `menu.plm`) and `ignore` (names of diagnostics left out, e.g.
+//! `SameLineStatement`). The result of a file depends on the modules it `require`s, found when
+//! their path is written as text.
+
+use crate::model::finding::LineFinding;
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::compiled;
+use crate::model::tool::{ReadProject, ToolOutput, ToolRule, plain, resolve, short};
+use regex::Regex;
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+/// Name of the kind of rule, and of the rule when `kind` is not given.
+pub const NAME: &str = "luau-types";
+
+/// Longest message, in characters.
+const MESSAGE_LIMIT: usize = 160;
+
+/// Ends of a module path, in the order luau-lsp tries them.
+const MODULE_ENDINGS: [&str; 5] = ["", ".luau", ".lua", "/init.luau", "/init.lua"];
+
+static REQUIRE: LazyLock<Regex> = LazyLock::new(|| compiled(r#"\brequire\s*\(?\s*(?:"([^"]+)"|'([^']+)')"#));
+static DIAGNOSTIC: LazyLock<Regex> =
+    LazyLock::new(|| compiled(r"^(.+)\((\d+),\d+(?:-\d+)?\): ([A-Za-z][A-Za-z0-9]*): (.*)$"));
+static NAME_OF_DIAGNOSTIC: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[A-Za-z][A-Za-z0-9]*$"));
+
+/// Options of `luau-types`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LuauTypesOptions {
+    /// The scene whose definitions the files are checked against.
+    pub scene: Option<String>,
+    /// Diagnostics left out.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+}
+
+/// See the module documentation.
+#[derive(Debug, Clone)]
+pub struct LuauTypes {
+    scene: String,
+    ignore: Vec<String>,
+}
+
+impl Configurable for LuauTypes {
+    type Options = LuauTypesOptions;
+
+    fn configured(options: LuauTypesOptions) -> Result<Self, String> {
+        let scene = options.scene.filter(|scene| !scene.is_empty()).ok_or("option `scene` is missing")?;
+        if scene.starts_with('-') || scene.starts_with('/') {
+            return Err("option `scene` is not a path inside the project".to_owned());
+        }
+        if let Some(name) = options.ignore.iter().find(|name| !NAME_OF_DIAGNOSTIC.is_match(name)) {
+            return Err(format!("option `ignore`: `{name}` is not the name of a diagnostic"));
+        }
+        Ok(Self { scene, ignore: options.ignore })
+    }
+}
+
+impl Rule for LuauTypes {
+    fn several_files(&self) -> bool {
+        true
+    }
+
+    fn check(&self, _: &str) -> Vec<LineFinding> {
+        Vec::new()
+    }
+
+    fn tool(&self) -> Option<&dyn ToolRule> {
+        Some(self)
+    }
+}
+
+impl ToolRule for LuauTypes {
+    fn program(&self) -> &'static str {
+        "luau-lsp"
+    }
+
+    fn settings(&self) -> String {
+        format!("{} {}", self.scene, self.ignore.join(","))
+    }
+
+    fn scene(&self) -> Option<&str> {
+        Some(&self.scene)
+    }
+
+    fn arguments(&self, path: &str, _: &str, definitions: Option<&str>) -> Vec<String> {
+        let mut arguments = vec!["analyze".to_owned()];
+        arguments.extend(definitions.map(|file| format!("--definitions={file}")));
+        arguments.push(format!("./{path}"));
+        arguments
+    }
+
+    fn dependencies(&self, path: &str, text: &str, read: ReadProject<'_>) -> Vec<String> {
+        let mut found = BTreeSet::new();
+        let mut pending = vec![(path.to_owned(), text.to_owned())];
+        if read(".luaurc").is_some() {
+            found.insert(".luaurc".to_owned());
+        }
+        while let Some((from, content)) = pending.pop() {
+            for reference in required(&content) {
+                let bases = [resolve(&from, &reference), resolve("", &reference)];
+                for base in bases.into_iter().flatten() {
+                    for ending in MODULE_ENDINGS {
+                        let candidate = format!("{base}{ending}");
+                        if candidate != path
+                            && !found.contains(&candidate)
+                            && let Some(module) = read(&candidate)
+                        {
+                            found.insert(candidate.clone());
+                            pending.push((candidate, module));
+                        }
+                    }
+                }
+            }
+        }
+        found.into_iter().collect()
+    }
+
+    fn interpret(&self, path: &str, output: &ToolOutput) -> Result<Vec<LineFinding>, String> {
+        // Lint warnings come on the standard output, type errors on the error output, with lines of information.
+        let mut diagnostics = Vec::new();
+        for stream in [&output.stdout, &output.stderr] {
+            diagnostics.extend(diagnostics_of(stream)?);
+        }
+        // 0: nothing worse than a warning; 1: a type error (or a failure, told apart by the lack of diagnostic).
+        if !(output.code == Some(0) || (output.code == Some(1) && !diagnostics.is_empty())) {
+            let reason = output.stderr.lines().find(|line| !line.starts_with('[')).unwrap_or("no message");
+            return Err(format!("luau-lsp failed (exit {:?}): {reason}", output.code));
+        }
+        Ok(diagnostics
+            .into_iter()
+            .filter(|(file, _, name, _)| file == path && !self.ignore.contains(name))
+            .map(|(_, line, name, message)| LineFinding::new(line, short(&format!("{name}: {message}"), MESSAGE_LIMIT)))
+            .collect())
+    }
+}
+
+/// `(file, line, name, message)` of each diagnostic of `stream`; the lines after one continue its message.
+fn diagnostics_of(stream: &str) -> Result<Vec<(String, usize, String, String)>, String> {
+    let mut diagnostics: Vec<(String, usize, String, String)> = Vec::new();
+    for line in stream.lines().filter(|line| !line.trim().is_empty()) {
+        if line.starts_with("[ERROR]") {
+            return Err(format!("luau-lsp: {line}"));
+        }
+        if line.starts_with("[INFO]") || line.starts_with("[WARN]") {
+            continue;
+        }
+        if let Some(captures) = DIAGNOSTIC.captures(line) {
+            let found = |index: usize| captures.get(index).map_or("", |matched| matched.as_str());
+            let number = found(2).parse().map_err(|_| format!("unreadable luau-lsp output: `{line}`"))?;
+            diagnostics.push((plain(found(1)).to_owned(), number, found(3).to_owned(), found(4).to_owned()));
+        } else if let Some((_, _, _, message)) = diagnostics.last_mut() {
+            message.push(' ');
+            message.push_str(line.trim());
+        } else {
+            return Err(format!("unreadable luau-lsp output: `{line}`"));
+        }
+    }
+    Ok(diagnostics)
+}
+
+/// The modules a file requires, as written.
+fn required(text: &str) -> Vec<String> {
+    REQUIRE
+        .captures_iter(text)
+        .filter_map(|captures| captures.get(1).or_else(|| captures.get(2)))
+        .map(|matched| matched.as_str().to_owned())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(options: &str) -> LuauTypes {
+        LuauTypes::configured(toml::from_str(options).unwrap()).unwrap()
+    }
+
+    fn output(stdout: &str) -> ToolOutput {
+        ToolOutput { code: Some(0), stdout: stdout.to_owned(), stderr: "[INFO] Loading\n".to_owned() }
+    }
+
+    #[test]
+    fn a_diagnostic_is_one_short_line_with_its_name() {
+        let text = "a.luau(2,6): TypeError: Expected this to be\n\t'\"x\" | \"y\"'\nbut got\n\t'\"z\"'\n";
+        let found = rule("scene = \"m.plm\"").interpret("a.luau", &output(text)).unwrap();
+        assert_eq!(found, [LineFinding::new(2, "TypeError: Expected this to be '\"x\" | \"y\"' but got '\"z\"'")]);
+        let long = format!("a.luau(1,1): TypeError: {}\n", "word ".repeat(100));
+        let found = rule("scene = \"m.plm\"").interpret("a.luau", &output(&long)).unwrap();
+        assert_eq!(found.first().map(|one| one.message.chars().count()), Some(MESSAGE_LIMIT));
+    }
+
+    #[test]
+    fn ignored_names_and_other_files_are_left_out() {
+        let text = "./a.luau(1,7): SameLineStatement: x\n./a.luau(2,1): LocalUnused: y\nb.luau(1,1): TypeError: z\n";
+        let found =
+            rule("scene = \"m.plm\"\nignore = [\"SameLineStatement\"]").interpret("a.luau", &output(text)).unwrap();
+        assert_eq!(found, [LineFinding::new(2, "LocalUnused: y")]);
+    }
+
+    #[test]
+    fn a_failure_or_an_unreadable_output_is_an_error() {
+        let configured = rule("scene = \"m.plm\"");
+        assert!(configured.interpret("a.luau", &output("garbage\n")).is_err());
+        let failed = ToolOutput { code: Some(1), stdout: String::new(), stderr: "boom\n".to_owned() };
+        assert!(configured.interpret("a.luau", &failed).is_err());
+        let faulty = ToolOutput {
+            code: Some(1),
+            stdout: String::new(),
+            stderr: "[INFO] x\na.luau(1,1): TypeError: x\n".to_owned(),
+        };
+        assert_eq!(configured.interpret("a.luau", &faulty).unwrap().len(), 1);
+        let lost = ToolOutput { code: Some(0), stdout: String::new(), stderr: "[ERROR] no file\n".to_owned() };
+        assert!(configured.interpret("a.luau", &lost).is_err());
+        assert_eq!(configured.interpret("a.luau", &output("")).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn options_are_refused_when_wrong() {
+        for options in ["", "scene = \"\"", "scene = \"-x\"", "scene = \"a.plm\"\nignore = [\"a b\"]"] {
+            assert!(LuauTypes::configured(toml::from_str(options).unwrap()).is_err(), "{options}");
+        }
+    }
+
+    #[test]
+    fn required_modules_are_followed_transitively() {
+        let mut read = |path: &str| match path {
+            "src/Core/Host.luau" => Some("local x = require(\"src/Core/Deep\")".to_owned()),
+            "src/Core/Deep/init.luau" => Some(String::new()),
+            ".luaurc" => Some("{}".to_owned()),
+            _ => None,
+        };
+        let found = rule("scene = \"m.plm\"").dependencies("a.luau", "local h = require(\"src/Core/Host\")", &mut read);
+        assert_eq!(found, [".luaurc", "src/Core/Deep/init.luau", "src/Core/Host.luau"]);
+    }
+}

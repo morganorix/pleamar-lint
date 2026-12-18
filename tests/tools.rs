@@ -157,6 +157,24 @@ fn the_output_is_kept_even_with_faults_and_a_changed_file_runs_again() {
     assert_eq!(project.tool_runs(), 3);
 }
 
+/// Each of the two programs waits for the other one to have started: one after the other, the first fails.
+#[test]
+fn the_definitions_are_made_while_the_other_rules_run() {
+    let project = Project::new("side-by-side", &format!("{LUAU}{SHELL}"));
+    let wait = |own: &str, other: &str, then: &str| {
+        format!(
+            "#!/bin/sh\n: > \"$FAKE_LOG.{own}\"\ntries=0\nuntil [ -e \"$FAKE_LOG.{other}\" ]; do\n\
+             tries=$((tries + 1)); [ $tries -lt 100 ] || {{ echo alone >&2; exit 9; }}; sleep 0.1\ndone\n{then}\n"
+        )
+    };
+    project.script("tools/pleamar", &wait("definitions", "shell", "cat \"$2\""));
+    project.script("tools/shellcheck", &wait("shell", "definitions", "exit 0"));
+    project.write("bin/a.sh", "echo a\n");
+    project.write("src/a.luau", "emit(\"known\")\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
+}
+
 #[test]
 fn lint_cache_off_runs_the_tool_again() {
     let project = Project::new("shell-off", SHELL);

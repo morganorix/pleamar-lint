@@ -35,7 +35,21 @@ pub struct Environment<'run> {
     pub use_outputs: bool,
 }
 
-/// The findings of `tool` on `files`, each with the index of its file in `files`.
+/// The Luau definitions of a scene: their file and the fingerprint of its content, or why there are none.
+pub type Definitions = Result<(PathBuf, String), String>;
+
+/// Makes the definitions of `scene`, or finds those kept. Takes seconds on a big scene: the caller
+/// does it beside the other rules.
+///
+/// # Errors
+///
+/// When the program that writes them is missing or fails, or when they cannot be kept.
+pub fn prepare(scene: &str, environment: &Environment<'_>) -> Definitions {
+    definitions(scene, &mut Reader { environment: *environment, texts: BTreeMap::new() })
+}
+
+/// The findings of `tool` on `files`, each with the index of its file in `files`. `prepared`:
+/// the definitions of the scene of the tool, when it has one ([`prepare`]).
 ///
 /// # Errors
 ///
@@ -46,6 +60,7 @@ pub fn run(
     tool: &dyn ToolRule,
     environment: &Environment<'_>,
     files: &[Source<'_>],
+    prepared: Option<&Definitions>,
 ) -> Result<Vec<(usize, LineFinding)>, Error> {
     if files.is_empty() {
         return Ok(Vec::new());
@@ -57,7 +72,7 @@ pub fn run(
     let program_fingerprint = program_fingerprint(&program, environment.storage)
         .map_err(|read| broken(format!("`{}`: {read}", program.display())))?;
     let mut reader = Reader { environment: *environment, texts: BTreeMap::new() };
-    let definitions = tool.scene().map(|scene| definitions(scene, &mut reader)).transpose().map_err(&error)?;
+    let definitions = prepared.cloned().transpose().map_err(&error)?;
     let definitions_path = definitions.as_ref().map(|(path, _)| path.display().to_string());
     let definitions_fingerprint = definitions.as_ref().map_or("", |(_, found)| found.as_str());
 
@@ -159,7 +174,7 @@ fn joined(parts: &[String]) -> String {
 
 /// The definitions of `scene`: the file and the fingerprint of its content. Made again only when a
 /// `.plm` file, the logic next to the scene or the program that writes them changed.
-fn definitions(scene: &str, reader: &mut Reader<'_>) -> Result<(PathBuf, String), String> {
+fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
     let program = find_pleamar().ok_or_else(|| {
         format!(
             "`pleamar` not found, needed for the definitions of `{scene}`: set {PLEAMAR_VARIABLE} or add it to PATH"

@@ -7,17 +7,18 @@ use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
-use crate::model::finding::Report;
+use crate::model::finding::{Finding, Report};
 use crate::model::rule::Source;
 use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_found, check_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
+use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, LastRun};
 use crate::service::files::{
     is_folder, project_files, read_text, read_text_if_present, running_program, write_text_atomically,
 };
 use crate::service::git::Repository;
 use crate::service::project_rules;
-use crate::service::tools::{self, Environment};
+use crate::service::tools::{self, Definitions, Environment};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a run gives.
@@ -291,34 +292,97 @@ fn check(
             together.insert(relative_path, text);
         }
     }
-    for rule in rules.iter().filter(|rule| rule.rule().several_files()) {
-        let files: Vec<Source<'_>> =
-            together.iter().filter(|(path, _)| rule.reads(path)).map(|(&path, text)| Source { path, text }).collect();
-        let key = cache.and_then(|(cache, current)| {
-            several_key(rule, &files, current, &references).map(|key| (cache, fingerprint(key.as_bytes())))
-        });
-        if key.as_ref().is_some_and(|(cache, key)| cache.is_clean(key)) {
-            continue;
-        }
-        let findings = if let Some(tool) = rule.rule().tool() {
-            let environment = Environment {
-                root: &request.root,
-                project: whole_project.as_deref().unwrap_or(project),
-                storage: remembered.storage,
-                use_outputs: remembered.outputs,
-            };
-            let found = tools::run(rule.name(), tool, &environment, &files)?;
-            check_found(rule, &files, &found, known_rules)
-        } else {
-            check_together(rule, &files, known_rules)
-        };
-        if let Some((cache, key)) = key.filter(|_| every_rule && findings.is_empty()) {
-            cache.remember_clean(&key);
-        }
-        report.findings.extend(findings);
-    }
+    let comparison = Comparison {
+        environment: Environment {
+            root: &request.root,
+            project: whole_project.as_deref().unwrap_or(project),
+            storage: remembered.storage,
+            use_outputs: remembered.outputs,
+        },
+        texts: &together,
+        references: &references,
+        known_rules,
+        clean: cache,
+        every_rule,
+    };
+    report.findings.extend(comparison.findings(rules)?);
     report.findings.sort();
     Ok((report, judged))
+}
+
+/// The part of a run that compares several files.
+struct Comparison<'run> {
+    environment: Environment<'run>,
+    /// Text of each file read by a rule comparing several files.
+    texts: &'run BTreeMap<&'run str, String>,
+    /// Fingerprint of each reference file.
+    references: &'run BTreeMap<&'run str, String>,
+    known_rules: &'run [&'run str],
+    clean: Option<(&'run Cache, &'run LastRun)>,
+    every_rule: bool,
+}
+
+impl Comparison<'_> {
+    /// The findings of those of `rules` that compare several files. The definitions of a scene take
+    /// seconds, as may a rule of the project that runs a program: both at once, then the rules that
+    /// need the definitions.
+    fn findings(&self, rules: &[ActiveRule]) -> Result<Vec<Finding>, Error> {
+        let (with_scene, others): (Vec<_>, Vec<_>) = rules
+            .iter()
+            .filter(|rule| rule.rule().several_files())
+            .map(|rule| (rule, rule.rule().tool().and_then(ToolRule::scene)))
+            .partition(|(_, scene)| scene.is_some());
+        let scenes: BTreeSet<String> = with_scene
+            .iter()
+            .filter(|(rule, _)| !self.files_of(rule).is_empty())
+            .filter_map(|(_, scene)| scene.map(str::to_owned))
+            .collect();
+        let environment = &self.environment;
+        let mut findings = Vec::new();
+        let definitions = std::thread::scope(|threads| {
+            let making: Vec<_> = scenes
+                .iter()
+                .map(|scene| (scene.as_str(), threads.spawn(move || tools::prepare(scene, environment))))
+                .collect();
+            for (rule, _) in others {
+                findings.extend(self.findings_of(rule, None)?);
+            }
+            let made = making.into_iter().map(|(scene, thread)| {
+                (scene, thread.join().unwrap_or_else(|_| Err("internal: the definitions stopped".to_owned())))
+            });
+            Ok::<BTreeMap<&str, Definitions>, Error>(made.collect())
+        })?;
+        for (rule, scene) in with_scene {
+            findings.extend(self.findings_of(rule, scene.and_then(|scene| definitions.get(scene)))?);
+        }
+        Ok(findings)
+    }
+
+    /// The findings of `rule`, none when its files were clean on the same contents.
+    fn findings_of(&self, rule: &ActiveRule, definitions: Option<&Definitions>) -> Result<Vec<Finding>, Error> {
+        let files = self.files_of(rule);
+        let key = self.clean.and_then(|(cache, current)| {
+            several_key(rule, &files, current, self.references).map(|key| (cache, fingerprint(key.as_bytes())))
+        });
+        if key.as_ref().is_some_and(|(cache, key)| cache.is_clean(key)) {
+            return Ok(Vec::new());
+        }
+        let findings = if let Some(tool) = rule.rule().tool() {
+            let found = tools::run(rule.name(), tool, &self.environment, &files, definitions)?;
+            check_found(rule, &files, &found, self.known_rules)
+        } else {
+            check_together(rule, &files, self.known_rules)
+        };
+        if let Some((cache, key)) = key.filter(|_| self.every_rule && findings.is_empty()) {
+            cache.remember_clean(&key);
+        }
+        Ok(findings)
+    }
+
+    /// The files that `rule` reads.
+    fn files_of(&self, rule: &ActiveRule) -> Vec<Source<'_>> {
+        self.texts.iter().filter(|(path, _)| rule.reads(path)).map(|(&path, text)| Source { path, text }).collect()
+    }
 }
 
 /// What the rule declares reading besides its files (`Rule::cache_inputs`), each text written with its

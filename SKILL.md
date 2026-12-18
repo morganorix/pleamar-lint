@@ -1,9 +1,14 @@
 ---
 name: pleamar-lint
-description: Lint a pleamar project (.plm, .luau, shell scripts) in under a second with one-line output. Use it after editing such a project, before declaring the work done.
+description: Lint a pleamar project (.plm, .luau, shell scripts), with one line per fault. Use it after editing such a project, before declaring the work done, and to set the lint up on a new project.
 ---
 
 # pleamar-lint
+
+## First use
+
+No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/config.toml` in the project: follow
+`docs/start.md` (build, starting configuration, first run).
 
 ## Run
 
@@ -11,8 +16,8 @@ description: Lint a pleamar project (.plm, .luau, shell scripts) in under a seco
 <skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]
 ```
 
-`ROOT` is the project folder (default: current folder). Build the binary once, in the skill folder:
-`cargo build --release`.
+`ROOT` is the project folder (default: current folder).
+Unchanged project: under a second. A changed `.plm` takes a few more when `luau-types` is on: `pleamar` compiles the scene.
 
 ## Scope
 
@@ -63,6 +68,7 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 
 ## More
 
+- `docs/start.md`: first use on a machine and on a project.
 - `docs/config.md`: configuration format.
 - `docs/scope.md`: targeted scope, cache, `--scope`.
 - `docs/baseline.md`: baseline of known faults, `--write-baseline`.

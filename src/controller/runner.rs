@@ -103,7 +103,8 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
 
     let mut rules = active_rules(&configuration);
     // After a green run nothing is recorded as failed: every rule then runs.
-    let retried = last.as_ref().filter(|last| request.failures_only && !last.failures.is_empty());
+    let failures_only = request.failures_only && !request.write_baseline;
+    let retried = last.as_ref().filter(|last| failures_only && !last.failures.is_empty());
     if let Some(last) = retried {
         let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
         // A malformed or unused exception is found by reading with any rule, a stale baseline entry by

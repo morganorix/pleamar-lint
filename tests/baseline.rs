@@ -53,11 +53,15 @@ impl Project {
 
     /// `(exit code, standard output and error output)`.
     fn run(&self, arguments: &[&str]) -> (i32, String) {
+        self.run_with_variables(&[], arguments)
+    }
+
+    fn run_with_variables(&self, variables: &[(&str, &str)], arguments: &[&str]) -> (i32, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"));
         for name in ["LINT", "LINT_BASE", "LINT_ADD", "LINT_CACHE", "LINT_FAILURES"] {
             command.env_remove(name);
         }
-        let output = command.args(arguments).arg(&self.0).output().unwrap();
+        let output = command.envs(variables.iter().copied()).args(arguments).arg(&self.0).output().unwrap();
         let shown = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         (output.status.code().unwrap(), shown)
     }
@@ -150,6 +154,22 @@ fn the_baseline_is_written_only_on_request_in_a_stable_order() {
     project.write("b.sh", "y\n");
     let (_, third) = project.run(&["--write-baseline"]);
     assert_eq!(third, "pleamar-lint: baseline written (0 added, 1 removed, 1 entry)\n");
+}
+
+#[test]
+fn writing_the_baseline_ignores_lint_failures() {
+    let configuration = format!("{WHITESPACE}[rules.other]\nkind = \"whitespace\"\nfiles = [\"**/*.luau\"]\n");
+    let project = Project::new("write-failures", &configuration);
+    project.write("bin/a.sh", "echo a \n");
+    assert_eq!(project.run(&["--write-baseline"]).0, 0);
+    project.write("src/A.luau", "return 1 \n");
+    assert_eq!(project.run(&["--all"]).0, 1);
+
+    let (code, shown) = project.run_with_variables(&[("LINT_FAILURES", "1")], &["--write-baseline"]);
+    assert_eq!(code, 0, "{shown}");
+    let written = project.read(".pleamar-lint/baseline.toml");
+    assert!(written.contains("bin/a.sh") && written.contains("src/A.luau"), "{written}");
+    assert_eq!(project.run(&["--all"]).0, 0);
 }
 
 #[test]

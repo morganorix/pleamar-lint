@@ -43,13 +43,24 @@ const FAKE_PLEAMAR: &str = "#!/bin/sh\necho run >> \"$FAKE_PLEAMAR_LOG\"\ncat \"
 const SHELL: &str = "[rules.shell-check]\nfiles = [\"bin/*.sh\"]\n";
 const LUAU: &str = "[rules.luau-types]\nfiles = [\"src/*.luau\"]\n[rules.luau-types.options]\nscene = \"menu.plm\"\n";
 
-/// A throwaway project, a git repository, with its folder of fake tools.
-struct Project(PathBuf);
+/// A throwaway project, a git repository, with its folder of fake tools. The second path is
+/// what is removed with it: the project, or the folder that holds it.
+struct Project(PathBuf, PathBuf);
 
 impl Project {
     fn new(name: &str, configuration: &str) -> Self {
         let root = std::env::temp_dir().join(format!("pleamar-lint-tools-{name}-{}", std::process::id()));
-        let project = Self(root);
+        Self::at(root.clone(), root, configuration)
+    }
+
+    /// A project in a folder of its own: a file written in `outer` is in a folder above the project.
+    fn nested(name: &str, configuration: &str) -> (Self, PathBuf) {
+        let outer = std::env::temp_dir().join(format!("pleamar-lint-tools-{name}-{}", std::process::id()));
+        (Self::at(outer.join("inner"), outer.clone(), configuration), outer)
+    }
+
+    fn at(root: PathBuf, removed: PathBuf, configuration: &str) -> Self {
+        let project = Self(root, removed);
         project.write(".pleamar-lint/config.toml", configuration);
         project.script("tools/shellcheck", FAKE_SHELLCHECK);
         project.script("tools/luau-lsp", FAKE_LUAU);
@@ -103,7 +114,7 @@ impl Project {
 
 impl Drop for Project {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.1);
     }
 }
 
@@ -316,6 +327,54 @@ fn an_unreadable_kept_output_is_not_believed() {
     }
     let (code, shown) = project.run(&["--all"]);
     assert_eq!((code, project.tool_runs()), (1, 2), "{shown}");
+}
+
+#[test]
+fn a_configuration_file_in_a_folder_above_the_project_runs_the_tool_again() {
+    for (index, name) in [".config.luau", ".luaurc", ".robloxrc"].into_iter().enumerate() {
+        let (project, outer) = Project::nested(&format!("above{index}"), LUAU);
+        project.write("src/a.luau", "emit(\"known\")\n");
+        assert_eq!(project.run(&["--all"]).0, 0);
+        assert_eq!(project.run(&["--all"]).0, 0);
+        assert_eq!(project.tool_runs(), 1, "{name}: the output was not kept");
+        fs::write(outer.join(name), "{}\n").unwrap();
+        let (code, shown) = project.run(&["--all"]);
+        assert_eq!((code, project.tool_runs()), (0, 2), "{name} added above the project: {shown}");
+        fs::write(outer.join(name), "{\"changed\": true}\n").unwrap();
+        project.run(&["--all"]);
+        assert_eq!(project.tool_runs(), 3, "{name} changed");
+        fs::remove_file(outer.join(name)).unwrap();
+        project.run(&["--all"]);
+        assert_eq!(project.tool_runs(), 3, "{name} removed: the output of the state before is kept");
+    }
+}
+
+#[test]
+fn a_tool_that_cannot_run_does_not_hide_the_other_faults() {
+    let configuration = format!("{LUAU}[rules.whitespace]\nfiles = [\"bin/*.sh\"]\n");
+    let project = Project::new("hidden", &configuration);
+    project.write("src/a.luau", "emit(\"known\")\n");
+    project.write("bin/a.sh", "echo a \n");
+    project.script("tools/pleamar", "#!/bin/sh\necho 'no scene' >&2\nexit 3\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(lines.first().is_some_and(|line| line.starts_with("bin/a.sh:1: whitespace:")), "{shown}");
+    assert!(lines.last().is_some_and(|line| line.starts_with("pleamar-lint: error: rule `luau-types`:")), "{shown}");
+    assert!(!shown.contains("ok ("), "a green line: {shown}");
+    // Not kept as clean: the next run says it again.
+    let (code, again) = project.run(&["--all"]);
+    assert_eq!((code, again.as_str()), (2, shown.as_str()));
+    // No baseline for a run that could not judge every rule.
+    let (code, refused) = project.run(&["--write-baseline"]);
+    assert_eq!(code, 2, "{refused}");
+    assert!(refused.contains("luau-types"), "{refused}");
+    assert!(!project.0.join(".pleamar-lint/baseline.toml").exists());
+    // `LINT_FAILURES=1` runs the failed rule again, once the scene works.
+    project.script("tools/pleamar", FAKE_PLEAMAR);
+    project.write("bin/a.sh", "echo a\n");
+    let (code, fixed) = project.run_with(&[("LINT_FAILURES", Path::new("1"))], &["--all"]);
+    assert_eq!((code, project.tool_runs()), (0, 1), "{fixed}");
 }
 
 #[test]

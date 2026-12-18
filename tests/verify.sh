@@ -4,6 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS=2
+# `tests/declared_reads.rs` needs it: without it the test would pass its turn and prove nothing.
+command -v strace >/dev/null || { echo "verify.sh: strace is required (tests/declared_reads.rs)" >&2; exit 1; }
 nice -n 19 cargo fmt --check
 nice -n 19 cargo clippy --all-targets -- -D warnings
 nice -n 19 cargo test

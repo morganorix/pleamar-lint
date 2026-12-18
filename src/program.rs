@@ -78,6 +78,15 @@ fn finish(outcome: Result<Outcome, Error>) -> ExitCode {
             let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };
             print(&scoped_lines(&report, &summary), code)
         }
+        Ok(Outcome::Incomplete { report, summary, errors }) => {
+            // The findings first, never a green line; then why some rules did not run.
+            let lines = if report.is_clean() { Vec::new() } else { scoped_lines(&report, &summary) };
+            let shown = print(&lines, ExitCode::from(2));
+            let mut output = std::io::stderr().lock();
+            // Nowhere left to report a failure to write the error output.
+            let _ = errors.iter().try_for_each(|error| writeln!(output, "{}", error_line(error)));
+            shown
+        }
         Err(error) => fail(&error_line(&error)),
     }
 }

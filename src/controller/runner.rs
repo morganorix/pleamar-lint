@@ -40,6 +40,16 @@ pub enum Outcome {
         /// Entries now in the file.
         total: usize,
     },
+    /// Some rule's program failed: the findings of the other rules, then why those did not run.
+    /// Nothing was kept as clean for the failed rules, and no baseline was written.
+    Incomplete {
+        /// Findings and counts, of the rules that ran.
+        report: Report,
+        /// What was checked.
+        summary: Summary,
+        /// One per rule that could not run.
+        errors: Vec<Error>,
+    },
     /// `--scope`: the files of the scope, nothing checked.
     Listed {
         /// One path each, sorted.
@@ -139,7 +149,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         storage: &storage,
         outputs: request.cache && cache.is_some(),
     };
-    let (mut report, judged) = check(
+    let Checking { mut report, mut judged, errors } = check(
         request,
         &project,
         &rules,
@@ -149,7 +159,13 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         retried.is_none() && !request.write_baseline,
     )?;
     let mut written = None;
+    // The files of a rule that could not run were not judged: no baseline entry of theirs is stale.
+    let unjudged = unjudged_pairs(&errors, &judged);
+    judged.retain(|pair| !unjudged.contains(pair));
     if request.write_baseline {
+        if let Some(first) = errors.first() {
+            return Err(first.clone());
+        }
         let entries = baseline::entries_of(&report.findings);
         let old = read_baseline(&baseline_path).map_or_else(|_| Vec::new(), |old| old.entries());
         let (added, removed) = baseline::changes(&old, &entries);
@@ -162,12 +178,35 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         report.baselined = applied.muted;
     }
     if let Some(cache) = &cache {
-        current.failures =
-            report.findings.iter().map(|finding| (finding.rule.to_owned(), finding.path.clone())).collect();
-        current.failures.dedup();
+        current.failures = failures_of(&report, unjudged);
         cache.record(&current);
     }
+    if !errors.is_empty() {
+        return Ok(Outcome::Incomplete { report, summary: decision.summary, errors });
+    }
     Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary }))
+}
+
+/// `(rule, file)` of each finding, then of each file of a rule that could not run: `LINT_FAILURES=1` runs
+/// those rules again on those files.
+fn failures_of(report: &Report, unjudged: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut failures: Vec<(String, String)> =
+        report.findings.iter().map(|finding| (finding.rule.to_owned(), finding.path.clone())).collect();
+    failures.dedup();
+    failures.extend(unjudged);
+    failures
+}
+
+/// The `(rule, file)` pairs of `judged` that belong to a rule whose program failed (`errors`).
+fn unjudged_pairs(errors: &[Error], judged: &BTreeSet<(String, String)>) -> Vec<(String, String)> {
+    let failed: BTreeSet<&str> = errors
+        .iter()
+        .filter_map(|error| match error {
+            Error::Tool { rule, .. } => Some(rule.as_str()),
+            _ => None,
+        })
+        .collect();
+    judged.iter().filter(|(rule, _)| failed.contains(rule.as_str())).cloned().collect()
 }
 
 /// The baseline of the project; empty when it has no file.
@@ -212,7 +251,7 @@ fn check(
     scope: Option<&Scope>,
     remembered: &Remembered<'_>,
     every_rule: bool,
-) -> Result<(Report, BTreeSet<(String, String)>), Error> {
+) -> Result<Checking, Error> {
     let cache = remembered.clean;
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
@@ -305,9 +344,19 @@ fn check(
         clean: cache,
         every_rule,
     };
-    report.findings.extend(comparison.findings(rules)?);
+    let (findings, errors) = comparison.findings(rules);
+    report.findings.extend(findings);
     report.findings.sort();
-    Ok((report, judged))
+    Ok(Checking { report, judged, errors })
+}
+
+/// What `check` gives.
+struct Checking {
+    report: Report,
+    /// `(rule, file)` of each file a rule read whole, known clean or not.
+    judged: BTreeSet<(String, String)>,
+    /// The rules whose program failed.
+    errors: Vec<Error>,
 }
 
 /// The part of a run that compares several files.
@@ -325,8 +374,8 @@ struct Comparison<'run> {
 impl Comparison<'_> {
     /// The findings of those of `rules` that compare several files. The definitions of a scene take
     /// seconds, as may a rule of the project that runs a program: both at once, then the rules that
-    /// need the definitions.
-    fn findings(&self, rules: &[ActiveRule]) -> Result<Vec<Finding>, Error> {
+    /// need the definitions. A rule whose program fails gives an error, and the others go on.
+    fn findings(&self, rules: &[ActiveRule]) -> (Vec<Finding>, Vec<Error>) {
         let (with_scene, others): (Vec<_>, Vec<_>) = rules
             .iter()
             .filter(|rule| rule.rule().several_files())
@@ -339,23 +388,28 @@ impl Comparison<'_> {
             .collect();
         let environment = &self.environment;
         let mut findings = Vec::new();
+        let mut errors = Vec::new();
+        let mut collect = |found: Result<Vec<Finding>, Error>| match found {
+            Ok(more) => findings.extend(more),
+            Err(error) => errors.push(error),
+        };
         let definitions = std::thread::scope(|threads| {
             let making: Vec<_> = scenes
                 .iter()
                 .map(|scene| (scene.as_str(), threads.spawn(move || tools::prepare(scene, environment))))
                 .collect();
             for (rule, _) in others {
-                findings.extend(self.findings_of(rule, None)?);
+                collect(self.findings_of(rule, None));
             }
             let made = making.into_iter().map(|(scene, thread)| {
                 (scene, thread.join().unwrap_or_else(|_| Err("internal: the definitions stopped".to_owned())))
             });
-            Ok::<BTreeMap<&str, Definitions>, Error>(made.collect())
-        })?;
+            made.collect::<BTreeMap<&str, Definitions>>()
+        });
         for (rule, scene) in with_scene {
-            findings.extend(self.findings_of(rule, scene.and_then(|scene| definitions.get(scene)))?);
+            collect(self.findings_of(rule, scene.and_then(|scene| definitions.get(scene))));
         }
-        Ok(findings)
+        (findings, errors)
     }
 
     /// The findings of `rule`, none when its files were clean on the same contents.

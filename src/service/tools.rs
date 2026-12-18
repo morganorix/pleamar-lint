@@ -72,6 +72,14 @@ pub fn run(
     let program_fingerprint = program_fingerprint(&program, environment.storage)
         .map_err(|read| broken(format!("`{}`: {read}", program.display())))?;
     let mut reader = Reader { environment: *environment, texts: BTreeMap::new() };
+    // The configuration the program finds above the project, kept in the key of every file.
+    let outside: Vec<String> = outside_configuration(environment.root, tool.configuration_names())
+        .into_iter()
+        .flat_map(|path| {
+            let state = std::fs::read(&path).map_or_else(|_| "absent".to_owned(), |bytes| fingerprint(&bytes));
+            [path.display().to_string(), state]
+        })
+        .collect();
     let definitions = prepared.cloned().transpose().map_err(&error)?;
     let definitions_path = definitions.as_ref().map(|(path, _)| path.display().to_string());
     let definitions_fingerprint = definitions.as_ref().map_or("", |(_, found)| found.as_str());
@@ -90,8 +98,8 @@ pub fn run(
             fingerprint(source.text.as_bytes()),
             tool.arguments(source.path, source.text, None).join("\u{1}"),
         ];
-        let mut read = |path: &str| reader.read(path);
-        for dependency in tool.dependencies(source.path, source.text, &mut read) {
+        parts.extend(outside.iter().cloned());
+        for dependency in dependencies_of(tool, source, &mut reader) {
             let content = reader.read(&dependency).unwrap_or_default();
             parts.extend([dependency, fingerprint(content.as_bytes())]);
         }
@@ -114,6 +122,43 @@ pub fn run(
         found.extend(findings.into_iter().map(|finding| (*index, finding)));
     }
     Ok(found)
+}
+
+/// The files of the project, besides the file itself, that the result of `tool` on `source` depends on.
+fn dependencies_of(tool: &dyn ToolRule, source: &Source<'_>, reader: &mut Reader<'_>) -> Vec<String> {
+    let mut read = |path: &str| reader.read(path);
+    tool.dependencies(source.path, source.text, &mut read)
+}
+
+/// What the cache declares that `tool` reads on `source`, besides the file itself: the files of the
+/// project that its result depends on, as paths relative to the root, and the places where it looks for
+/// a configuration file above the project (found or not), as absolute paths.
+#[must_use]
+pub fn declared_reads(tool: &dyn ToolRule, environment: &Environment<'_>, source: &Source<'_>) -> Vec<PathBuf> {
+    let mut reader = Reader { environment: *environment, texts: BTreeMap::new() };
+    let inside = dependencies_of(tool, source, &mut reader).into_iter().map(|path| environment.root.join(path));
+    inside.chain(outside_configuration(environment.root, tool.configuration_names())).collect()
+}
+
+/// The places, in the folders above `root` up to `/`, where a program looks for each of `names`.
+fn outside_configuration(root: &Path, names: &[&str]) -> Vec<PathBuf> {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    root.ancestors().skip(1).flat_map(|folder| names.iter().map(|name| folder.join(name))).collect()
+}
+
+/// The files that the definitions of `scene` depend on: its `.plm` files, the scene and its logic.
+#[must_use]
+pub fn definitions_inputs(scene: &str, project: &[String]) -> Vec<String> {
+    let logic = format!("{}.luau", scene.strip_suffix(".plm").unwrap_or(scene));
+    project
+        .iter()
+        .filter(|path| {
+            Path::new(path.as_str()).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("plm"))
+                || path.as_str() == scene
+                || **path == logic
+        })
+        .cloned()
+        .collect()
 }
 
 /// The fingerprint of the content of `program`. A program is big (some tens of megabytes): its
@@ -182,20 +227,8 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
     })?;
     let program_fingerprint = program_fingerprint(&program, reader.environment.storage)
         .map_err(|error| format!("`{}`: {error}", program.display()))?;
-    let logic = format!("{}.luau", scene.strip_suffix(".plm").unwrap_or(scene));
     let mut parts = vec!["definitions".to_owned(), program_fingerprint, scene.to_owned()];
-    let scenes: Vec<String> = reader
-        .environment
-        .project
-        .iter()
-        .filter(|path| {
-            Path::new(path.as_str()).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("plm"))
-                || *path == scene
-                || **path == logic
-        })
-        .cloned()
-        .collect();
-    for path in scenes {
+    for path in definitions_inputs(scene, reader.environment.project) {
         let text = reader.read(&path).unwrap_or_default();
         parts.extend([path, fingerprint(text.as_bytes())]);
     }

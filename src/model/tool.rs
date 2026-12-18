@@ -33,6 +33,12 @@ pub trait ToolRule {
     /// folder), whose content is `text`. `definitions` is the file of definitions, when `scene` is given.
     fn arguments(&self, path: &str, text: &str, definitions: Option<&str>) -> Vec<String>;
 
+    /// Names of the configuration files the program looks for in the folder of each file it reads and in
+    /// every folder above, up to `/` (found or not: a new one changes the result). Written into the key of the cache.
+    fn configuration_names(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// The files, besides the file itself, that its result depends on, transitively: `read` gives
     /// the content of a project file.
     fn dependencies(&self, path: &str, text: &str, read: ReadProject<'_>) -> Vec<String>;

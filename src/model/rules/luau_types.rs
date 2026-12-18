@@ -23,6 +23,9 @@ pub const NAME: &str = "luau-types";
 /// Longest message, in characters.
 const MESSAGE_LIMIT: usize = 160;
 
+/// Configuration files luau-lsp looks for in the folder of each file and in every folder above (seen with `strace`).
+const CONFIGURATION_NAMES: [&str; 3] = [".luaurc", ".config.luau", ".robloxrc"];
+
 /// Ends of a module path, in the order luau-lsp tries them.
 const MODULE_ENDINGS: [&str; 5] = ["", ".luau", ".lua", "/init.luau", "/init.lua"];
 
@@ -98,16 +101,22 @@ impl ToolRule for LuauTypes {
         arguments
     }
 
+    fn configuration_names(&self) -> &'static [&'static str] {
+        &CONFIGURATION_NAMES
+    }
+
     fn dependencies(&self, path: &str, text: &str, read: ReadProject<'_>) -> Vec<String> {
         let mut found = BTreeSet::new();
         let mut pending = vec![(path.to_owned(), text.to_owned())];
         while let Some((from, content)) = pending.pop() {
             // The settings of a module are those of its folder and of the folders above.
             for (end, _) in from.match_indices('/').chain([(0, "")]) {
-                let settings = from.get(..end).filter(|folder| !folder.is_empty());
-                let settings = settings.map_or_else(|| ".luaurc".to_owned(), |folder| format!("{folder}/.luaurc"));
-                if read(&settings).is_some() {
-                    found.insert(settings);
+                let folder = from.get(..end).filter(|folder| !folder.is_empty());
+                for name in CONFIGURATION_NAMES {
+                    let settings = folder.map_or_else(|| name.to_owned(), |folder| format!("{folder}/{name}"));
+                    if read(&settings).is_some() {
+                        found.insert(settings);
+                    }
                 }
             }
             for reference in required(&content) {

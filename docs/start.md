@@ -12,7 +12,7 @@ cargo build --release              # about a minute
 vendor/install.sh                  # luau-lsp and ShellCheck, checked by SHA-256; Linux x86_64 only
 ```
 
-`vendor/install.sh` downloads two programs: say so before running it. On another platform, put `luau-lsp` and
+`vendor/install.sh` downloads two programs: say so before running it. The lint finds them there, without `PATH`. On another platform, put `luau-lsp` and
 `shellcheck` in `PATH`, or leave `shell-check` and `luau-types` out of the configuration.
 
 ## 2. The configuration (once per project)
@@ -41,11 +41,40 @@ options = { scene = "menu.plm" }
 
 [rules.shell-check]
 files = ["**/*.sh", "bin/*"]
+options = { severity = "info" }   # `info` includes the unquoted variables (`rm -r $dir`)
+
+# Copied code: shared instead, in one module or one component.
+[rules.duplicate-function]
+kind = "duplicate"
+files = ["**/*.luau"]
+options = { pattern = '^local function ([A-Za-z_][A-Za-z0-9_]*)', comment = "--", message = "local function defined in several files: share it" }
+
+[rules.duplicate-component]
+kind = "duplicate"
+files = ["**/*.plm"]
+options = { pattern = '^\s*component ([A-Za-z_][A-Za-z0-9_]*)', comment = "//", message = "component defined in several files: share it" }
+
+[rules.copied-instruction]
+kind = "duplicate"
+files = ["**/*.luau"]
+options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = true, comment = "--", message = "instruction copied into several files: share it" }
 ```
 
-- `luau-types` needs `pleamar`: in `PATH`, else `PLEAMAR=/path/to/pleamar`. Several scenes: one rule each,
+- `luau-types` needs `pleamar`: in `PATH`, else `PLEAMAR=/path/to/pleamar`; in neither, ask the user where it is. Several scenes: one rule each,
   `[rules.types-bar]` with `kind = "luau-types"`.
 - `shell-check`: leave out what is not `sh` or `bash` with `exclude` (Python, fish).
+- Copied code: leave tests out with `exclude` (they repeat on purpose), and folders of independent examples.
+- Structure: when the folders show layers (`src/Core`, `src/Controller`...), read which one requires which
+  (`git grep -n 'require(' -- '*.luau'`), then propose one rule per direction that must not exist, such as:
+
+  ```toml
+  [rules.core-layer]
+  kind = "forbidden-pattern"
+  files = ["src/Core/**/*.luau"]
+  options = { pattern = '''require[ (]*["'`]([./]*/)?src/Controller/''', comment = "--", message = "src/Core/ requires no src/Controller/" }
+  ```
+
+  The user decides the direction when the code does not settle it. A project without layers gets no such rule.
 - Nothing else by default. `literal-outside-let` and the generic kinds (`rules.md`) carry a convention of the
   project: propose them only when the project already follows it, or when the user asks.
 

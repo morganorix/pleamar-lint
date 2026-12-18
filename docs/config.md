@@ -37,15 +37,4 @@ also = ["menu.plm"]
 - **Unknown keys are errors**, at every level (rule name, setting, option): a typo stops the run with exit code 2
   and one line, `pleamar-lint: error: <file>:<line>: unknown field ...`, instead of silencing a rule.
 
-- **Old markers of the menu.** `pleamar-lint` reads only its own exception form; the old `lint:` comments of the
-  menu are to be rewritten (the skill does not learn them):
-
-  | Old marker | Exception to write instead |
-  |---|---|
-  | `// lint: colonnes` (a number outside `let`) | `// pleamar-lint: allow literal-outside-let -- column count of the grid` |
-  | `-- lint: texte brut (sigle)` (a text glued by `..`) | `-- pleamar-lint: allow glued-texts -- raw text (an acronym, not translated)` |
-
-  The marker goes on the line of the finding or on the line above; the name is the one of the rule in the
-  configuration (`[rules.glued-texts]`), and the reason after `--` is required.
-
 The rules and their options: [rules.md](rules.md). Rules of the project itself: [project-rules.md](project-rules.md).

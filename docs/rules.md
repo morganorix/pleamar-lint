@@ -199,6 +199,62 @@ local function quality() end
 ```
 Correct: the function in one shared module, required by both.
 
+## name-style
+
+**Purpose:** a declared name follows one style. Each segment of a dotted name is judged, except the ones in
+`allowed`. When the conversion is sure (`snake_case` to `camelCase`, for example), the message carries the proposed
+name; otherwise the name is only reported.
+
+**Options:** `declaration` (required: a regex with one group on the name), `style` (required: one of `camelCase`,
+`PascalCase`, `UPPER_CASE`, or a list of them), `message` (required), `prefixes` (words the name may start with,
+followed by at least one more word, such as `is` or `has`), `allowed` (names left alone), `comment`.
+```toml
+[rules.naming-plm-camel]
+kind = "name-style"
+files = ["src/**/*.plm"]
+options = { declaration = '^\s*let ([A-Za-z_][A-Za-z0-9_]*)\s*=', style = "camelCase", message = "name is not camelCase", comment = "//" }
+```
+Faulty (proposed name: `sizeOpen`):
+```
+let size_open = 4
+```
+Correct:
+```
+let sizeOpen = 4
+```
+
+## abbreviation
+
+**Purpose:** a name is made of whole words. A word from a list of known abbreviations (`btn`, `cfg`, `idx`...) or
+from `words` is a finding with its full form; a word shorter than `minimum_length` is a finding without any
+proposal (the rule does not guess). Digits are not words. Case is kept in the proposal (`Cfg` gives
+`Configuration`).
+
+**Options:** `declaration` and `message` (required), `words` (table: abbreviation, lower case, to full word),
+`minimum_length` (default 3), `allowed` (a whole name, a segment or a word), `comment`.
+```toml
+[rules.abbreviation-plm]
+kind = "abbreviation"
+files = ["src/**/*.plm"]
+options = { declaration = '^\s*let ([A-Za-z_][A-Za-z0-9_]*)\s*=', message = "name holds an abbreviation", allowed = ["x", "y", "id"], comment = "//" }
+```
+Faulty (proposed name: `buttonRow`):
+```
+let btnRow = 4
+```
+Correct:
+```
+let buttonRow = 4
+```
+
+## Report mode
+
+Any rule may set `report = true` ([config.md](config.md)). Its findings never change the exit code and are not
+listed one by one: one last line counts them all, `pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`.
+They enter neither the baseline nor `LINT_FAILURES`. Exceptions (`allow`) work as for any rule. The faults are
+read with `--plan`, which writes a Markdown plan of renames. A rule with the same options and no `report` shows
+its faults and exits with code 1. A starting configuration is in [naming.md](naming.md).
+
 ## header-comment
 
 **Purpose:** a declaration has a comment just above it, which says what it is. Lines matching `skip` may stand

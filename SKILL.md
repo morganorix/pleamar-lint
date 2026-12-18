@@ -72,4 +72,5 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 - `docs/config.md`: configuration format.
 - `docs/scope.md`: targeted scope, cache, `--scope`.
 - `docs/baseline.md`: baseline of known faults, `--write-baseline`.
+- `docs/naming.md`: naming rules in report mode, and `--plan` (plan of renames, Markdown, changes no file).
 - `docs/rules.md`: every rule, its options, faulty and correct examples.

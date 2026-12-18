@@ -1,4 +1,4 @@
-//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]` and the `LINT*` variables.
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [ROOT]` and the `LINT*` variables.
 
 use crate::model::error::Error;
 use std::path::PathBuf;
@@ -46,6 +46,8 @@ pub struct Request {
     pub failures_only: bool,
     /// Write the baseline from the whole project instead of checking it (`--write-baseline`).
     pub write_baseline: bool,
+    /// Write the plan of the rules in report mode instead of checking (`--plan`).
+    pub plan: bool,
 }
 
 /// Configuration file of a project, relative to its root.
@@ -82,12 +84,14 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut reach = Reach::Changed;
     let mut list_only = false;
     let mut write_baseline = false;
+    let mut plan = false;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--all" => reach = Reach::All,
             "--scope" => list_only = true,
             "--write-baseline" => write_baseline = true,
+            "--plan" => plan = true,
             "--config" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--config` needs a file".to_owned()))?;
                 configuration = Some(PathBuf::from(value));
@@ -100,7 +104,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     if list_only && write_baseline {
         return Err(Error::Usage("`--scope` and `--write-baseline` exclude each other".to_owned()));
     }
-    if write_baseline {
+    if plan && (list_only || write_baseline) {
+        return Err(Error::Usage("`--plan` excludes `--scope` and `--write-baseline`".to_owned()));
+    }
+    if write_baseline || plan {
         reach = Reach::All;
     }
     let root = root.unwrap_or_else(|| PathBuf::from("."));
@@ -116,6 +123,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         cache: true,
         failures_only: false,
         write_baseline,
+        plan,
     })
 }
 
@@ -164,6 +172,15 @@ mod tests {
         assert!(request.write_baseline);
         assert_eq!(request.reach, Reach::All);
         assert!(matches!(parsed(&["--write-baseline", "--scope"]), Err(Error::Usage(_))));
+    }
+
+    #[test]
+    fn plan_checks_everything_and_excludes_scope_and_baseline() {
+        let request = parsed(&["--plan"]).unwrap();
+        assert!(request.plan);
+        assert_eq!(request.reach, Reach::All);
+        assert!(matches!(parsed(&["--plan", "--scope"]), Err(Error::Usage(_))));
+        assert!(matches!(parsed(&["--write-baseline", "--plan"]), Err(Error::Usage(_))));
     }
 
     #[test]

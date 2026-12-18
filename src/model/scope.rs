@@ -282,6 +282,7 @@ mod tests {
         ActiveRule::new(&ConfiguredRule {
             name: "comparing",
             enabled: true,
+            report: false,
             files: vec!["*.plm".to_owned()],
             exclude: Vec::new(),
             references: references.iter().map(|&text| text.to_owned()).collect(),

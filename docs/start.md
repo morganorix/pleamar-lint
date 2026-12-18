@@ -75,6 +75,7 @@ options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = 
   ```
 
   The user decides the direction when the code does not settle it. A project without layers gets no such rule.
+- Names: [naming.md](naming.md) holds a starting configuration, all in report mode, with `--plan` for the renames.
 - Nothing else by default. `literal-outside-let` and the generic kinds (`rules.md`) carry a convention of the
   project: propose them only when the project already follows it, or when the user asks.
 

@@ -149,3 +149,73 @@ fn reference_pattern_without_file_is_one_line_with_exit_code_two() {
     assert_eq!(error.lines().count(), 1, "{error}");
     assert!(error.contains("rule `springs`: reference pattern `Motion.plm` matches no file"), "{error}");
 }
+
+const NAMES: &str = "[rules.naming]\nkind = \"name-style\"\nreport = true\nfiles = [\"**/*.plm\"]\n\
+    options = { declaration = '^\\s*fact\\s+([A-Za-z_]\\w*)', style = \"camelCase\", message = \"fact: camelCase\" }\n\
+    [rules.abbreviation]\nreport = true\nfiles = [\"**/*.plm\"]\n\
+    options = { declaration = '^\\s*fact\\s+([A-Za-z_]\\w*)', message = \"abbreviation\" }\n";
+
+#[test]
+fn rules_in_report_mode_give_one_line_and_exit_code_zero() {
+    let project = Project::new("report", &format!("{WHITESPACE}{NAMES}"));
+    project.write("a.plm", "fact page_height = 1\nfact btn_row = 2\nfact fine = 3\n");
+    let output = project.run(&["--all"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "pleamar-lint: ok (1 file, 3 rules)\npleamar-lint: 3 in report (naming 2, abbreviation 1): --plan\n"
+    );
+}
+
+#[test]
+fn same_rule_without_report_shows_its_faults_and_exits_with_one() {
+    let blocking = NAMES.replace("report = true\n", "");
+    let project = Project::new("blocking", &blocking);
+    project.write("a.plm", "fact page_height = 1\n");
+    let output = project.run(&["--all"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stdout),
+        "a.plm:1: naming: fact: camelCase: `page_height` (proposed `pageHeight`)\npleamar-lint: 1 finding (2 rules)\n"
+    );
+}
+
+#[test]
+fn rules_in_report_mode_stay_out_of_the_baseline_and_a_clean_run_says_nothing() {
+    let project = Project::new("report-baseline", NAMES);
+    project.write("a.plm", "fact page_height = 1\n");
+    let written = project.run(&["--write-baseline"]);
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
+    let baseline = fs::read_to_string(project.path().join(".pleamar-lint/baseline.toml")).unwrap_or_default();
+    assert!(!baseline.contains("naming"), "{baseline}");
+    project.write("a.plm", "fact pageHeight = 1\n");
+    assert_eq!(text(&project.run(&["--all"]).stdout), "pleamar-lint: ok (1 file, 2 rules)\n");
+}
+
+#[test]
+fn plan_writes_markdown_changes_nothing_and_exits_with_zero() {
+    let project = Project::new("plan", &format!("{WHITESPACE}{NAMES}"));
+    project.write("b.plm", "fact page_height = 1\n");
+    project.write("a.plm", "fact page_height = 1\nfact btn = 2\nx: page_height\n");
+    project.write("c.sh", "echo a \n");
+    let output = project.run(&["--plan"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let plan = text(&output.stdout);
+    assert!(plan.contains("| abbreviation | 1 | 1 |\n| naming | 2 | 2 |"), "{plan}");
+    assert!(plan.contains("## a.plm\n"), "{plan}");
+    assert!(plan.contains("| 1 | naming | `page_height` | `pageHeight` | 2 |"), "{plan}");
+    assert!(plan.contains("| 2 | abbreviation | `btn` | `button` | 1 |"), "{plan}");
+    assert!(!plan.contains("c.sh"), "{plan}");
+    assert_eq!(fs::read_to_string(project.path().join("a.plm")).unwrap().lines().count(), 3);
+    assert!(!project.path().join(".pleamar-lint/baseline.toml").exists());
+}
+
+#[test]
+fn plan_is_refused_with_scope_and_with_write_baseline() {
+    let project = Project::new("plan-refused", NAMES);
+    for other in ["--scope", "--write-baseline"] {
+        let output = project.run(&["--plan", other]);
+        assert_eq!(output.status.code(), Some(2), "{other}");
+        assert_eq!(text(&output.stdout), "");
+    }
+}

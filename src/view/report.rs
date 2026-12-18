@@ -1,7 +1,9 @@
 //! Lines printed for a report or an error.
 
 use crate::model::finding::Report;
+use crate::model::plan::PlanEntry;
 use crate::model::scope::Summary;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise one
@@ -12,15 +14,67 @@ pub fn report_lines(report: &Report) -> Vec<String> {
     if report.baselined > 0 {
         rules = format!("{rules}, {} baselined", report.baselined);
     }
+    let mut lines: Vec<String> = Vec::new();
     if report.is_clean() {
-        return vec![format!("pleamar-lint: ok ({}, {rules})", counted(report.file_count, "file"))];
+        lines.push(format!("pleamar-lint: ok ({}, {rules})", counted(report.file_count, "file")));
+    } else {
+        lines.extend(
+            report
+                .findings
+                .iter()
+                .map(|finding| format!("{}:{}: {}: {}", finding.path, finding.line, finding.rule, finding.message)),
+        );
+        lines.push(format!("pleamar-lint: {} ({rules})", counted(report.findings.len(), "finding")));
     }
-    let mut lines: Vec<String> = report
-        .findings
-        .iter()
-        .map(|finding| format!("{}:{}: {}: {}", finding.path, finding.line, finding.rule, finding.message))
-        .collect();
-    lines.push(format!("pleamar-lint: {} ({rules})", counted(report.findings.len(), "finding")));
+    lines.extend(reported_line(report));
+    lines
+}
+
+/// The one line for every rule in report mode: `pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`;
+/// the rules with the most faults first. None when they found nothing.
+fn reported_line(report: &Report) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for finding in &report.reported {
+        *counts.entry(finding.rule).or_default() += 1;
+    }
+    let mut counts: Vec<(&str, usize)> = counts.into_iter().collect();
+    counts.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let rules: Vec<String> = counts.iter().map(|(rule, count)| format!("{rule} {count}")).collect();
+    (!counts.is_empty())
+        .then(|| format!("pleamar-lint: {} in report ({}): --plan", report.reported.len(), rules.join(", ")))
+}
+
+/// The plan, in Markdown: a summary by rule, then the faults of each file.
+#[must_use]
+pub fn plan_lines(entries: &[PlanEntry]) -> Vec<String> {
+    let mut lines = vec!["# Plan of the rules in report mode".to_owned(), String::new()];
+    if entries.is_empty() {
+        lines.push("No fault.".to_owned());
+        return lines;
+    }
+    let mut by_rule: BTreeMap<&str, (usize, BTreeSet<&str>)> = BTreeMap::new();
+    for entry in entries {
+        let (faults, files) = by_rule.entry(entry.rule).or_default();
+        *faults += 1;
+        files.insert(&entry.path);
+    }
+    lines.extend(["| Rule | Faults | Files |".to_owned(), "|---|---|---|".to_owned()]);
+    lines.extend(by_rule.iter().map(|(rule, (faults, files))| format!("| {rule} | {faults} | {} |", files.len())));
+    let mut path = "";
+    for entry in entries {
+        if entry.path != path {
+            path = &entry.path;
+            lines.extend([
+                String::new(),
+                format!("## {path}"),
+                String::new(),
+                "| Line | Rule | Current | Proposed | Files |".to_owned(),
+                "|---|---|---|---|---|".to_owned(),
+            ]);
+        }
+        let proposed = entry.proposed.as_ref().map_or_else(|| "-".to_owned(), |name| format!("`{name}`"));
+        lines.push(format!("| {} | {} | `{}` | {proposed} | {} |", entry.line, entry.rule, entry.name, entry.files));
+    }
     lines
 }
 
@@ -72,16 +126,54 @@ mod tests {
 
     #[test]
     fn clean_report_is_one_line() {
-        let report = Report { findings: Vec::new(), file_count: 12, rule_count: 3, baselined: 0 };
+        let report = Report { findings: Vec::new(), file_count: 12, rule_count: 3, baselined: 0, reported: Vec::new() };
         assert_eq!(report_lines(&report), ["pleamar-lint: ok (12 files, 3 rules)"]);
     }
 
     #[test]
     fn baselined_findings_are_counted_when_there_are_some() {
-        let report = Report { findings: Vec::new(), file_count: 12, rule_count: 3, baselined: 2 };
+        let report = Report { findings: Vec::new(), file_count: 12, rule_count: 3, baselined: 2, reported: Vec::new() };
         assert_eq!(report_lines(&report), ["pleamar-lint: ok (12 files, 3 rules, 2 baselined)"]);
         assert_eq!(written_line(1, 0, 1), "pleamar-lint: baseline written (1 added, 0 removed, 1 entry)");
         assert_eq!(written_line(2, 1, 3), "pleamar-lint: baseline written (2 added, 1 removed, 3 entries)");
+    }
+
+    fn reported(rule: &'static str, line: usize) -> crate::model::finding::Finding {
+        crate::model::finding::Finding {
+            path: "a.plm".to_owned(),
+            line,
+            rule,
+            message: "name: `x_y`".to_owned(),
+            source: String::new(),
+        }
+    }
+
+    #[test]
+    fn rules_in_report_give_one_closing_line_with_the_largest_first() {
+        let found = vec![reported("abbreviation", 1), reported("naming", 2), reported("naming", 3)];
+        let report = Report { file_count: 1, rule_count: 2, reported: found, ..Report::default() };
+        assert_eq!(
+            report_lines(&report),
+            ["pleamar-lint: ok (1 file, 2 rules)", "pleamar-lint: 3 in report (naming 2, abbreviation 1): --plan"]
+        );
+    }
+
+    #[test]
+    fn plan_is_a_summary_then_a_table_per_file() {
+        let entry = |path: &str, line, proposed: Option<&str>| PlanEntry {
+            rule: "naming",
+            path: path.to_owned(),
+            line,
+            name: "x_y".to_owned(),
+            proposed: proposed.map(str::to_owned),
+            files: 2,
+        };
+        let lines = plan_lines(&[entry("a.plm", 1, Some("xY")), entry("a.plm", 4, None), entry("b.plm", 2, None)]);
+        assert_eq!(lines[2..5], ["| Rule | Faults | Files |", "|---|---|---|", "| naming | 3 | 2 |"]);
+        assert!(lines.contains(&"| 1 | naming | `x_y` | `xY` | 2 |".to_owned()));
+        assert!(lines.contains(&"| 4 | naming | `x_y` | - | 2 |".to_owned()));
+        assert_eq!(lines.iter().filter(|line| line.starts_with("## ")).count(), 2);
+        assert_eq!(plan_lines(&[]), ["# Plan of the rules in report mode", "", "No fault."]);
     }
 
     #[test]
@@ -93,7 +185,8 @@ mod tests {
             message: "tab character".to_owned(),
             source: "a\tb".to_owned(),
         };
-        let report = Report { findings: vec![finding], file_count: 1, rule_count: 1, baselined: 0 };
+        let report =
+            Report { findings: vec![finding], file_count: 1, rule_count: 1, baselined: 0, reported: Vec::new() };
         assert_eq!(report_lines(&report), ["a.sh:4: whitespace: tab character", "pleamar-lint: 1 finding (1 rule)"]);
     }
 }

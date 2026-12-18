@@ -7,6 +7,7 @@ Nothing specific to a project is written in the program.
 [rules.<rule>]
 kind = "forbidden-pattern"     # optional, default: the name of the rule (rules.md)
 enabled = true                 # optional, default true
+report = false                 # optional, default false: see "Report mode" below
 files = ["src/**/*.plm"]       # required, not empty: patterns of the files the rule reads
 exclude = ["tests/old.plm"]    # optional: patterns left out among `files`
 references = ["src/list.plm"]  # optional: files the rule reads to judge the others (scope.md)
@@ -22,6 +23,14 @@ also = ["menu.plm"]
   name is free (lower-case letters, digits and `-`, not `exception` or `baseline`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown
   kind, or a missing required option, stops the run with exit code 2.
+- **Report mode.** With `report = true`, the findings of the rule never change the exit code and are not printed
+  one by one: a single last line counts them (`pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`),
+  and nothing is printed when there are none. They are left out of the baseline and of `LINT_FAILURES`; `allow`
+  exceptions work as usual. The count covers the scope of the run only.
+- **`--plan`.** Writes to the standard output, in Markdown, the faults of the rules in report mode: a summary
+  table (rule, faults, files), then per file the line, the current name, the proposed name and the number of files
+  holding that name. It reads every file, does not use the cache, changes no file, and is refused with `--scope`
+  and `--write-baseline`. Exit code 0, or 2 on error. A starting configuration: [naming.md](naming.md).
 - **A rule absent from `[rules]` does not run.** `enabled = false` turns a configured rule off.
 - **Patterns** are relative to the project root, with `/`: `*` matches any characters inside one folder or file
   name, and a whole `**` segment matches any number of folders (none included). `src/View/Page/*.plm` reads the

@@ -8,6 +8,7 @@ use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::{Finding, Report};
+use crate::model::plan::{Occurrences, PlanEntry, entries_of};
 use crate::model::rule::Source;
 use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_found, check_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
@@ -50,6 +51,11 @@ pub enum Outcome {
         /// One per rule that could not run.
         errors: Vec<Error>,
     },
+    /// `--plan`: the faults of the rules in report mode, nothing else checked.
+    Planned {
+        /// One per fault, by file, then line.
+        entries: Vec<PlanEntry>,
+    },
     /// `--scope`: the files of the scope, nothing checked.
     Listed {
         /// One path each, sorted.
@@ -68,6 +74,31 @@ pub enum Outcome {
 /// names a file that is not in the project.
 pub fn run(request: &Request) -> Result<Outcome, Error> {
     run_with(request, &[])
+}
+
+/// Keeps the rules that failed last time, and adds their failed files to the scope.
+fn retry_failures(
+    last: &LastRun,
+    rules: &mut Vec<ActiveRule>,
+    scope: &mut Option<Scope>,
+    summary: &mut Summary,
+    project: &[String],
+) {
+    let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
+    // A malformed or unused exception is found by reading with any rule, a stale baseline entry by
+    // any rule too: keep them all then.
+    if !failed.contains(exception::RULE) && !failed.contains(baseline::RULE) {
+        rules.retain(|rule| failed.contains(rule.name()));
+    }
+    // The files that failed are checked again, even outside the scope.
+    if let (Some(scope), Summary::Targeted { added, .. }) = (scope, summary) {
+        let files =
+            last.failures.iter().filter(|(rule, path)| rule != baseline::RULE && project.binary_search(path).is_ok());
+        for (_, path) in files {
+            *added += usize::from(scope.files.insert(path.clone()));
+            scope.touched.insert(path.clone());
+        }
+    }
 }
 
 /// Runs `request` with the kinds of rules of the `project` besides those of the program.
@@ -115,30 +146,17 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     }
 
     let mut rules = active_rules(&configuration);
+    if request.plan {
+        rules.retain(ActiveRule::in_report);
+    }
     // After a green run nothing is recorded as failed: every rule then runs.
-    let failures_only = request.failures_only && !request.write_baseline;
+    let failures_only = request.failures_only && !request.write_baseline && !request.plan;
     let retried = last.as_ref().filter(|last| failures_only && !last.failures.is_empty());
     if let Some(last) = retried {
-        let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
-        // A malformed or unused exception is found by reading with any rule, a stale baseline entry by
-        // any rule too: keep them all then.
-        if !failed.contains(exception::RULE) && !failed.contains(baseline::RULE) {
-            rules.retain(|rule| failed.contains(rule.name()));
-        }
-        // The files that failed are checked again, even outside the scope.
-        if let (Some(scope), Summary::Targeted { added, .. }) = (&mut decision.scope, &mut decision.summary) {
-            let files = last
-                .failures
-                .iter()
-                .filter(|(rule, path)| rule != baseline::RULE && project.binary_search(path).is_ok());
-            for (_, path) in files {
-                *added += usize::from(scope.files.insert(path.clone()));
-                scope.touched.insert(path.clone());
-            }
-        }
+        retry_failures(last, &mut rules, &mut decision.scope, &mut decision.summary, &project);
     }
 
-    let usable = cache.as_ref().filter(|_| request.cache && program.is_some());
+    let usable = cache.as_ref().filter(|_| request.cache && program.is_some() && !request.plan);
     // Definitions need a folder even without git; outputs are kept only where clean results are.
     let storage = match &cache {
         Some(cache) => cache.clone(),
@@ -147,7 +165,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     let remembered = Remembered {
         clean: usable.map(|cache| (cache, &current)),
         storage: &storage,
-        outputs: request.cache && cache.is_some(),
+        outputs: request.cache && cache.is_some() && !request.plan,
     };
     let Checking { mut report, mut judged, errors } = check(
         request,
@@ -158,6 +176,9 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         &remembered,
         retried.is_none() && !request.write_baseline,
     )?;
+    if request.plan && errors.is_empty() {
+        return planned(request, &project, &rules, &report.reported);
+    }
     let mut written = None;
     // The files of a rule that could not run were not judged: no baseline entry of theirs is stale.
     let unjudged = unjudged_pairs(&errors, &judged);
@@ -177,7 +198,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         report.findings = applied.findings;
         report.baselined = applied.muted;
     }
-    if let Some(cache) = &cache {
+    if let Some(cache) = cache.as_ref().filter(|_| !request.plan) {
         current.failures = failures_of(&report, unjudged);
         cache.record(&current);
     }
@@ -185,6 +206,21 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         return Ok(Outcome::Incomplete { report, summary: decision.summary, errors });
     }
     Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary }))
+}
+
+/// The plan of the findings of the rules in report mode: each file they read is read again, to count
+/// the files that hold each name.
+fn planned(
+    request: &Request,
+    project: &[String],
+    rules: &[ActiveRule],
+    reported: &[Finding],
+) -> Result<Outcome, Error> {
+    let mut occurrences = Occurrences::default();
+    for path in project.iter().filter(|path| rules.iter().any(|rule| rule.reads(path))) {
+        occurrences.add(&read_text(&request.root.join(path))?);
+    }
+    Ok(Outcome::Planned { entries: entries_of(reported, &occurrences) })
 }
 
 /// `(rule, file)` of each finding, then of each file of a rule that could not run: `LINT_FAILURES=1` runs
@@ -347,6 +383,11 @@ fn check(
     let (findings, errors) = comparison.findings(rules);
     report.findings.extend(findings);
     report.findings.sort();
+    let (reported, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut report.findings)
+        .into_iter()
+        .partition(|finding| rules.iter().any(|rule| rule.in_report() && rule.name() == finding.rule));
+    report.findings = kept;
+    report.reported = reported;
     Ok(Checking { report, judged, errors })
 }
 

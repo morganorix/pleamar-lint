@@ -1,5 +1,6 @@
 //! The rules of the program and how the configuration turns them on.
 
+pub mod abbreviation;
 pub mod declared_names;
 pub mod duplicate;
 pub mod forbidden_pattern;
@@ -7,9 +8,12 @@ pub mod header_comment;
 pub mod literal_outside_let;
 pub mod luau_global;
 pub mod luau_types;
+pub mod name_style;
 pub mod same_value;
 pub mod shell_check;
 pub mod whitespace;
+
+mod identifier;
 
 use crate::core::pattern::Pattern;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
@@ -24,6 +28,7 @@ use std::sync::LazyLock;
 
 /// Every kind of rule of the program: its name (the `kind` setting) and how to build it.
 pub(crate) const TABLE: &[(&str, Load)] = &[
+    (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
@@ -31,6 +36,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (literal_outside_let::NAME, ConfiguredRule::load::<literal_outside_let::LiteralOutsideLet>),
     (luau_global::NAME, ConfiguredRule::load::<luau_global::LuauGlobal>),
     (luau_types::NAME, ConfiguredRule::load::<luau_types::LuauTypes>),
+    (name_style::NAME, ConfiguredRule::load::<name_style::NameStyle>),
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
@@ -46,6 +52,12 @@ impl Configuration {
     pub fn parse(text: &str) -> Result<Self, ParseError> {
         Self::parse_with(text, TABLE)
     }
+}
+
+/// The name and the proposed name that a finding of `name-style` or `abbreviation` carries in its message.
+#[must_use]
+pub fn read_naming_message(message: &str) -> Option<(String, Option<String>)> {
+    identifier::read_message(message)
 }
 
 /// A kind of rule: its name (the `kind` setting) and how to build it.
@@ -112,6 +124,7 @@ pub(crate) fn code_of<'line>(line: &'line str, comment: Option<&str>) -> &'line 
 #[derive(Clone)]
 pub struct ActiveRule {
     name: &'static str,
+    report: bool,
     rule: Rc<dyn Rule>,
     references: Vec<Pattern>,
     files: Vec<Pattern>,
@@ -123,6 +136,7 @@ impl ActiveRule {
         let patterns = |texts: &[String]| texts.iter().map(|text| Pattern::new(text)).collect();
         Self {
             name: configured.name,
+            report: configured.report,
             rule: Rc::clone(&configured.rule),
             files: patterns(&configured.files),
             exclude: patterns(&configured.exclude),
@@ -134,6 +148,12 @@ impl ActiveRule {
     #[must_use]
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// Whether the findings of the rule are only reported (`report = true`).
+    #[must_use]
+    pub fn in_report(&self) -> bool {
+        self.report
     }
 
     /// The rule itself.

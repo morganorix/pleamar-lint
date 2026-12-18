@@ -43,6 +43,8 @@ pub struct Report {
     pub rule_count: usize,
     /// Number of findings the baseline keeps quiet.
     pub baselined: usize,
+    /// Findings of the rules in report mode, sorted like `findings`: they never fail the run.
+    pub reported: Vec<Finding>,
 }
 
 impl Report {

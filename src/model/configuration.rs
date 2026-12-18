@@ -27,6 +27,8 @@ pub struct ConfiguredRule {
     pub name: &'static str,
     /// Whether the rule runs.
     pub enabled: bool,
+    /// Whether its findings are only reported (`report = true`): they never fail a run.
+    pub report: bool,
     /// Patterns of the files the rule reads.
     pub files: Vec<String>,
     /// Patterns of files left out.
@@ -48,6 +50,7 @@ impl ConfiguredRule {
         Ok(Self {
             name,
             enabled: settings.enabled,
+            report: settings.report,
             files: settings.files,
             exclude: settings.exclude,
             references: settings.references,
@@ -69,6 +72,10 @@ pub struct RuleSettings<T> {
     /// Whether the rule runs (default: yes).
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
+    /// Whether the findings are only counted in one closing line and listed by `--plan`, never
+    /// shown one by one and never changing the exit code (default: no).
+    #[serde(default)]
+    pub report: bool,
     /// Patterns of the files the rule reads (`*`, `**`), relative to the project root. Never empty.
     pub files: Vec<String>,
     /// Patterns of files left out, among those of `files`.

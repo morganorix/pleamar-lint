@@ -119,8 +119,9 @@ Correct:
 emit("go")
 ```
 Exception: `-- pleamar-lint: allow luau-types -- the engine accepts it` on the line or the line above.
-Errors are as for `shell-check` (the findings of the other rules are shown first, then the error line, exit code 2); the definitions are made again only when a `.plm` file, the logic next to the scene
-(`menu.luau` for `menu.plm`) or the program `pleamar` changed. See [scope.md](scope.md) for what is kept between runs.
+Errors are as for `shell-check`: the findings of the other rules are shown first, then the error line, exit code 2. The
+definitions are made again only when a `.plm` file, the logic next to the scene (`menu.luau` for `menu.plm`) or the program
+`pleamar` changed. See [scope.md](scope.md) for what is kept between runs.
 
 ## Generic kinds
 

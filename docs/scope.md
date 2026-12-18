@@ -76,9 +76,10 @@ a repository outputs are not kept (the definitions are, in the temporary folder)
 
 For `luau-types` the key also holds the `.luaurc`, `.config.luau` and `.robloxrc` files that luau-lsp looks for in the
 folder of each file and in every folder above it, up to `/`, whether they exist or not (`tests/declared_reads.rs` checks
-that every file the tools read is declared). A tool that cannot run does not hide the other rules: their findings come
-first, then one `pleamar-lint: error: rule ...` line per such rule, exit code 2, no green line, nothing kept as clean,
-`--write-baseline` refused, and `LINT_FAILURES=1` runs that rule again.
+that every file the tools read is declared).
+
+A tool that cannot run does not hide the other rules: their findings come first, then one error line per such rule, exit
+code 2. Nothing is kept as clean, `--write-baseline` is refused, and `LINT_FAILURES=1` runs that rule again.
 
 ## Retry
 

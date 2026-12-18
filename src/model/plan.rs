@@ -26,23 +26,34 @@ pub struct PlanEntry {
 /// Which files hold which names: the identifiers of each text, kept once.
 #[derive(Debug, Default)]
 pub struct Occurrences {
-    texts: Vec<(BTreeSet<String>, String)>,
+    texts: Vec<String>,
+    files_of_word: BTreeMap<String, Vec<usize>>,
 }
 
 impl Occurrences {
     /// Remembers the content of one more file.
     pub fn add(&mut self, text: &str) {
-        self.texts.push((words(text).map(str::to_owned).collect(), text.to_owned()));
+        let file = self.texts.len();
+        for word in words(text).collect::<BTreeSet<_>>() {
+            match self.files_of_word.get_mut(word) {
+                Some(files) => files.push(file),
+                None => {
+                    self.files_of_word.insert(word.to_owned(), vec![file]);
+                }
+            }
+        }
+        self.texts.push(text.to_owned());
     }
 
     /// How many files hold `name`, as a whole word; a dotted name (`panel.x`) must be written whole.
     #[must_use]
     pub fn files_with(&self, name: &str) -> usize {
         let first = name.split('.').next().unwrap_or(name);
-        self.texts
-            .iter()
-            .filter(|(known, text)| known.contains(first) && (first == name || holds_whole(text, name)))
-            .count()
+        let Some(files) = self.files_of_word.get(first) else { return 0 };
+        if first == name {
+            return files.len();
+        }
+        files.iter().filter(|file| self.texts.get(**file).is_some_and(|text| holds_whole(text, name))).count()
     }
 }
 

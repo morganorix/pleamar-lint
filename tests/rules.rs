@@ -295,3 +295,82 @@ fn same_value_correct_is_silent() {
 fn same_value_exception_is_silent() {
     assert_eq!(same_values("  reserve: 42   // pleamar-lint: allow bar-height -- the bar overlaps here\n"), []);
 }
+
+const QUALITY: &str = r#"
+[rules.similar-block]
+kind = "similar-code"
+files = ["src/**/*.luau"]
+options = { minimum_lines = 4, minimum_tokens = 10, comment = "--", message = "block copied" }
+
+[rules.comment-english]
+kind = "comment-language"
+files = ["src/**/*.luau"]
+options = { comment = "--", words = ["bouton"] }
+"#;
+
+const BLOCK: &str = "local function area(width, height)\n    local total = width * height\n    if total > 100 then\n        total = 100\n    end\n    return total\nend\n";
+const BLOCK_RENAMED: &str = "local function surface(wide, tall)\n    local sum = wide * tall\n    if sum > 7 then\n        sum = 9\n    end\n    return sum\nend\n";
+
+/// `(path, line, message)` of `similar-block` on files read together.
+fn similar(files: &[(&str, &str)]) -> Vec<(String, usize, String)> {
+    let configuration = Configuration::parse(QUALITY).unwrap();
+    let rule = active_rules(&configuration).into_iter().find(|rule| rule.name() == "similar-block").unwrap();
+    let sources: Vec<Source<'_>> = files.iter().map(|&(path, text)| Source { path, text }).collect();
+    let mut findings = check_together(&rule, &sources, &configuration.names());
+    findings.sort();
+    findings.into_iter().map(|finding| (finding.path, finding.line, finding.message)).collect()
+}
+
+fn english(text: &str) -> Vec<(usize, &'static str)> {
+    let configuration = Configuration::parse(QUALITY).unwrap();
+    let rules: Vec<ActiveRule> =
+        active_rules(&configuration).into_iter().filter(|rule| rule.name() == "comment-english").collect();
+    let mut findings =
+        check_file("src/a.luau", text, &rules, Context { known_rules: &configuration.names(), references: &[] });
+    findings.sort();
+    findings.into_iter().map(|finding| (finding.line, finding.rule)).collect()
+}
+
+#[test]
+fn similar_code_faulty_is_found() {
+    let found = similar(&[("src/a.luau", BLOCK), ("src/b.luau", BLOCK_RENAMED)]);
+    assert_eq!(
+        found,
+        [
+            ("src/a.luau".to_owned(), 1, "block copied: same shape as src/b.luau:1-7".to_owned()),
+            ("src/b.luau".to_owned(), 1, "block copied: same shape as src/a.luau:1-7".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn similar_code_correct_is_silent() {
+    let other = "local function run()\n    for index = 1, 3 do\n        print(index)\n    end\n    while ready() do\n        wait()\n    end\nend\n";
+    assert_eq!(similar(&[("src/a.luau", BLOCK), ("src/b.luau", other)]), []);
+}
+
+#[test]
+fn similar_code_exception_is_silent() {
+    let allowed = format!("-- pleamar-lint: allow similar-block -- two engines\n{BLOCK_RENAMED}");
+    let found = similar(&[("src/a.luau", BLOCK), ("src/b.luau", &allowed)]);
+    assert_eq!(found, [("src/a.luau".to_owned(), 1, "block copied: same shape as src/b.luau:2-8".to_owned())]);
+}
+
+#[test]
+fn comment_language_faulty_is_found() {
+    assert_eq!(
+        english("local a = 1\n-- Le bouton des réglages\n-- Der Knopf ist hier\n"),
+        [(2, "comment-english"), (3, "comment-english")]
+    );
+}
+
+#[test]
+fn comment_language_correct_is_silent() {
+    assert_eq!(english("-- Button of the settings page\n-- Zoé and Müller\nlocal a = \"le bouton\"\n"), []);
+}
+
+#[test]
+fn comment_language_exception_is_silent() {
+    let text = "-- Le bouton des réglages -- pleamar-lint: allow comment-english -- quoted from the French manual\n";
+    assert_eq!(english(text), []);
+}

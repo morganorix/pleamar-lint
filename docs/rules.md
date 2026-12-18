@@ -247,6 +247,62 @@ Correct:
 let buttonRow = 4
 ```
 
+## similar-code
+
+**Purpose:** two blocks of lines that are the same once names and values are erased: a block copied, then its names
+changed. The words of the language and the names of fields stay (else all code would look alike); every other name
+reads as `I`, a number or a color as `N`, a text as `S`. A block is a finding on its first line, with the other place
+(`same shape as src/A.luau:12-27`); of blocks that overlap, only the longest is told, never its pieces. A block in
+which more than half of the lines repeat a shape already seen in it is a list (constants, `on press` handlers): it is
+data, not a copy, and is left out. The rule reads
+all its files as soon as one is in the scope.
+
+**Options:** `minimum_lines` (default 8), `minimum_tokens` (default 50), `comment` (text from it to the end of the
+line is ignored), `message` (default `block copied: share it`).
+```toml
+[rules.similar-code]
+kind = "similar-code"
+report = true
+files = ["src/**/*.luau"]
+options = { comment = "--", message = "block copied: share it" }
+```
+Faulty (in two files, the second with other names):
+```
+local function area(width, height)
+    local total = width * height
+    if total > 100 then
+        total = 100
+    end
+    return total
+end
+```
+Correct: the block in one shared function. Exception: `-- pleamar-lint: allow similar-code -- two engines` above the block.
+
+## comment-language
+
+**Purpose:** a comment that is not in English. Words that only another language uses (function words of French,
+Spanish and German: `les`, `pour`, `der`, `ist`...) betray it: two different ones in one comment are a finding.
+Accented letters alone are not (proper names).
+
+**Options:** `comment` (required: the token that starts a comment), `words` (more words that betray another language,
+added to the short list of the program), `message` (default `comment is not in English`).
+```toml
+[rules.comment-language]
+kind = "comment-language"
+report = true
+files = ["src/**/*.luau"]
+options = { comment = "--", words = ["bouton"] }
+```
+Faulty:
+```
+-- Bouton pour les réglages
+```
+Correct:
+```
+-- Button of the settings page, by Zoé.
+```
+Exception: `-- pleamar-lint: allow comment-language -- quoted from the French manual` on the line.
+
 ## Report mode
 
 Any rule may set `report = true` ([config.md](config.md)). Its findings never change the exit code and are not

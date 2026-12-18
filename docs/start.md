@@ -58,6 +58,46 @@ options = { pattern = '^\s*component ([A-Za-z_][A-Za-z0-9_]*)', comment = "//", 
 kind = "duplicate"
 files = ["**/*.luau"]
 options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = true, comment = "--", message = "instruction copied into several files: share it" }
+
+# Quality, in report mode: a fault never fails a run; `pleamar-lint --plan` lists them.
+# One rule per language: `comment` is the token that starts a comment there.
+[rules.similar-code-luau]
+kind = "similar-code"
+report = true
+files = ["**/*.luau"]
+exclude = ["tests/**"]
+options = { comment = "--", message = "block copied: share it" }
+
+[rules.similar-code-plm]
+kind = "similar-code"
+report = true
+files = ["**/*.plm"]
+exclude = ["tests/**"]
+options = { comment = "//", message = "block copied: share it" }
+
+[rules.comment-language-luau]
+kind = "comment-language"
+report = true
+files = ["**/*.luau"]
+options = { comment = "--" }
+
+[rules.comment-language-plm]
+kind = "comment-language"
+report = true
+files = ["**/*.plm"]
+options = { comment = "//" }
+
+[rules.component-header]
+kind = "header-comment"
+report = true
+files = ["**/*.plm"]
+options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(let |$)', message = "component without a comment above it" }
+
+[rules.function-header]
+kind = "header-comment"
+report = true
+files = ["**/*.luau"]
+options = { declaration = '^\s*(?:local\s+)?function\s', comment = '^\s*--', skip = '^\s*$', message = "function without a comment above it" }
 ```
 
 - `luau-types` needs `pleamar`: in `PATH`, else `PLEAMAR=/path/to/pleamar`; in neither, ask the user where it is. Several scenes: one rule each,

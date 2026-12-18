@@ -149,3 +149,15 @@ options = { declaration = '^\s*(?:local\s+function|local|function|(?:export\s+)?
 The names the engine imposes were looked for in the documentation of pleamar (`11-language-reference.md`,
 `10-luau-logic.md`): none is written by a project in a declaration of these rules, except the metamethods of Luau.
 Add to `allowed` of a rule any name the engine of your project imposes, with one sentence above the block that says why.
+
+## Names not judged (known limit)
+
+A rule reads the names that a declaration line gives through one pattern. Three kinds of names have no such line, and
+no pattern of the `regex` syntax separates them from the rest of the code (it has no look-behind, and a comma or
+a parenthesis also stands in a call):
+
+- the parameters of a function (`function open(page_id, is_ready)`);
+- the variables of a `for` (`for index, value in pairs(items)`);
+- the second and later names of `local first, second = ...`.
+
+Their names are not checked. Claude reads them in the review ([review.md](review.md), question 5).

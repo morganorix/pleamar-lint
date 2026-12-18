@@ -213,3 +213,27 @@ fn an_exception_silences_a_naming_fault() {
     let luau = "local open_card = 1 -- pleamar-lint: allow naming-luau-variable -- imposed by the host\n";
     assert_eq!(faults("naming-luau-variable", "a.luau", luau), []);
 }
+
+#[test]
+fn the_name_of_each_naming_message_is_read_back_with_and_without_a_proposal() {
+    use pleamar_lint::model::rules::read_naming_message;
+    let cases = [
+        ("naming-plm-camel", "a.plm", "prop heard_late = 0\n", "heard_late", Some("heardLate")),
+        ("naming-plm-camel", "a.plm", "prop Mixed_case = 0\n", "Mixed_case", None),
+        ("abbreviation-plm", "a.plm", "let btn_width = 1\n", "btn_width", Some("button_width")),
+        ("abbreviation-plm", "a.plm", "let fs_xl = 2\n", "fs_xl", None),
+        ("abbreviation-luau", "a.luau", "local cfg = 1\n", "cfg", Some("configuration")),
+        ("abbreviation-luau", "a.luau", "local fs_xl = 1\n", "fs_xl", None),
+        ("naming-luau-variable", "a.luau", "local open_card = 1\n", "open_card", Some("openCard")),
+        ("naming-luau-variable", "a.luau", "local open_Card = 1\n", "open_Card", None),
+    ];
+    for (rule, path, text, name, proposed) in cases {
+        let found = faults(rule, path, text);
+        let (_, message) = found.first().unwrap_or_else(|| panic!("{rule}: no fault in {text:?}"));
+        assert_eq!(
+            read_naming_message(message),
+            Some((name.to_owned(), proposed.map(str::to_owned))),
+            "{rule}: {message}"
+        );
+    }
+}

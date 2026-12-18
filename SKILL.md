@@ -60,7 +60,8 @@ how many faults the baseline keeps quiet. Details: `docs/baseline.md`.
 
 `<project>/.pleamar-lint/config.toml`: which rules run and on which files. A rule absent from it does not run;
 an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`, `duplicate`, `header-comment`,
-`same-value`) give as many named rules as the project declares, each with its own message.
+`same-value`) give as many named rules as the project declares, each with its own message. Two more kinds judge
+quality: `similar-code` (blocks copied, names changed) and `comment-language` (a comment not in English).
 Two kinds run an external tool: `shell-check` (ShellCheck) and `luau-types` (luau-lsp, with the `pleamar`
 definitions; `PLEAMAR` names the program, else `PATH`). Install the tools once with `vendor/install.sh`;
 without them the rule fails with a line that says so (exit code 2). Rules of the project
@@ -73,4 +74,6 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 - `docs/scope.md`: targeted scope, cache, `--scope`.
 - `docs/baseline.md`: baseline of known faults, `--write-baseline`.
 - `docs/naming.md`: naming rules in report mode, and `--plan` (plan of renames, Markdown, changes no file).
+- `docs/review.md`: what a lint cannot judge (split, responsibility of a file, direction of dependencies, a useful
+  comment): questions Claude asks about what changed, on request.
 - `docs/rules.md`: every rule, its options, faulty and correct examples.

@@ -1,6 +1,7 @@
 //! The rules of the program and how the configuration turns them on.
 
 pub mod abbreviation;
+pub mod comment_language;
 pub mod declared_names;
 pub mod duplicate;
 pub mod forbidden_pattern;
@@ -11,6 +12,7 @@ pub mod luau_types;
 pub mod name_style;
 pub mod same_value;
 pub mod shell_check;
+pub mod similar_code;
 pub mod whitespace;
 
 mod identifier;
@@ -29,6 +31,7 @@ use std::sync::LazyLock;
 /// Every kind of rule of the program: its name (the `kind` setting) and how to build it.
 pub(crate) const TABLE: &[(&str, Load)] = &[
     (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
+    (comment_language::NAME, ConfiguredRule::load::<comment_language::CommentLanguage>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
@@ -39,6 +42,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (name_style::NAME, ConfiguredRule::load::<name_style::NameStyle>),
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
+    (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
 ];
 

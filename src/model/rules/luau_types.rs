@@ -4,8 +4,9 @@
 //! error, and writes it on its error output). A name of a fact that the
 //! scene does not declare is not seen: the definitions let any name through.
 //!
-//! Options: `scene` (required, e.g. `menu.plm`) and `ignore` (names of diagnostics left out, e.g.
-//! `SameLineStatement`). The result of a file depends on the modules it `require`s, found when
+//! Options: `scene` (required, e.g. `menu.plm`), `ignore` (names of diagnostics left out, e.g.
+//! `SameLineStatement`) and `globals` (globals that one file of the scene sets and others use: each file is
+//! checked alone, so they would be unknown or unused). The result of a file depends on the modules it `require`s, found when
 //! their path is written as text.
 
 use crate::model::finding::LineFinding;
@@ -32,6 +33,9 @@ const MODULE_ENDINGS: [&str; 5] = ["", ".luau", ".lua", "/init.luau", "/init.lua
 static REQUIRE: LazyLock<Regex> = LazyLock::new(|| compiled(r#"\brequire\s*\(?\s*(?:"([^"]+)"|'([^']+)')"#));
 static DIAGNOSTIC: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"^(.+)\((\d+),\d+(?:-\d+)?\): ([A-Za-z][A-Za-z0-9]*): (.*)$"));
+/// What luau-lsp says of a global that another file sets or uses (`UnknownGlobal`, `GlobalUsedAsLocal`, `FunctionUnused`).
+static FILE_ALONE: LazyLock<Regex> =
+    LazyLock::new(|| compiled(r"^(?:Unknown global|Global|Function) '([^']+)'(?:;| is (?:only|never) used|$)"));
 static NAME_OF_DIAGNOSTIC: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[A-Za-z][A-Za-z0-9]*$"));
 
 /// Options of `luau-types`.
@@ -43,6 +47,9 @@ pub struct LuauTypesOptions {
     /// Diagnostics left out.
     #[serde(default)]
     pub ignore: Vec<String>,
+    /// Globals set in one file and used in others.
+    #[serde(default)]
+    pub globals: Vec<String>,
 }
 
 /// See the module documentation.
@@ -50,6 +57,7 @@ pub struct LuauTypesOptions {
 pub struct LuauTypes {
     scene: String,
     ignore: Vec<String>,
+    globals: Vec<String>,
 }
 
 impl Configurable for LuauTypes {
@@ -63,7 +71,17 @@ impl Configurable for LuauTypes {
         if let Some(name) = options.ignore.iter().find(|name| !NAME_OF_DIAGNOSTIC.is_match(name)) {
             return Err(format!("option `ignore`: `{name}` is not the name of a diagnostic"));
         }
-        Ok(Self { scene, ignore: options.ignore })
+        Ok(Self { scene, ignore: options.ignore, globals: options.globals })
+    }
+}
+
+impl LuauTypes {
+    /// Whether `message` says of a configured global what is only true of one file: unknown, or unused.
+    fn is_about_shared_global(&self, message: &str) -> bool {
+        FILE_ALONE
+            .captures(message)
+            .and_then(|captures| captures.get(1))
+            .is_some_and(|found| self.globals.iter().any(|global| global == found.as_str()))
     }
 }
 
@@ -87,7 +105,7 @@ impl ToolRule for LuauTypes {
     }
 
     fn settings(&self) -> String {
-        format!("{} {}", self.scene, self.ignore.join(","))
+        format!("{} {} {}", self.scene, self.ignore.join(","), self.globals.join(","))
     }
 
     fn scene(&self) -> Option<&str> {
@@ -151,7 +169,9 @@ impl ToolRule for LuauTypes {
         }
         Ok(diagnostics
             .into_iter()
-            .filter(|(file, _, name, _)| file == path && !self.ignore.contains(name))
+            .filter(|(file, _, name, message)| {
+                file == path && !self.ignore.contains(name) && !self.is_about_shared_global(message)
+            })
             .map(|(_, line, name, message)| LineFinding::new(line, short(&format!("{name}: {message}"), MESSAGE_LIMIT)))
             .collect())
     }
@@ -218,6 +238,18 @@ mod tests {
         let found =
             rule("scene = \"m.plm\"\nignore = [\"SameLineStatement\"]").interpret("a.luau", &output(text)).unwrap();
         assert_eq!(found, [LineFinding::new(2, "LocalUnused: y")]);
+    }
+
+    #[test]
+    fn configured_globals_are_known_in_every_file() {
+        let text = "a.luau(1,7): TypeError: Unknown global 'shared'; consider assigning to it first\n\
+                    a.luau(2,7): TypeError: Unknown global 'sharedOther'; consider assigning to it first\n\
+                    a.luau(3,1): FunctionUnused: Function 'shared' is never used; prefix with '_' to silence\n\
+                    a.luau(4,1): TypeError: Type 'shared' could not be converted into 'number'\n";
+        let configured = rule("scene = \"m.plm\"\nglobals = [\"shared\"]");
+        let found = configured.interpret("a.luau", &output(text)).unwrap();
+        assert_eq!(found.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 4]);
+        assert_ne!(configured.settings(), rule("scene = \"m.plm\"").settings());
     }
 
     #[test]

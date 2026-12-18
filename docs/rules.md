@@ -59,8 +59,9 @@ box { width: card_width; x: 0; duration: 250ms }
 ## luau-global
 
 **Purpose** (`.luau`): no global variable. At the top level of a line (no indentation), an assignment to a bare
-name (`count = 1`), a global function (`function run(`), or any use of `_G`, is a finding. Text after `--` is a
-comment and is ignored. **Options:** none.
+name (`count = 1`), a global function (`function run(`), or any use of `_G`, is a finding. Strings (long ones too) and
+comments are ignored. A name declared `local` at the top level above is no global (`local f = nil`, then
+`f = function() ... end`). **Options:** `globals` (names shared on purpose between files, e.g. `["sharedState"]`).
 
 Faulty:
 ```
@@ -106,7 +107,9 @@ definitions of a scene, written by `pleamar --luau-types` (the program of `PLEAM
 folder of the repository, never into the project. An unknown event (`emit("inexistant")`) or a value of the wrong type is
 a finding, said as `Name: text` on one line (cut at 160 characters). Type errors need `--!strict` in the file. A name of a
 fact that the scene does not declare is not seen: the definitions let any name through.
-**Options:** `scene` (required, e.g. `"menu.plm"`), `ignore` (names of diagnostics left out, e.g. `"SameLineStatement"`).
+**Options:** `scene` (required, e.g. `"menu.plm"`), `ignore` (names of diagnostics left out, e.g. `"SameLineStatement"`),
+`globals` (globals that one file of the scene sets and others use, e.g. `["sharedState"]`: each file is checked alone, so
+they would be said unknown, or unused where they are set). `luau-global` has its own `globals`.
 
 Faulty:
 ```

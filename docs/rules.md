@@ -79,8 +79,9 @@ end
 ## shell-check
 
 **Purpose** (shell scripts): runs [ShellCheck](https://www.shellcheck.net) on each file, following the files it sources
-(`-x`: `. ./lib.sh`, `source lib.sh`, or a `# shellcheck source=lib.sh` line; a path built with a variable is not
-followed, as ShellCheck itself does not). A finding says `SCxxxx` and the text of ShellCheck.
+(`-x`: `. ./lib.sh`, `. "$(dirname "$0")/lib.sh"`, or a `# shellcheck source=lib.sh` line; a path whose end is in a
+variable is not followed). `.shellcheckrc` files are not read: use the options below, the same on every machine.
+A finding says `SCxxxx` and the text of ShellCheck.
 **Options:** `severity` (`error`, `warning`, `info` or `style`; default `warning`), `shell` (the dialect of the files
 with no `#!` line; a file with one keeps its own), `exclude_codes` (codes such as `"SC2034"` left out).
 The program is looked for in `vendor/<platform>/` of the skill, then in `PATH`; see [vendor/README.md](../vendor/README.md).

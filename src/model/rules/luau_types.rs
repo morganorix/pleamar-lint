@@ -54,7 +54,7 @@ impl Configurable for LuauTypes {
 
     fn configured(options: LuauTypesOptions) -> Result<Self, String> {
         let scene = options.scene.filter(|scene| !scene.is_empty()).ok_or("option `scene` is missing")?;
-        if scene.starts_with('-') || scene.starts_with('/') {
+        if scene.starts_with('-') || resolve("", &scene).is_none() {
             return Err("option `scene` is not a path inside the project".to_owned());
         }
         if let Some(name) = options.ignore.iter().find(|name| !NAME_OF_DIAGNOSTIC.is_match(name)) {
@@ -101,10 +101,15 @@ impl ToolRule for LuauTypes {
     fn dependencies(&self, path: &str, text: &str, read: ReadProject<'_>) -> Vec<String> {
         let mut found = BTreeSet::new();
         let mut pending = vec![(path.to_owned(), text.to_owned())];
-        if read(".luaurc").is_some() {
-            found.insert(".luaurc".to_owned());
-        }
         while let Some((from, content)) = pending.pop() {
+            // The settings of a module are those of its folder and of the folders above.
+            for (end, _) in from.match_indices('/').chain([(0, "")]) {
+                let settings = from.get(..end).filter(|folder| !folder.is_empty());
+                let settings = settings.map_or_else(|| ".luaurc".to_owned(), |folder| format!("{folder}/.luaurc"));
+                if read(&settings).is_some() {
+                    found.insert(settings);
+                }
+            }
             for reference in required(&content) {
                 let bases = [resolve(&from, &reference), resolve("", &reference)];
                 for base in bases.into_iter().flatten() {
@@ -225,7 +230,9 @@ mod tests {
 
     #[test]
     fn options_are_refused_when_wrong() {
-        for options in ["", "scene = \"\"", "scene = \"-x\"", "scene = \"a.plm\"\nignore = [\"a b\"]"] {
+        for options in
+            ["", "scene = \"\"", "scene = \"-x\"", "scene = \"../x.plm\"", "scene = \"a.plm\"\nignore = [\"a b\"]"]
+        {
             assert!(LuauTypes::configured(toml::from_str(options).unwrap()).is_err(), "{options}");
         }
     }
@@ -235,10 +242,11 @@ mod tests {
         let mut read = |path: &str| match path {
             "src/Core/Host.luau" => Some("local x = require(\"src/Core/Deep\")".to_owned()),
             "src/Core/Deep/init.luau" => Some(String::new()),
-            ".luaurc" => Some("{}".to_owned()),
+            ".luaurc" | "src/.luaurc" => Some("{}".to_owned()),
             _ => None,
         };
-        let found = rule("scene = \"m.plm\"").dependencies("a.luau", "local h = require(\"src/Core/Host\")", &mut read);
-        assert_eq!(found, [".luaurc", "src/Core/Deep/init.luau", "src/Core/Host.luau"]);
+        let found =
+            rule("scene = \"m.plm\"").dependencies("src/a.luau", "local h = require(\"src/Core/Host\")", &mut read);
+        assert_eq!(found, [".luaurc", "src/.luaurc", "src/Core/Deep/init.luau", "src/Core/Host.luau"]);
     }
 }

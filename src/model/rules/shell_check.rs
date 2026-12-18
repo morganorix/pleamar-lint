@@ -3,8 +3,9 @@
 //!
 //! Options: `severity` (`error`, `warning`, `info` or `style`; default `warning`), `shell` (the
 //! dialect of the files with no `#!` line) and `exclude_codes` (codes such as `SC2034` left out).
-//! A source file is followed only when its path is written as text (`. ./lib.sh`, or a
-//! `# shellcheck source=lib.sh` line), as `ShellCheck` itself does.
+//! A sourced file is followed when the end of its path is written as text (`. ./lib.sh`,
+//! `. "$(dirname "$0")/lib.sh"`, or a `# shellcheck source=lib.sh` line), as `ShellCheck` itself does.
+//! `.shellcheckrc` files are not read (`--norc`): the result is the same on every machine.
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule};
@@ -21,9 +22,9 @@ pub const NAME: &str = "shell-check";
 /// Severities `ShellCheck` knows.
 const SEVERITIES: [&str; 4] = ["error", "warning", "info", "style"];
 
-static SOURCE_LINE: LazyLock<Regex> =
-    LazyLock::new(|| compiled(r#"^\s*(?:\.|source)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))"#));
-static SOURCE_DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| compiled(r"^\s*#\s*shellcheck\s.*\bsource=(\S+)"));
+static SOURCE_LINE: LazyLock<Regex> = LazyLock::new(|| compiled(r"(?:^|[\s;&|({!])(?:\.|source)\s"));
+static SOURCE_DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| compiled(r"#\s*shellcheck\s.*\bsource="));
+static SOURCE_PATH: LazyLock<Regex> = LazyLock::new(|| compiled(r"(?m)#\s*shellcheck\s.*\bsource-path=(\S+)"));
 static CODE: LazyLock<Regex> = LazyLock::new(|| compiled(r"^SC\d{4}$"));
 static LINE: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"^(.+):(\d+):\d+: (?:error|warning|note|info|style): (.*) \[(SC\d{4})\]$"));
@@ -91,7 +92,7 @@ impl ToolRule for ShellCheck {
     }
 
     fn arguments(&self, path: &str, text: &str, _: Option<&str>) -> Vec<String> {
-        let mut arguments = vec!["-x".to_owned(), "--source-path=SCRIPTDIR:.".to_owned(), "--format=gcc".to_owned()];
+        let mut arguments = ["-x", "--norc", "--source-path=SCRIPTDIR:.", "--format=gcc"].map(str::to_owned).to_vec();
         arguments.push(format!("--severity={}", self.severity));
         if let Some(shell) = self.shell.as_ref().filter(|_| !text.starts_with("#!")) {
             arguments.push(format!("--shell={shell}"));
@@ -106,10 +107,12 @@ impl ToolRule for ShellCheck {
 
     fn dependencies(&self, path: &str, text: &str, read: ReadProject<'_>) -> Vec<String> {
         let mut found = BTreeSet::new();
+        let folders = source_folders(path, text);
         let mut pending = vec![(path.to_owned(), text.to_owned())];
         while let Some((from, content)) = pending.pop() {
             for reference in sourced(&content) {
-                for candidate in [resolve(&from, &reference), resolve("", &reference)].into_iter().flatten() {
+                let candidates = folders.iter().chain([&from]).filter_map(|folder| resolve(folder, &reference));
+                for candidate in candidates {
                     if candidate != path
                         && !found.contains(&candidate)
                         && let Some(sourced_text) = read(&candidate)
@@ -129,6 +132,9 @@ impl ToolRule for ShellCheck {
             let reason = output.stderr.lines().next().unwrap_or("no message");
             return Err(format!("shellcheck failed (exit {:?}): {reason}", output.code));
         }
+        if output.code != Some(0) && output.stdout.trim().is_empty() {
+            return Err(format!("shellcheck said there are faults (exit {:?}) without naming one", output.code));
+        }
         let mut findings = Vec::new();
         for line in output.stdout.lines().filter(|line| !line.trim().is_empty()) {
             let captures = LINE.captures(line).ok_or_else(|| format!("unreadable shellcheck output: `{line}`"))?;
@@ -143,17 +149,34 @@ impl ToolRule for ShellCheck {
     }
 }
 
-/// The paths a script says it sources, as written.
+/// What a script may source: each path written on a line that sources a file, or on a `shellcheck source=` line.
+/// `ShellCheck` drops the variable start of a path (`$here/lib.sh`, `$(dirname "$0")/lib.sh`), so each
+/// path is also given without its first part. Too many names only cost a read: those that are no file are ignored.
 fn sourced(text: &str) -> Vec<String> {
     text.lines()
-        .filter_map(|line| {
-            let reference = SOURCE_DIRECTIVE.captures(line).and_then(|captures| captures.get(1)).or_else(|| {
-                SOURCE_LINE.captures(line).and_then(|captures| (1..=3).find_map(|index| captures.get(index)))
-            })?;
-            let reference = reference.as_str();
-            (!reference.contains(['$', '`', '*'])).then(|| reference.to_owned())
+        .filter(|line| SOURCE_LINE.is_match(line) || SOURCE_DIRECTIVE.is_match(line))
+        .flat_map(|line| {
+            line.split(|character: char| character.is_whitespace() || "\"'`$(){};&|<>=".contains(character))
         })
+        .flat_map(|word| [Some(word.trim_start_matches('/')), word.split_once('/').map(|(_, rest)| rest)])
+        .flatten()
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
         .collect()
+}
+
+/// The folders where the files sourced by the script `path` are looked for, each as a file inside it
+/// (what `resolve` starts from): its own, the root, and those of its `source-path=` lines.
+fn source_folders(path: &str, text: &str) -> Vec<String> {
+    let mut folders = vec![path.to_owned(), String::new()];
+    for written in SOURCE_PATH.captures_iter(text).filter_map(|captures| captures.get(1)) {
+        let (from, folder) = match written.as_str().strip_prefix("SCRIPTDIR/") {
+            Some(folder) => (path, folder),
+            None => ("", written.as_str()),
+        };
+        folders.extend(resolve(from, folder).map(|folder| format!("{folder}/_")));
+    }
+    folders
 }
 
 #[cfg(test)]
@@ -208,6 +231,7 @@ mod tests {
             without,
             [
                 "-x",
+                "--norc",
                 "--source-path=SCRIPTDIR:.",
                 "--format=gcc",
                 "--severity=info",
@@ -231,9 +255,30 @@ mod tests {
             "bin/deep.sh" | "x/dyn.sh" => Some(String::new()),
             _ => None,
         };
-        let text =
-            ". ./lib.sh\nsource \"$(dirname \"$0\")/skipped.sh\"\n# shellcheck source=../x/dyn.sh\n. \"$other\"\n";
+        let text = ". ./lib.sh\n# shellcheck source=../x/dyn.sh\n. \"$other\"\n";
         let found = rule("").dependencies("bin/a", text, &mut read);
         assert_eq!(found, ["bin/deep.sh", "bin/lib.sh", "x/dyn.sh"]);
+    }
+
+    #[test]
+    fn every_way_to_source_a_file_that_shellcheck_follows_is_seen() {
+        for text in [
+            ". \"$(dirname \"$0\")/lib/c.sh\"\n",
+            ". \"${0%/*}/lib/c.sh\"\n",
+            "source $here/lib/c.sh\n",
+            "[ -n \"$1\" ] && . ./lib/c.sh\n",
+            "if x; then . 'lib/c.sh'; fi\n",
+            "# shellcheck source-path=SCRIPTDIR/lib\n. c.sh\n",
+            "# shellcheck source-path=bin/lib\n. c.sh\n",
+        ] {
+            let mut read = |path: &str| (path == "bin/lib/c.sh").then(String::new);
+            assert_eq!(rule("").dependencies("bin/a", text, &mut read), ["bin/lib/c.sh"], "{text}");
+        }
+    }
+
+    #[test]
+    fn code_1_without_a_finding_is_an_error() {
+        assert!(rule("").interpret("a", &output(1, "")).is_err());
+        assert!(rule("").interpret("a", &output(2, "")).is_err());
     }
 }

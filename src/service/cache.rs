@@ -94,8 +94,8 @@ impl Cache {
         fs::metadata(&path).ok().filter(|found| found.len() > 0).map(|_| path)
     }
 
-    #[must_use]
     /// Keeps `text` as the definitions made for `key`; the file when it could be written.
+    #[must_use]
     pub fn remember_definitions(&self, key: &str, text: &str) -> Option<PathBuf> {
         write(&self.folder.join("definitions"), &format!("{key}.d.luau"), text);
         self.definitions(key)

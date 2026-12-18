@@ -1,4 +1,4 @@
-//! Outside access: files, git, the cache external tools.
+//! Outside access: files, git, the cache, external tools.
 
 pub mod cache;
 pub mod files;

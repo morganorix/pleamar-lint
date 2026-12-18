@@ -119,9 +119,18 @@ pub fn target_folder(folder: &Path, root: &Path) -> Result<PathBuf, Error> {
     let name = full.get(..FOLDER_NAME_LENGTH).unwrap_or(&full);
     let base = match common_folder(root) {
         Ok(git) => git.join("pleamar-lint"),
-        Err(_) => cache_folder(var_os("XDG_CACHE_HOME"), var_os("HOME"))?,
+        Err(_) => user_cache_folder()?,
     };
     Ok(base.join(name))
+}
+
+/// The folder of the user for what is kept without git, closed to the others.
+///
+/// # Errors
+///
+/// [`Error::ProjectRules`] when there is none, or when it cannot be trusted.
+pub fn user_cache_folder() -> Result<PathBuf, Error> {
+    cache_folder(var_os("XDG_CACHE_HOME"), var_os("HOME"))
 }
 
 /// `<cache>/pleamar-lint`, where `<cache>` is `cache_home` (`XDG_CACHE_HOME`), else `<home>/.cache`

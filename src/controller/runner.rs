@@ -16,6 +16,7 @@ use crate::service::files::{
     is_folder, project_files, read_text, read_text_if_present, running_program, write_text_atomically,
 };
 use crate::service::git::Repository;
+use crate::service::project_rules;
 use crate::service::tools::{self, Environment};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -128,7 +129,10 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
 
     let usable = cache.as_ref().filter(|_| request.cache && program.is_some());
     // Definitions need a folder even without git; outputs are kept only where clean results are.
-    let storage = cache.clone().unwrap_or_else(|| Cache::new(&std::env::temp_dir()));
+    let storage = match &cache {
+        Some(cache) => cache.clone(),
+        None => Cache::new(&project_rules::user_cache_folder()?),
+    };
     let remembered = Remembered {
         clean: usable.map(|cache| (cache, &current)),
         storage: &storage,

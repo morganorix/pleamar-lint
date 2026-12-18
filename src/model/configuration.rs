@@ -202,8 +202,8 @@ fn rule_name(key: &str, kind_name: &'static str) -> Result<&'static str, String>
     }
     let well_formed = key.starts_with(|letter: char| letter.is_ascii_lowercase())
         && key.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-');
-    if !well_formed || key == crate::model::exception::RULE {
-        return Err(format!("rule name `{key}`: lower-case letters, digits and `-`, not `exception`"));
+    if !well_formed || key == crate::model::exception::RULE || key == crate::model::baseline::RULE {
+        return Err(format!("rule name `{key}`: lower-case letters, digits and `-`, not `exception` or `baseline`"));
     }
     // The configuration is read once per run and its rule names live until the end of it:
     // leaking them gives the `&'static str` that findings carry, without a copy per finding.
@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn malformed_name_is_an_error() {
-        for name in ["Colors", "\"my colors\"", "exception"] {
+        for name in ["Colors", "\"my colors\"", "exception", "baseline"] {
             let text = format!("[rules.{name}]\nkind = \"whitespace\"\nfiles = [\"*\"]\n");
             let error = Configuration::parse(&text).err().unwrap();
             assert!(error.message.starts_with("rule name `"), "{name}: {}", error.message);

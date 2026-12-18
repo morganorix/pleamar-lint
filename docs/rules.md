@@ -9,6 +9,11 @@ Every rule reads only the files given by its `files` setting ([config.md](config
 (`//` in `.plm`, `--` in `.luau`, `#` in `.sh`). The reason is required. A marker without a reason, or naming an
 unknown rule, is itself a finding of the rule `exception`.
 
+A marker that silences no fault is a finding of `exception` too (`exception for `<rule>` silences no fault`), but
+only when the rule it names judged that file in this run. A marker naming an unknown rule is refused as before; one
+naming a rule that is disabled, or that does not read the file (`files`, `exclude`), is left alone: nothing proves
+it useless. A rule comparing several files judges its markers after the comparison.
+
 ```
 grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language wants a literal
 ```

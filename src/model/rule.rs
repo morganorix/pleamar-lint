@@ -15,9 +15,19 @@ pub struct Source<'text> {
 /// A check applied to the text of one file, or to several files read together.
 pub trait Rule {
     /// Whether the rule compares several files: it then reads all of them as soon as one is in
-    /// the scope, its results come from [`Rule::check_files`] and are never cached.
+    /// the scope, its results come from [`Rule::check_files`] and are cached only if it declares its
+    /// inputs ([`Rule::cache_inputs`]).
     fn several_files(&self) -> bool {
         false
+    }
+
+    /// What the rule reads besides the files it is given and its references (the content of an
+    /// external program, the value of a variable), one text per input, written into the key of
+    /// its cached result. By default `None`: nothing is declared. A rule comparing several files
+    /// is then never cached, since it might read anything; a rule checking one file is, as it
+    /// judges nothing but its file. `Some(Vec::new())` declares that the rule reads nothing else.
+    fn cache_inputs(&self) -> Option<Vec<String>> {
+        None
     }
 
     /// Whether the rule judges files against its `references`: without them it would be silent.

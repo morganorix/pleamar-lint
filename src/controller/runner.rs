@@ -3,6 +3,7 @@
 use crate::controller::arguments::{Request, Selection};
 use crate::controller::scope::decide;
 use crate::core::fingerprint::fingerprint;
+use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
@@ -11,7 +12,9 @@ use crate::model::rule::Source;
 use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::service::cache::{Cache, LastRun};
-use crate::service::files::{is_folder, project_files, read_text, running_program};
+use crate::service::files::{
+    is_folder, project_files, read_text, read_text_if_present, running_program, write_text_atomically,
+};
 use crate::service::git::Repository;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +27,15 @@ pub enum Outcome {
         report: Report,
         /// What was checked.
         summary: Summary,
+    },
+    /// `--write-baseline`: the baseline was written.
+    Written {
+        /// Entries that the file did not have.
+        added: usize,
+        /// Entries that the file no longer has.
+        removed: usize,
+        /// Entries now in the file.
+        total: usize,
     },
     /// `--scope`: the files of the scope, nothing checked.
     Listed {
@@ -39,7 +51,7 @@ pub enum Outcome {
 /// # Errors
 ///
 /// [`Error::Read`] when the root, the configuration or a file cannot be read;
-/// [`Error::Configuration`] when the configuration is refused; [`Error::Usage`] when `LINT_ADD`
+/// [`Error::Configuration`] when the configuration or the baseline is refused; [`Error::Usage`] when `LINT_ADD`
 /// names a file that is not in the project.
 pub fn run(request: &Request) -> Result<Outcome, Error> {
     run_with(request, &[])
@@ -65,6 +77,8 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         line: error.line,
         message: error.message,
     })?;
+    let baseline_path = request.root.join(baseline::FILE);
+    let noted = if request.write_baseline { Baseline::default() } else { read_baseline(&baseline_path)? };
     let project = match &request.selection {
         Selection::All => project_files(&request.root)?,
         Selection::Files(files) => files.clone(),
@@ -92,13 +106,18 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     let retried = last.as_ref().filter(|last| request.failures_only && !last.failures.is_empty());
     if let Some(last) = retried {
         let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
-        // A malformed exception is found by reading with any rule: keep them all then.
-        if !failed.contains(exception::RULE) {
+        // A malformed or unused exception is found by reading with any rule, a stale baseline entry by
+        // any rule too: keep them all then.
+        if !failed.contains(exception::RULE) && !failed.contains(baseline::RULE) {
             rules.retain(|rule| failed.contains(rule.name()));
         }
         // The files that failed are checked again, even outside the scope.
         if let (Some(scope), Summary::Targeted { added, .. }) = (&mut decision.scope, &mut decision.summary) {
-            for (_, path) in last.failures.iter().filter(|(_, path)| project.binary_search(path).is_ok()) {
+            let files = last
+                .failures
+                .iter()
+                .filter(|(rule, path)| rule != baseline::RULE && project.binary_search(path).is_ok());
+            for (_, path) in files {
                 *added += usize::from(scope.files.insert(path.clone()));
                 scope.touched.insert(path.clone());
             }
@@ -106,22 +125,49 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     }
 
     let usable = cache.as_ref().filter(|_| request.cache && program.is_some());
-    let report = check(
+    let (mut report, judged) = check(
         request,
         &project,
         &rules,
         &configuration.names(),
         decision.scope.as_ref(),
         usable.map(|cache| (cache, &current)),
-        retried.is_none(),
+        retried.is_none() && !request.write_baseline,
     )?;
+    let mut written = None;
+    if request.write_baseline {
+        let entries = baseline::entries_of(&report.findings);
+        let old = read_baseline(&baseline_path).map_or_else(|_| Vec::new(), |old| old.entries());
+        let (added, removed) = baseline::changes(&old, &entries);
+        write_text_atomically(&baseline_path, &baseline::render(&entries))?;
+        written = Some(Outcome::Written { added, removed, total: entries.len() });
+        // What was noted is quiet from now on.
+        report.findings.clear();
+    } else {
+        let applied = noted.apply(std::mem::take(&mut report.findings), &judged);
+        report.findings = applied.findings;
+        report.baselined = applied.muted;
+    }
     if let Some(cache) = &cache {
         current.failures =
             report.findings.iter().map(|finding| (finding.rule.to_owned(), finding.path.clone())).collect();
         current.failures.dedup();
         cache.record(&current);
     }
-    Ok(Outcome::Checked { report, summary: decision.summary })
+    Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary }))
+}
+
+/// The baseline of the project; empty when it has no file.
+fn read_baseline(path: &std::path::Path) -> Result<Baseline, Error> {
+    let shown = path.display().to_string();
+    match read_text_if_present(path)? {
+        None => Ok(Baseline::default()),
+        Some(text) => Baseline::parse(&text).map_err(|error| Error::Configuration {
+            path: shown,
+            line: error.line,
+            message: error.message,
+        }),
+    }
 }
 
 fn listed(scope: Option<Scope>, summary: Summary, project: Vec<String>) -> Outcome {
@@ -143,7 +189,7 @@ fn check(
     scope: Option<&Scope>,
     cache: Option<(&Cache, &LastRun)>,
     every_rule: bool,
-) -> Result<Report, Error> {
+) -> Result<(Report, BTreeSet<(String, String)>), Error> {
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
         for path in files_of_rule(rule, project, scope) {
@@ -177,6 +223,11 @@ fn check(
     // Texts of the files read by a rule comparing several files, checked together at the end.
     let mut together: BTreeMap<&str, String> = BTreeMap::new();
     let mut report = Report { rule_count: rules.len(), ..Report::default() };
+    // `(rule, file)` of each file a rule read whole in this run, known clean or not.
+    let judged: BTreeSet<(String, String)> = files
+        .iter()
+        .flat_map(|(path, file_rules)| file_rules.iter().map(|rule| (rule.name().to_owned(), (*path).to_owned())))
+        .collect();
     for (relative_path, mut file_rules) in files {
         let text = read_text(&request.root.join(relative_path))?;
         report.file_count += 1;
@@ -184,9 +235,11 @@ fn check(
             let mut parts = vec![current.binary.clone(), current.configuration.clone(), relative_path.to_owned()];
             parts.push(fingerprint(text.as_bytes()));
             // Clean only for the rules that judged it: in another scope, others may read it.
-            parts.extend(
-                file_rules.iter().filter(|rule| !rule.rule().several_files()).map(|rule| rule.name().to_owned()),
-            );
+            for rule in file_rules.iter().filter(|rule| !rule.rule().several_files()) {
+                parts.push(rule.name().to_owned());
+                // What the rule declares reading besides the file (`Rule::cache_inputs`).
+                parts.extend(rule.rule().cache_inputs().unwrap_or_default());
+            }
             for (path, content) in &references {
                 if file_rules.iter().any(|rule| rule.refers_to(path)) {
                     parts.extend([(*path).to_owned(), content.clone()]);
@@ -217,10 +270,52 @@ fn check(
     for rule in rules.iter().filter(|rule| rule.rule().several_files()) {
         let files: Vec<Source<'_>> =
             together.iter().filter(|(path, _)| rule.reads(path)).map(|(&path, text)| Source { path, text }).collect();
-        report.findings.extend(check_together(rule, &files, known_rules));
+        let key = cache.and_then(|(cache, current)| {
+            several_key(rule, &files, current, &references).map(|key| (cache, fingerprint(key.as_bytes())))
+        });
+        if key.as_ref().is_some_and(|(cache, key)| cache.is_clean(key)) {
+            continue;
+        }
+        let findings = check_together(rule, &files, known_rules);
+        if let Some((cache, key)) = key.filter(|_| every_rule && findings.is_empty()) {
+            cache.remember_clean(&key);
+        }
+        report.findings.extend(findings);
     }
     report.findings.sort();
-    Ok(report)
+    Ok((report, judged))
+}
+
+/// What a clean result of a rule comparing several files depends on: the program, the
+/// configuration (so the options), the rule, what it declares reading besides its files, and the
+/// path and fingerprint of each file it is given and of each reference. `None` when the rule does
+/// not declare its inputs: it is not cached.
+fn several_key(
+    rule: &ActiveRule,
+    files: &[Source<'_>],
+    current: &LastRun,
+    references: &BTreeMap<&str, String>,
+) -> Option<String> {
+    let inputs = rule.rule().cache_inputs()?;
+    let mut parts = vec![
+        "several-files".to_owned(),
+        current.binary.clone(),
+        current.configuration.clone(),
+        rule.name().to_owned(),
+        format!("inputs {}", inputs.len()),
+    ];
+    parts.extend(inputs);
+    parts.push("files".to_owned());
+    for source in files {
+        parts.extend([source.path.to_owned(), fingerprint(source.text.as_bytes())]);
+    }
+    parts.push("references".to_owned());
+    for (path, content) in references {
+        if rule.refers_to(path) {
+            parts.extend([(*path).to_owned(), content.clone()]);
+        }
+    }
+    Some(parts.join("\n"))
 }
 
 /// The message of a read error, without its path (already given by the caller).

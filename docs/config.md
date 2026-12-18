@@ -19,7 +19,7 @@ also = ["menu.plm"]
 ```
 
 - **Name and kind.** Without `kind`, the name of the table is the kind (`[rules.whitespace]`). With `kind`, the
-  name is free (lower-case letters, digits and `-`, not `exception`): it is the name written in findings and in
+  name is free (lower-case letters, digits and `-`, not `exception` or `baseline`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown
   kind, or a missing required option, stops the run with exit code 2.
 - **A rule absent from `[rules]` does not run.** `enabled = false` turns a configured rule off.

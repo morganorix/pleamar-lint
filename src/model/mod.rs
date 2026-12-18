@@ -1,6 +1,7 @@
 //! Shared types and pure logic: findings, rules, configuration, exceptions.
 //! No outside access here (files, environment, processes): `tests/layers.rs` checks it.
 
+pub mod baseline;
 pub mod configuration;
 pub mod error;
 pub mod exception;

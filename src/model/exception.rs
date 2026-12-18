@@ -1,6 +1,6 @@
 //! Exceptions: `pleamar-lint: allow <rule> -- <reason>` in a comment of the faulty line or of
 //! the line just above. A marker without a reason, or naming an unknown rule, is itself a
-//! finding of the rule [`RULE`].
+//! finding of the rule [`RULE`]; so is a marker that silences no fault.
 
 use crate::core::path::extension;
 use crate::model::finding::LineFinding;
@@ -34,7 +34,8 @@ pub fn comment_token_of(relative_path: &str, text: &str) -> Option<&'static str>
 /// Exceptions of one file: which rule each line allows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exceptions {
-    allowed: BTreeSet<(usize, String)>,
+    /// `(line of the marker, rule)`.
+    markers: BTreeSet<(usize, String)>,
 }
 
 impl Exceptions {
@@ -55,8 +56,7 @@ impl Exceptions {
             };
             match parse(after_marker, known_rules) {
                 Ok(rule) => {
-                    exceptions.allowed.insert((number, rule.to_owned()));
-                    exceptions.allowed.insert((number + 1, rule.to_owned()));
+                    exceptions.markers.insert((number, rule.to_owned()));
                 }
                 Err(message) => malformed.push(LineFinding::new(number, message)),
             }
@@ -67,7 +67,28 @@ impl Exceptions {
     /// Whether `rule` is allowed on `line`.
     #[must_use]
     pub fn covers(&self, line: usize, rule: &str) -> bool {
-        self.allowed.contains(&(line, rule.to_owned()))
+        !self.markers_covering(line, rule).is_empty()
+    }
+
+    /// Lines of the markers that allow `rule` on `line`: that line and the one above.
+    #[must_use]
+    pub fn markers_covering(&self, line: usize, rule: &str) -> Vec<usize> {
+        let above = line.saturating_sub(1);
+        [line, above]
+            .into_iter()
+            .filter(|marker| *marker >= 1 && self.markers.contains(&(*marker, rule.to_owned())))
+            .collect()
+    }
+
+    /// Findings for the markers of the `judged` rules that are not in `used` (their lines): they
+    /// silence no fault. A rule that did not judge the file proves nothing about its markers.
+    #[must_use]
+    pub fn unused(&self, used: &BTreeSet<(usize, String)>, judged: impl Fn(&str) -> bool) -> Vec<LineFinding> {
+        self.markers
+            .iter()
+            .filter(|marker| judged(&marker.1) && !used.contains(*marker))
+            .map(|(line, rule)| LineFinding::new(*line, format!("exception for `{rule}` silences no fault")))
+            .collect()
     }
 }
 
@@ -103,6 +124,22 @@ mod tests {
         assert!(exceptions.covers(3, "luau-global"));
         assert!(!exceptions.covers(4, "luau-global"));
         assert!(!exceptions.covers(3, "whitespace"));
+    }
+
+    #[test]
+    fn unused_markers_are_found_only_for_judged_rules() {
+        let text = "# pleamar-lint: allow whitespace -- a\n# pleamar-lint: allow luau-global -- b\n";
+        let (exceptions, _) = Exceptions::scan(text, "#", &KNOWN);
+        let used = BTreeSet::from([(1, "whitespace".to_owned())]);
+        assert_eq!(
+            exceptions.unused(&used, |_| true),
+            [LineFinding::new(2, "exception for `luau-global` silences no fault")]
+        );
+        assert_eq!(exceptions.unused(&used, |rule| rule == "whitespace"), Vec::new());
+        assert_eq!(exceptions.markers_covering(3, "luau-global"), [2]);
+        assert_eq!(exceptions.markers_covering(4, "luau-global"), Vec::<usize>::new());
+        assert_eq!(exceptions.markers_covering(3, "whitespace"), Vec::<usize>::new());
+        assert_eq!(exceptions.markers_covering(2, "whitespace"), [1]);
     }
 
     #[test]

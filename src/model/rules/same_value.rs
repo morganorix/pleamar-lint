@@ -91,6 +91,10 @@ impl Rule for SameValue {
         true
     }
 
+    fn cache_inputs(&self) -> Option<Vec<String>> {
+        Some(Vec::new())
+    }
+
     fn check(&self, _text: &str) -> Vec<LineFinding> {
         Vec::new()
     }

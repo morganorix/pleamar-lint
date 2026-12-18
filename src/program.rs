@@ -7,7 +7,7 @@ use crate::controller::runner::{self, Outcome};
 use crate::model::error::Error;
 use crate::model::rules::Kind;
 use crate::service::project_rules::{self, Built};
-use crate::view::report::{error_line, scoped_lines};
+use crate::view::report::{error_line, scoped_lines, written_line};
 use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
 
@@ -70,6 +70,9 @@ fn finish(outcome: Result<Outcome, Error>) -> ExitCode {
                 let _ = writeln!(std::io::stderr(), "scope: all ({reason})");
             }
             print(&files, ExitCode::SUCCESS)
+        }
+        Ok(Outcome::Written { added, removed, total }) => {
+            print(&[written_line(added, removed, total)], ExitCode::SUCCESS)
         }
         Ok(Outcome::Checked { report, summary }) => {
             let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };

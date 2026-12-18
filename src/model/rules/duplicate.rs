@@ -85,6 +85,10 @@ impl Rule for Duplicate {
         true
     }
 
+    fn cache_inputs(&self) -> Option<Vec<String>> {
+        Some(Vec::new())
+    }
+
     fn check(&self, _: &str) -> Vec<LineFinding> {
         Vec::new()
     }

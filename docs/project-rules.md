@@ -40,12 +40,30 @@ binary): do not run it on a project you do not trust.
 |---|---|
 | `Rule` | `check(text)`: findings of one file; or `several_files` and `check_files(files)` to compare files; `needs_references` and `check_with(text, references)` to judge a file against its `references` |
 | `Configurable` | `Options` (its `[rules.<name>.options]` table, read with `serde`) and `configured(options)`: a missing option is an `Err` with a few words |
+| `Rule::cache_inputs()` | optional: what the rule reads besides its files (see below) |
 | `Source` | one file given to a rule: `path` (from the project root) and `text` |
 | `LineFinding` | `LineFinding::new(line, message)`, line from 1 |
 | `numbered_lines(text)` | lines of a text, numbered from 1 |
 | `NoOptions` | options of a rule that has none |
 | `kind::<R>(name)`, `Kind` | a kind of rule, for `main` |
 | `main(&[Kind])` | the whole program, with these kinds besides its own |
+
+## Cache of a rule comparing several files
+
+A rule that checks one file is remembered clean per file content. A rule comparing several files
+(`several_files`) is remembered clean only if it **asks for it**: `fn cache_inputs(&self) -> Option<Vec<String>>`
+returns `None` by default, which means "I may read anything" (a program, a variable, the clock), so the rule runs at
+every pass. Returning `Some(parts)` promises that the result depends only on the files it is given, its references,
+its options and these `parts` (one text per other input: the content or version of the external program, the value
+of the variable). `Some(Vec::new())` says there is nothing else. This is the safest choice: a rule that launches an
+external program without declaring it is never cached wrongly; the price is one run per pass until it declares.
+The default method means a crate written before it still compiles. More: [scope.md](scope.md#rules-comparing-several-files).
+
+## Baseline
+
+`.pleamar-lint/baseline.toml` is read by the binary of the project like by `pleamar-lint`, so the findings of project
+rules are noted, muted or reported stale the same way, and `--write-baseline` goes through the same binary
+([baseline.md](baseline.md)).
 
 ## Example
 

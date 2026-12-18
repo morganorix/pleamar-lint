@@ -16,7 +16,8 @@ that depend on them **by name**, one level only:
 Names are whole words `[A-Za-z_][A-Za-z0-9_]*`, of any case; comments count. When in doubt, add files with
 `LINT_ADD="f1 f2"` (paths from the root; an unknown one is an error).
 
-Rules that compare several files read all their files as soon as one of them changed. A rule whose `references` file
+Rules that compare several files read all their files as soon as one of them changed (and are served from the cache when
+none of those files, nor anything they declare reading, differs from a clean run). A rule whose `references` file
 changed reads all its files too.
 
 ## When everything is checked
@@ -44,9 +45,24 @@ Writes only the files of the scope on the standard output, for other tools (targ
 
 A file found clean is remembered under `$(git rev-parse --git-dir)/pleamar-lint/` (never committed, one per
 worktree), keyed by the SHA-256 of its content, path, program, configuration, reference files and the names of the rules that
-judged it. It is then not read
-again by the rules that check one file; rules comparing several files always run. `LINT_CACHE=0` turns it off.
+judged it. It is then not read again by the rules that check one file. `LINT_CACHE=0` turns it off.
 Without a repository there is no cache. Past 10 000 remembered results, all are forgotten.
+
+Only a clean result is remembered: a file whose faults are all noted by [the baseline](baseline.md) is not clean, so it
+is checked again each time, and neither the cache nor the baseline can hide the other (a stale entry is found even when
+its file is cached clean).
+
+### Rules comparing several files
+
+Their clean result is remembered too, under a key made of the program, the configuration (so the options of the rule),
+the name of the rule, the path and content of **every file it is given** (a reference file included) and what the rule
+declares reading besides (`Rule::cache_inputs`: an external program, a variable). Any change to one of them is another
+key: the rule runs again. A rule that is not clean is never remembered.
+
+`Rule::cache_inputs` returns `None` by default. For a rule comparing several files that means "undeclared": it is not
+cached, since it might read anything (a program, a variable). The two rules of the program (`duplicate`, `same-value`)
+declare `Some(vec![])`: nothing besides their files. For a rule checking one file `None` changes nothing (it judges
+its file alone); `Some(parts)` adds the parts to the key. See [project-rules.md](project-rules.md).
 
 ## Retry
 

@@ -28,6 +28,8 @@ pub struct Finding {
     pub rule: &'static str,
     /// What is wrong.
     pub message: String,
+    /// Text of the faulty line without its edge spaces: what the baseline recognises a fault by.
+    pub source: String,
 }
 
 /// Result of a run that could check the project.
@@ -39,6 +41,8 @@ pub struct Report {
     pub file_count: usize,
     /// Number of rules that ran.
     pub rule_count: usize,
+    /// Number of findings the baseline keeps quiet.
+    pub baselined: usize,
 }
 
 impl Report {

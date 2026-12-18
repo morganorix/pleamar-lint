@@ -1,4 +1,4 @@
-//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [ROOT]` and the `LINT*` variables.
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]` and the `LINT*` variables.
 
 use crate::model::error::Error;
 use std::path::PathBuf;
@@ -23,6 +23,7 @@ pub enum Reach {
 }
 
 /// What a run must do.
+#[allow(clippy::struct_excessive_bools, reason = "independent switches of the command line and of the variables")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     /// Project root.
@@ -43,6 +44,8 @@ pub struct Request {
     pub cache: bool,
     /// Only run the rules that failed last time (`LINT_FAILURES=1`).
     pub failures_only: bool,
+    /// Write the baseline from the whole project instead of checking it (`--write-baseline`).
+    pub write_baseline: bool,
 }
 
 /// Configuration file of a project, relative to its root.
@@ -78,11 +81,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut configuration: Option<PathBuf> = None;
     let mut reach = Reach::Changed;
     let mut list_only = false;
+    let mut write_baseline = false;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--all" => reach = Reach::All,
             "--scope" => list_only = true,
+            "--write-baseline" => write_baseline = true,
             "--config" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--config` needs a file".to_owned()))?;
                 configuration = Some(PathBuf::from(value));
@@ -91,6 +96,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             _ if root.is_some() => return Err(Error::Usage(format!("unexpected argument `{argument}`"))),
             _ => root = Some(PathBuf::from(argument)),
         }
+    }
+    if list_only && write_baseline {
+        return Err(Error::Usage("`--scope` and `--write-baseline` exclude each other".to_owned()));
+    }
+    if write_baseline {
+        // The baseline notes the faults of the whole project.
+        reach = Reach::All;
     }
     let root = root.unwrap_or_else(|| PathBuf::from("."));
     let configuration = configuration.unwrap_or_else(|| root.join(DEFAULT_CONFIGURATION));
@@ -104,6 +116,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         list_only,
         cache: true,
         failures_only: false,
+        write_baseline,
     })
 }
 
@@ -144,6 +157,14 @@ mod tests {
         assert!(request.list_only && request.failures_only && !request.cache);
         assert_eq!((request.reach, request.base.as_str()), (Reach::All, "topic"));
         assert_eq!(request.added, ["a.plm", "b.luau"]);
+    }
+
+    #[test]
+    fn writing_the_baseline_checks_everything_and_excludes_scope() {
+        let request = parsed(&["--write-baseline"]).unwrap();
+        assert!(request.write_baseline);
+        assert_eq!(request.reach, Reach::All);
+        assert!(matches!(parsed(&["--write-baseline", "--scope"]), Err(Error::Usage(_))));
     }
 
     #[test]

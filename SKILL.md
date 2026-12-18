@@ -8,7 +8,7 @@ description: Lint a pleamar project (.plm, .luau, shell scripts) in under a seco
 ## Run
 
 ```sh
-<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [ROOT]
+<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]
 ```
 
 `ROOT` is the project folder (default: current folder). Build the binary once, in the skill folder:
@@ -43,7 +43,13 @@ grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language
 ```
 
 Comments: `//` in `.plm`, `--` in `.luau`, `#` in `.sh`. A marker without a reason, or naming an unknown rule,
-is itself a finding (`exception`).
+is itself a finding (`exception`); so is a marker that silences no fault.
+
+## Note faults already there
+
+`pleamar-lint --write-baseline` writes `.pleamar-lint/baseline.toml` from the whole project: the faults it lists stay
+quiet, a new one is reported, an entry that no longer matches a fault is reported as `stale`. The last line gives
+how many faults the baseline keeps quiet. Details: `docs/baseline.md`.
 
 ## Configuration
 
@@ -56,4 +62,5 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 
 - `docs/config.md`: configuration format.
 - `docs/scope.md`: targeted scope, cache, `--scope`.
+- `docs/baseline.md`: baseline of known faults, `--write-baseline`.
 - `docs/rules.md`: every rule, its options, faulty and correct examples.

@@ -13,9 +13,10 @@ use crate::core::pattern::Pattern;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
 use crate::model::finding::{Finding, LineFinding};
-use crate::model::rule::{Configurable, Rule, Source};
+use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
 use regex::Regex;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -186,62 +187,86 @@ fn exceptions_of(relative_path: &str, text: &str, known_rules: &[&str]) -> (Exce
     }
 }
 
+/// The text of each line of `text`, without its edge spaces; what the baseline recognises a fault by.
+fn trimmed_lines(text: &str) -> Vec<&str> {
+    numbered_lines(text).map(|(_, line)| line.trim()).collect()
+}
+
+fn source_of(lines: &[&str], line: usize) -> String {
+    line.checked_sub(1).and_then(|index| lines.get(index)).copied().unwrap_or_default().to_owned()
+}
+
 /// Findings of the file `relative_path`, whose content is `text`: every rule of `rules` that reads
-/// it, minus the lines its exceptions allow, plus its malformed exceptions. Rules comparing
-/// several files give theirs through [`check_together`]. Not sorted.
+/// it, minus the lines its exceptions allow, plus its malformed exceptions and those that allow
+/// nothing from a rule that read the file. Rules comparing several files give theirs through
+/// [`check_together`]. Not sorted.
 #[must_use]
 pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context: Context<'_>) -> Vec<Finding> {
     let (exceptions, malformed) = exceptions_of(relative_path, text, context.known_rules);
-    let mut findings: Vec<Finding> = malformed
-        .into_iter()
-        .map(|found| Finding {
-            path: relative_path.to_owned(),
-            line: found.line,
-            rule: exception::RULE,
-            message: found.message,
-        })
-        .collect();
-    for active in rules.iter().filter(|active| active.reads(relative_path) && !active.rule().several_files()) {
+    let lines = trimmed_lines(text);
+    let finding = |line: usize, rule: &'static str, message: String| Finding {
+        path: relative_path.to_owned(),
+        line,
+        rule,
+        message,
+        source: source_of(&lines, line),
+    };
+    let mut findings: Vec<Finding> =
+        malformed.into_iter().map(|found| finding(found.line, exception::RULE, found.message)).collect();
+    let mut used = BTreeSet::new();
+    let judging: Vec<&ActiveRule> =
+        rules.iter().filter(|active| active.reads(relative_path) && !active.rule().several_files()).collect();
+    for active in &judging {
         let references: Vec<Source<'_>> =
             context.references.iter().filter(|source| active.refers_to(source.path)).copied().collect();
-        findings.extend(
-            active
-                .rule()
-                .check_with(text, &references)
-                .into_iter()
-                .filter(|found| !exceptions.covers(found.line, active.name()))
-                .map(|found| Finding {
-                    path: relative_path.to_owned(),
-                    line: found.line,
-                    rule: active.name(),
-                    message: found.message,
-                }),
-        );
+        for found in active.rule().check_with(text, &references) {
+            let markers = exceptions.markers_covering(found.line, active.name());
+            if markers.is_empty() {
+                findings.push(finding(found.line, active.name(), found.message));
+            }
+            used.extend(markers.into_iter().map(|marker| (marker, active.name().to_owned())));
+        }
     }
+    findings.extend(
+        exceptions
+            .unused(&used, |name| judging.iter().any(|active| active.name() == name))
+            .into_iter()
+            .map(|found| finding(found.line, exception::RULE, found.message)),
+    );
     findings
 }
 
 /// Findings of the rule `active`, which compares several files, on its `files`, minus the lines
-/// their exceptions allow. Malformed exceptions are left to [`check_file`]. Not sorted.
+/// their exceptions allow, plus the exceptions for `active` that allow nothing. Malformed
+/// exceptions are left to [`check_file`]. Not sorted.
 #[must_use]
 pub fn check_together(active: &ActiveRule, files: &[Source<'_>], known_rules: &[&str]) -> Vec<Finding> {
     let found = active.rule().check_files(files);
     let mut findings = Vec::new();
     for (index, source) in files.iter().enumerate() {
-        let mine: Vec<&LineFinding> =
-            found.iter().filter(|(found_index, _)| *found_index == index).map(|(_, found)| found).collect();
-        if mine.is_empty() {
-            continue;
-        }
         let (exceptions, _) = exceptions_of(source.path, source.text, known_rules);
-        findings.extend(mine.into_iter().filter(|found| !exceptions.covers(found.line, active.name())).map(|found| {
-            Finding {
-                path: source.path.to_owned(),
-                line: found.line,
-                rule: active.name(),
-                message: found.message.clone(),
+        let lines = trimmed_lines(source.text);
+        let finding = |line: usize, rule: &'static str, message: String| Finding {
+            path: source.path.to_owned(),
+            line,
+            rule,
+            message,
+            source: source_of(&lines, line),
+        };
+        let mut used = BTreeSet::new();
+        for (_, found) in found.iter().filter(|(found_index, _)| *found_index == index) {
+            let markers = exceptions.markers_covering(found.line, active.name());
+            if markers.is_empty() {
+                findings.push(finding(found.line, active.name(), found.message.clone()));
             }
-        }));
+            used.extend(markers.into_iter().map(|marker| (marker, active.name().to_owned())));
+        }
+        findings.extend(
+            exceptions
+                .unused(&used, |name| name == active.name())
+                .into_iter()
+                .map(|unused| finding(unused.line, exception::RULE, unused.message)),
+        );
     }
     findings
 }

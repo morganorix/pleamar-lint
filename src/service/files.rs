@@ -43,6 +43,38 @@ pub fn read_text(path: &Path) -> Result<String, Error> {
     Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
+/// Content of a file as text, or `None` when the file does not exist.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the file exists and cannot be read.
+pub fn read_text_if_present(path: &Path) -> Result<Option<String>, Error> {
+    match fs::exists(path) {
+        Ok(true) => read_text(path).map(Some),
+        Ok(false) => Ok(None),
+        Err(error) => Err(read_error(path, &error)),
+    }
+}
+
+/// Writes `text` to `path` through a temporary file next to it then a rename: a reader sees the
+/// old file or the new one, never half of it.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the folder or the file cannot be written.
+pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
+    let temporary = path.with_extension(format!("{}.temporary", std::process::id()));
+    let written = path
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&temporary, text))
+        .and_then(|()| fs::rename(&temporary, path));
+    written.map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        read_error(path, &error)
+    })
+}
+
 /// Content of the running program; `None` when the system does not give it.
 #[must_use]
 pub fn running_program() -> Option<Vec<u8>> {

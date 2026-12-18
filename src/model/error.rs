@@ -31,7 +31,11 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(message) => {
-                write!(formatter, "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [ROOT]", one_line(message))
+                write!(
+                    formatter,
+                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]",
+                    one_line(message)
+                )
             }
             Self::Configuration { path, line: Some(line), message } => {
                 write!(formatter, "{path}:{line}: {}", one_line(message))

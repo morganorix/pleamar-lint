@@ -34,6 +34,10 @@ files = ["**/*.plm", "**/*.luau", "**/*.sh"]
 [rules.luau-global]
 files = ["**/*.luau"]
 
+# Properties the engine ignores without an error.
+[rules.body-shape-property]
+files = ["**/*.plm"]
+
 # One rule per scene: `files` are the Luau files that scene loads.
 [rules.luau-types]
 files = ["menu.luau", "src/**/*.luau"]

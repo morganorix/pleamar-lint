@@ -181,6 +181,15 @@ mod tests {
     }
 
     #[test]
+    fn names_in_luau_long_strings_and_block_comments_are_silent() {
+        let luau = rule(
+            "declaration = '^\\s*local\\s+([A-Za-z_][A-Za-z0-9_]*)'\nstyle = 'camelCase'\ncomment = '--'\nmessage = 'name'\n",
+        );
+        let text = "local a = [[\nlocal bad_text = 1\n]]\n--[[\nlocal bad_note = 1\n]]\nlocal bad_name = 1\n";
+        assert_eq!(messages(&luau, text), [(7, "name: `bad_name` (proposed `badName`)".to_owned())]);
+    }
+
+    #[test]
     fn each_segment_of_a_dotted_name_is_judged() {
         let dotted = rule(&format!("{FACTS}allowed = ['on_off']\n"));
         let found =

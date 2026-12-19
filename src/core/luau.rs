@@ -1,22 +1,53 @@
 //! Reading of Luau code without its texts.
 
+/// What a piece of Luau source is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    /// `--...` or `--[[...]]`.
+    Comment,
+    /// `[[...]]` or `[=[...]=]`.
+    LongText,
+    /// `"..."` or `'...'`.
+    QuotedText,
+    /// The rest, interpolated strings included, since they hold code.
+    Code,
+}
+
 /// `text` with the content of its strings (`"..."`, `'...'`, `[[...]]`, `[=[...]=]`) and of its comments
 /// (`--...`, `--[[...]]`) replaced by spaces: what is left is code. Lines keep their numbers. An
 /// interpolated string is left as it is, since it holds code.
 #[must_use]
 pub fn code_only(text: &str) -> String {
+    masked(text, |piece| piece != Piece::Code)
+}
+
+/// `text` with its comments and its long strings replaced by spaces, as in [`code_only`]; the strings
+/// between quotes stay.
+#[must_use]
+pub fn without_long_texts(text: &str) -> String {
+    masked(text, |piece| matches!(piece, Piece::Comment | Piece::LongText))
+}
+
+/// `text` with its strings replaced by spaces, as in [`code_only`]; the comments stay.
+#[must_use]
+pub fn without_strings(text: &str) -> String {
+    masked(text, |piece| matches!(piece, Piece::LongText | Piece::QuotedText))
+}
+
+/// `text` with the pieces that `hides` accepts replaced by spaces. Lines keep their numbers.
+fn masked(text: &str, hides: impl Fn(Piece) -> bool) -> String {
     let mut code = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(first) = rest.chars().next() {
-        let (length, hidden) = match first {
-            '-' if rest.starts_with("--") => (comment_length(rest), true),
-            '[' => long_bracket_length(rest).map_or((1, false), |length| (length, true)),
-            '"' | '\'' => (quoted_length(rest, first), true),
-            '`' => (quoted_length(rest, first), false),
-            _ => (rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position), false),
+        let (length, kind) = match first {
+            '-' if rest.starts_with("--") => (comment_length(rest), Piece::Comment),
+            '[' => long_bracket_length(rest).map_or((1, Piece::Code), |length| (length, Piece::LongText)),
+            '"' | '\'' => (quoted_length(rest, first), Piece::QuotedText),
+            '`' => (quoted_length(rest, first), Piece::Code),
+            _ => (rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position), Piece::Code),
         };
         let (piece, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
-        if hidden {
+        if hides(kind) {
             code.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
         } else {
             code.push_str(piece);
@@ -81,5 +112,12 @@ mod tests {
         assert_eq!(code_only("a = `{_G.x} -- é`"), "a = `{_G.x} -- é`");
         assert_eq!(code_only("a = \"é\nb"), "a =   \nb");
         assert_eq!(code_only("a = [[é\nb"), "a =    \n ");
+    }
+
+    #[test]
+    fn each_reading_hides_its_own_pieces() {
+        let text = "a = [[x]] .. \"y\" -- z";
+        assert_eq!(without_long_texts(text), "a =       .. \"y\"     ");
+        assert_eq!(without_strings(text), "a =       ..     -- z");
     }
 }

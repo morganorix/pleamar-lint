@@ -1,6 +1,7 @@
 //! The rules of the program and how the configuration turns them on.
 
 pub mod abbreviation;
+pub mod body_shape_property;
 pub mod comment_language;
 pub mod declared_names;
 pub mod duplicate;
@@ -31,6 +32,7 @@ use std::sync::LazyLock;
 /// Every kind of rule of the program: its name (the `kind` setting) and how to build it.
 pub(crate) const TABLE: &[(&str, Load)] = &[
     (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
+    (body_shape_property::NAME, ConfiguredRule::load::<body_shape_property::BodyShapeProperty>),
     (comment_language::NAME, ConfiguredRule::load::<comment_language::CommentLanguage>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
@@ -118,6 +120,9 @@ impl<'de> Deserialize<'de> for ConfiguredPattern {
         Regex::new(&text).map(Self).map_err(|error| serde::de::Error::custom(format!("pattern `{text}`: {error}")))
     }
 }
+
+/// Token that starts a comment in Luau: the rules that get it read the long strings and the block comments too.
+pub(crate) const LUAU_COMMENT: &str = "--";
 
 /// The code of `line`: the text before `comment`, or the whole line without `comment`.
 pub(crate) fn code_of<'line>(line: &'line str, comment: Option<&str>) -> &'line str {

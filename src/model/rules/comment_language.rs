@@ -5,10 +5,12 @@
 //! Options: `comment` (required: the token that starts a comment), `words` (more words that
 //! betray another language, added to the short list of the program) and `message`.
 
+use crate::core::luau::without_strings;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{optional_comment, split_comment};
+use crate::model::rules::{LUAU_COMMENT, optional_comment, split_comment};
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
@@ -63,8 +65,10 @@ impl Configurable for CommentLanguage {
 
 impl Rule for CommentLanguage {
     fn check(&self, text: &str) -> Vec<LineFinding> {
+        let luau = self.comment == LUAU_COMMENT;
+        let read = if luau { Cow::Owned(without_strings(text)) } else { Cow::Borrowed(text) };
         let mut findings = Vec::new();
-        for (number, line) in numbered_lines(text) {
+        for (number, line) in numbered_lines(&read) {
             let Some((_, comment)) = split_comment(line, &self.comment) else { continue };
             let lowered = comment.to_lowercase();
             let betrayed: BTreeSet<&str> = lowered
@@ -101,6 +105,12 @@ mod tests {
     fn english_comment_one_foreign_word_or_accents_alone_are_silent() {
         let text = "-- Button of a row, for the settings page\n-- Zoé et the rest\n-- Café of Münster\nlocal url = \"https--des pour les\"\n";
         assert_eq!(lines("comment = '--'", text), []);
+    }
+
+    #[test]
+    fn luau_strings_hold_no_comment() {
+        let text = "local a = [[\n-- Bouton pour les réglages\n]]\nlocal b = '-- pour les' -- Bouton pour les\n";
+        assert_eq!(lines("comment = '--'", text), [4]);
     }
 
     #[test]

@@ -306,6 +306,35 @@ Correct:
 ```
 Exception: `-- pleamar-lint: allow comment-language -- quoted from the French manual` on the line.
 
+In Luau (`comment = "--"`), the strings are not read, whatever their form (`"..."`, `[[...]]`).
+
+## body-shape-property
+
+**Purpose:** in `.plm`, `show`, `opacity` or `active` on a shape inside a `body`. The engine accepts them there
+without an error and ignores them: the shape is always drawn. A default of every project: it is a trap of the
+language, not a convention.
+
+**Options:** none.
+```toml
+[rules.body-shape-property]
+files = ["**/*.plm"]
+```
+Faulty:
+```
+body {
+    color: ink
+    ellipse { at: 0, 0; radius: 4; show: isOpen }
+}
+```
+Correct: the property on the `body`, or the shape in a `body` of its own.
+```
+body {
+    color: ink; show: isOpen
+    ellipse { at: 0, 0; radius: 4 }
+}
+```
+Exception: `// pleamar-lint: allow body-shape-property -- kept for a later engine` on the line.
+
 ## Report mode
 
 Any rule may set `report = true` ([config.md](config.md)). Its findings never change the exit code and are not

@@ -1,5 +1,7 @@
 # pleamar-lint
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/morganorix)
+
 A [Claude Code](https://claude.com/claude-code) skill that checks the code of a [pleamar](https://github.com/k4ditano/pleamar)
 project: scenes (`.plm`), logic (`.luau`) and shell scripts. One line per fault, only on what changed, so that Claude
 checks its work often without spending many tokens.
@@ -30,6 +32,8 @@ It also runs without Claude: [SKILL.md](SKILL.md) gives the commands. To work on
 
 ## Support
 
-If pleamar-lint helps you, you can support it on [Ko-fi](https://ko-fi.com/morganorix).
+If pleamar-lint helps you, you can support it:
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/morganorix)
 
 MIT licence. ShellCheck (GPLv3) and luau-lsp (MIT) are separate programs, downloaded from their own releases.

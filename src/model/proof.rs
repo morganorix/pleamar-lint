@@ -3,6 +3,7 @@
 
 use crate::core::alignment::align;
 use crate::core::luau::{Piece, pieces};
+use crate::model::rules::{code_of, compiled};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -112,39 +113,19 @@ pub fn admitted_names(text: &str) -> BTreeSet<(String, String)> {
 /// A line of code: its number and its words.
 type Line<'text> = (usize, Vec<&'text str>);
 
-static TOKEN: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[A-Za-z_]\w*|\d[\w.]*|\S").ok());
-static DIRECTIVE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"pleamar-lint: *allow [\w-]+").ok());
-static TRAILING: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r#"\s+# [^"'`]*$"#).ok());
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[A-Za-z_]\w*|\d[\w.]*|\S"));
+static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| compiled(r"pleamar-lint: *allow [\w-]+"));
+static TRAILING: LazyLock<Regex> = LazyLock::new(|| compiled(r#"\s+# [^"'`]*$"#));
 
-/// The pieces of a `.plm` text: its `//` comments, its texts and its code.
+/// The pieces of a `.plm` text: its `//` comments and the rest.
 fn scene_pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        let first = rest.chars().next()?;
-        let (length, kind) = if rest.starts_with("//") {
-            (rest.find('\n').unwrap_or(rest.len()), Piece::Comment)
-        } else if first == '"' {
-            let mut escaped = false;
-            let end = rest.char_indices().skip(1).find_map(|(position, letter)| match letter {
-                _ if escaped => {
-                    escaped = false;
-                    None
-                }
-                '\\' => {
-                    escaped = true;
-                    None
-                }
-                '\n' => Some(position),
-                '"' => Some(position + 1),
-                _ => None,
-            });
-            (end.unwrap_or(rest.len()), Piece::QuotedText)
-        } else {
-            (rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position), Piece::Code)
-        };
-        let (piece, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
-        rest = after;
-        Some((kind, piece))
+    text.split_inclusive('\n').flat_map(|whole| {
+        let line = whole.strip_suffix('\n').unwrap_or(whole);
+        let (_, end) = whole.split_at_checked(line.len()).unwrap_or((whole, ""));
+        let (code, comment) = line.split_at_checked(code_of(line, Some("//")).len()).unwrap_or((line, ""));
+        [(Piece::Code, code), (Piece::Comment, comment), (Piece::Code, end)]
+            .into_iter()
+            .filter(|(_, piece)| !piece.is_empty())
     })
 }
 
@@ -187,7 +168,7 @@ fn worded(lines: &[(usize, String)]) -> Vec<Line<'_>> {
     lines
         .iter()
         .map(|(number, line)| {
-            let found = TOKEN.iter().flat_map(|token| token.find_iter(line).map(|found| found.as_str()));
+            let found = TOKEN.find_iter(line).map(|found| found.as_str());
             (*number, found.collect())
         })
         .collect()
@@ -218,7 +199,7 @@ pub fn same_names(path: &str, before: &str, after: &str, admitted: &BTreeSet<(St
     for stretch in align(&shape(&old), &shape(&new)) {
         if !stretch.equal {
             let (left, right) = (old.get(stretch.first.start), new.get(stretch.second.start));
-            first_line = first_line.or_else(|| right.or(left).map(|(number, _)| *number));
+            first_line = first_line.or_else(|| right.map(|(number, _)| *number));
             hunks.push(format!("{}->{}", shown(left), shown(right)));
             continue;
         }
@@ -299,13 +280,16 @@ fn source_lines(path: &str, text: &str) -> Vec<(usize, String)> {
             let directive = if piece.starts_with("//!") || piece.starts_with("--!") {
                 piece.lines().next()
             } else {
-                DIRECTIVE.as_ref().and_then(|pattern| pattern.find(piece)).map(|found| found.as_str())
+                DIRECTIVE.find(piece).map(|found| found.as_str())
             };
             if !current.is_empty() && !current.ends_with(char::is_whitespace) {
                 current.push(' ');
             }
             current.push_str(directive.unwrap_or_default());
             number += piece.matches('\n').count();
+            if current.trim().is_empty() {
+                start = number;
+            }
             continue;
         }
         for (index, part) in piece.split('\n').enumerate() {
@@ -328,7 +312,7 @@ fn script_lines(text: &str) -> Vec<(usize, String)> {
     (1..)
         .zip(text.split('\n'))
         .filter_map(|(number, line)| {
-            let comment = TRAILING.as_ref().and_then(|pattern| pattern.find(line));
+            let comment = TRAILING.find(line);
             let kept = match comment {
                 Some(found) if !found.as_str().contains("pleamar-lint: allow") => {
                     line.get(..found.start()).unwrap_or(line)
@@ -361,8 +345,8 @@ pub fn same_code(path: &str, before: &str, after: &str) -> Option<Deviation> {
     let shown = |line: Option<&(usize, String)>| {
         line.map_or_else(|| "(end)".to_owned(), |(_, text)| text.chars().take(140).collect())
     };
-    let line = right.or(left)?.0;
-    Some(Deviation::different(path, Some(line), format!("{} -> {}", shown(left), shown(right))))
+    left.or(right)?;
+    Some(Deviation::different(path, right.map(|&(number, _)| number), format!("{} -> {}", shown(left), shown(right))))
 }
 
 #[cfg(test)]
@@ -377,6 +361,15 @@ mod tests {
         assert!(same_code("a.sh", "a\n", "a  # pleamar-lint: allow x -- why\n").is_some());
         assert_eq!(same_code("a.sh", "a # old\n", "a # new\n"), None);
         assert_eq!(same_code("a.plm", "b: \"//\" // x\n", "b: \"//\"\n"), None);
+        assert!(same_code("a.plm", "b: \"// x\"\n", "b: \"// y\"\n").is_some());
+        assert!(same_code("a.plm", "b: 1\n", "//! strict\nb: 1\n").is_some());
+    }
+
+    #[test]
+    fn the_line_shown_is_one_of_the_new_version() {
+        let line = |before, after| same_code("a.luau", before, after).map(|found| found.line);
+        assert_eq!(line("a = 1\n", "--[[ one\ntwo ]] a = 2\n"), Some(Some(2)));
+        assert_eq!(line("a = 1\nb = 2\n", "a = 1\n"), Some(None));
     }
 
     #[test]

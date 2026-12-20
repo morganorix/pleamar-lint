@@ -3,6 +3,7 @@
 use crate::core::path::relative;
 use crate::model::error::Error;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// Folder never entered: git internals hold no project file.
@@ -70,7 +71,7 @@ pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
         .and_then(|()| fs::write(&temporary, text))
         .and_then(|()| match fs::metadata(path) {
             Ok(state) => fs::set_permissions(&temporary, state.permissions()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         })
         .and_then(|()| fs::rename(&temporary, path));
@@ -97,6 +98,19 @@ pub fn is_plain_file(root: &Path, path: &str) -> bool {
         }
     }
     reached.is_file()
+}
+
+/// Whether `path` is a file or a symbolic link, not a folder nor absent.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the system does not say.
+pub fn is_present(path: &Path) -> Result<bool, Error> {
+    match fs::symlink_metadata(path) {
+        Ok(state) => Ok(!state.is_dir()),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(error) => Err(read_error(path, &error)),
+    }
 }
 
 /// Content of a file that must be read exactly.

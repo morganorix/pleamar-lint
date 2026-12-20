@@ -55,11 +55,17 @@ pub fn rename_lines(renaming: &Renaming, dry_run: bool) -> Vec<String> {
         return lines;
     }
     let note = if dry_run { " (dry run, nothing written)" } else { "" };
-    vec![format!(
+    let mut lines = Vec::new();
+    if renaming.chained > 0 {
+        let names = counted(renaming.chained, "name");
+        lines.push(format!("pleamar-lint: warning: the map has {names} both old and new: do not run it twice"));
+    }
+    lines.push(format!(
         "pleamar-lint: {} in {}{note}",
         counted(renaming.replacements, "replacement"),
         counted(renaming.changed.len(), "file")
-    )]
+    ));
+    lines
 }
 
 /// One `path:line: genre: message` line per deviation, then whether the proof holds.

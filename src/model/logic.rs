@@ -3,16 +3,16 @@
 
 use crate::core::alignment::align;
 use crate::model::proof::{Deviation, Genre};
+use crate::model::rules::compiled;
 use regex::{Captures, Regex};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// A field, method, global or text of an instruction: `['name']`.
-static NAMED: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\['(.*?)'(?:\.\.\.)?\](\s|$)").ok());
+static NAMED: LazyLock<Regex> = LazyLock::new(|| compiled(r"\['(.*?)'(?:\.\.\.)?\](\s|$)"));
 /// The place of a constant, which moves when two names become one.
-static CONSTANT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\bK\d+\b|(CALLFB )(.*)\[\d+\]$").ok());
-static IMPORT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"((?:GETIMPORT|DUPTABLE) R\d+) \d+").ok());
+static CONSTANT: LazyLock<Regex> = LazyLock::new(|| compiled(r"\bK\d+\b|(CALLFB )(.*)\[\d+\]$"));
+static IMPORT: LazyLock<Regex> = LazyLock::new(|| compiled(r"((?:GETIMPORT|DUPTABLE) R\d+) \d+"));
 
 /// The names that replaced each old name, over every file.
 #[derive(Debug, Clone, Default)]
@@ -41,27 +41,17 @@ fn shape(line: &str) -> String {
     if line.starts_with("Function ") {
         return "Function".to_owned();
     }
-    let mut shaped = Cow::Borrowed(line);
-    if let Some(named) = NAMED.as_ref() {
-        shaped = Cow::Owned(named.replace_all(&shaped, "[§]${2}").into_owned());
-    }
-    if let Some(import) = IMPORT.as_ref() {
-        shaped = Cow::Owned(import.replace_all(&shaped, "${1}").into_owned());
-    }
-    if let Some(constant) = CONSTANT.as_ref() {
-        let replaced = constant.replace_all(&shaped, |found: &Captures<'_>| {
-            let part = |index| found.get(index).map_or("", |part| part.as_str());
-            format!("{}K{}", part(1), part(2))
-        });
-        shaped = Cow::Owned(replaced.into_owned());
-    }
+    let shaped = NAMED.replace_all(line, "[§]${2}");
+    let shaped = IMPORT.replace_all(&shaped, "${1}");
+    let shaped = CONSTANT.replace_all(&shaped, |found: &Captures<'_>| {
+        let part = |index| found.get(index).map_or("", |part| part.as_str());
+        format!("{}K{}", part(1), part(2))
+    });
     shaped.into_owned()
 }
 
 fn names(line: &str) -> impl Iterator<Item = &str> {
-    NAMED
-        .iter()
-        .flat_map(move |named| named.captures_iter(line).filter_map(|found| found.get(1)).map(|one| one.as_str()))
+    NAMED.captures_iter(line).filter_map(|found| found.get(1)).map(|one| one.as_str())
 }
 
 /// The stretches of instructions that differ between two listings of the file `path`; the names

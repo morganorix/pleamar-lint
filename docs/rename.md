@@ -24,7 +24,8 @@ without an extension, tracked or untracked (ignored ones left out). `.git`, `.ta
 and files that are not UTF-8 are never touched. Everything is checked before anything is written. Refused, one
 line each, exit code 1, nothing written: an unreadable line, a name with two new names, a new name already in a
 file, two names that would become one. Each file is written through a temporary file and keeps its permissions.
-Run again, a map replaces nothing; a map that chains names (`a b`, then `b c`) does not have this property.
+Run again, a map replaces nothing; a map that chains names (`a b`, then `b c`) would replace again: a
+warning says so.
 
 ## Proofs: `BASE` or `BASE..AFTER`
 
@@ -41,4 +42,5 @@ is a deviation. `.tache/` and `.claude/` are not read.
   locals have no name). Fields, methods, globals and texts may be renamed; `split` and `merged` show those that
   did not keep one name each.
 - `--same-code` (`.plm`, `.luau`, `.sh`, `.py`, `.fish`, `bin/`): only comments, blank lines and edge spaces
-  changed. Directives (`//!`, `--!strict`, `pleamar-lint: allow`, `shellcheck`, `#!`) count as code.
+  changed. Directives (`//!`, `--!strict`, `pleamar-lint: allow`, `#!`, and `shellcheck` on a
+  line of its own) count as code.

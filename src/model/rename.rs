@@ -18,6 +18,17 @@ pub struct RenameMap {
     local: Vec<Local>,
 }
 
+impl RenameMap {
+    fn chained(&self) -> usize {
+        let pairs = || {
+            let everywhere = self.everywhere.iter().map(|(old, new)| (old.as_str(), new.as_str()));
+            everywhere.chain(self.local.iter().map(|local| (local.old.as_str(), local.new.as_str())))
+        };
+        let olds: BTreeSet<&str> = pairs().filter(|(old, new)| old != new).map(|(old, _)| old).collect();
+        pairs().map(|(_, new)| new).filter(|new| olds.contains(new)).collect::<BTreeSet<_>>().len()
+    }
+}
+
 /// What a map does to a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renaming {
@@ -27,6 +38,8 @@ pub struct Renaming {
     pub changed: Vec<(String, String)>,
     /// Names replaced.
     pub replacements: usize,
+    /// New names of the map that are also old ones: run again, the map would replace them too.
+    pub chained: usize,
 }
 
 /// Reads a map, one `old new [glob]` per line, `#` starting a comment. Returns it with one line
@@ -60,7 +73,7 @@ pub fn read_map(shown: &str, text: &str) -> (RenameMap, Vec<String>) {
 /// What `map` does to `files`, each a `(path, text)`.
 #[must_use]
 pub fn rename(map: &RenameMap, files: &[(String, String)]) -> Renaming {
-    let mut renaming = Renaming { refusals: Vec::new(), changed: Vec::new(), replacements: 0 };
+    let mut renaming = Renaming { refusals: Vec::new(), changed: Vec::new(), replacements: 0, chained: map.chained() };
     for (path, text) in files {
         let mut names: BTreeMap<&str, &str> =
             map.everywhere.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();

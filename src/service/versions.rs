@@ -1,7 +1,7 @@
 //! A version of the project: a git reference, or the working copy with its untracked files.
 
 use crate::model::error::Error;
-use crate::service::files::{is_plain_file, read_bytes};
+use crate::service::files::{is_plain_file, is_present, read_bytes};
 use crate::service::git::Repository;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,10 +39,13 @@ impl Version<'_> {
         } else {
             let listed = self.repository.files().map_err(Error::Command)?;
             // A deleted file is still listed; a folder here is a submodule.
-            let present = listed
-                .into_iter()
-                .filter(|path| std::fs::symlink_metadata(self.root.join(path)).is_ok_and(|state| !state.is_dir()));
-            present.map(|path| (path, None)).collect()
+            let mut present = BTreeMap::new();
+            for path in listed {
+                if is_present(&self.root.join(&path))? {
+                    present.insert(path, None);
+                }
+            }
+            present
         };
         files.retain(|path, _| is_project_path(path));
         Ok(files)

@@ -74,3 +74,12 @@ fn a_missing_map_is_an_error() {
     let (code, shown) = project.run(&["--rename", "/nowhere/map"]);
     assert_eq!(code, 2, "{shown}");
 }
+
+#[test]
+fn a_map_that_chains_names_warns() {
+    let project = Project::new("chained", &[("a.luau", "ab, cd = 1, 2\n")]);
+    let (code, shown) = run(&project, "ab cd\ncd ef\n", &[]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.starts_with("pleamar-lint: warning: the map has 1 name both old and new"), "{shown}");
+    assert_eq!(read(&project, "a.luau"), "cd, ef = 1, 2\n");
+}

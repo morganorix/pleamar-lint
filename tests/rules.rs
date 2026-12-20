@@ -515,6 +515,36 @@ fn captured_name_what_is_not_a_read_is_silent() {
 }
 
 #[test]
+fn captured_name_cursor_expression_is_read_but_not_the_names_of_cursors() {
+    let caller = "component P(isOn, pointer) { C() }\nlet isOn = 1\nlet pointer = 1\n";
+    let component = "component C() {\n box a { cursor: pointer }\n box b { cursor: if(isOn, default, pointer) }\n}\n";
+    assert_eq!(captured(&format!("{caller}{component}")), [6]);
+    assert_eq!(captured(&format!("{caller}component C() {{ box {{ cursor: if(1, default, pointer) }} }}\n")), []);
+}
+
+#[test]
+fn captured_name_trigger_expression_is_read() {
+    let caller = "component P(n) { C() }\nlet n = 1\n";
+    let component =
+        "component C() {\n on change n { emit e }\n on still n + 1 for 1s { emit e }\n on press n { emit e }\n}\n";
+    assert_eq!(captured(&format!("{caller}{component}")), [4, 5]);
+}
+
+#[test]
+fn captured_name_shape_of_a_zone_or_a_clip_is_declared_not_read() {
+    let caller = "component P(hit, n) { C() }\nlet hit = 1\nlet n = 1\n";
+    let component =
+        "component C() {\n zone box hit { w: 1 }\n clip inset 2 box hit { w: 1 }\n zone box hit { w: n }\n}\n";
+    assert_eq!(captured(&format!("{caller}{component}")), [7]);
+}
+
+#[test]
+fn captured_name_for_variable_of_a_caller_is_silent() {
+    let text = "let n = 1\ncomponent C() { box { w: n } }\ncomponent P() { for n in rows { C() } }\n";
+    assert_eq!(captured(text), []);
+}
+
+#[test]
 fn captured_name_component_of_a_strict_library_is_captured_as_the_engine_does() {
     let text = "library L strict {\n component C() {\n  prop n = 1\n  box { w: n }\n }\n}\ncomponent P(n) { C() }\n";
     assert_eq!(captured(text), [4]);
@@ -605,4 +635,6 @@ fn header_comment_long_texts_are_not_code_and_block_comments_count() {
     // A long string is no comment, nor is a comment after code.
     assert_eq!(lines("s = [[\n-- note\n]]\nfunction f()\n"), [4]);
     assert_eq!(lines("x = 1 --[[ note ]]\nfunction f()\n"), [2]);
+    assert_eq!(lines("x = 1 --[[\n-- note\n]]\nfunction f()\n"), [4]);
+    assert_eq!(lines("--[[\nnote\n]] function f()\n"), []);
 }

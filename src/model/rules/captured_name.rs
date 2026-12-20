@@ -48,7 +48,50 @@ const NAMING: &[&str] = &[
 ];
 
 /// The properties whose values are words of the language.
-const WORDED: &[&str] = &["align", "anchor", "cursor"];
+const WORDED: &[&str] = &["align", "anchor"];
+
+/// The names of cursors, which a `cursor:` reads before any other name.
+const CURSORS: &[&str] = &[
+    "default",
+    "pointer",
+    "text",
+    "grab",
+    "grabbing",
+    "ew_resize",
+    "ns_resize",
+    "nwse_resize",
+    "nesw_resize",
+    "move",
+    "not_allowed",
+    "crosshair",
+    "context_menu",
+    "help",
+    "progress",
+    "wait",
+    "cell",
+    "vertical_text",
+    "alias",
+    "copy",
+    "no_drop",
+    "e_resize",
+    "n_resize",
+    "ne_resize",
+    "nw_resize",
+    "s_resize",
+    "se_resize",
+    "sw_resize",
+    "w_resize",
+    "col_resize",
+    "row_resize",
+    "all_scroll",
+    "zoom_in",
+    "zoom_out",
+    "dnd_ask",
+    "all_resize",
+];
+
+/// The shapes a `zone` or a `clip` takes, each with or without a name.
+const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
 
 /// What a name holds, which says which reads it can take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,6 +104,8 @@ enum Holds {
     Text,
     /// A parameter without a type: whatever it is given.
     Any,
+    /// The variable of a `for`: its bare name is never a value, so no read gets it from a caller.
+    Record,
 }
 
 /// A name of a component that the components it calls can read.
@@ -333,6 +378,25 @@ impl Reader<'_> {
         self.declare(name, holds, name_of(statement.first()) == Some("prop"), line);
     }
 
+    /// `box name …`, `zone box name …`, `clip inset 2 box name …`, `Name(…)`: all but the words and the name.
+    fn read_element(&mut self, head: &str, statement: &[Token]) {
+        let is_shape = |token: &Token| name_of(Some(token)).is_some_and(|name| SHAPES.contains(&name));
+        let shape = matches!(head, "zone" | "clip").then(|| statement.iter().position(is_shape)).flatten();
+        if let Some(shape) = shape {
+            self.read(statement.get(2..shape).unwrap_or_default(), false, false);
+        }
+        let word = shape.unwrap_or(0);
+        let named = name_of(statement.get(word)).is_some_and(|name| NAMING.contains(&name))
+            && name_of(statement.get(word + 1)).is_some()
+            && !is_mark(statement.get(word + 2), "(");
+        let from = match name_of(statement.get(word)) {
+            None => word,
+            Some(_) if named => word + 2,
+            Some(_) => word + 1,
+        };
+        self.read(statement.get(from..).unwrap_or_default(), false, false);
+    }
+
     fn statement(&mut self, statement: &[Token], ends: Option<&str>) {
         let head = name_of(statement.first()).unwrap_or_default();
         let property = is_mark(statement.get(1), ":");
@@ -352,24 +416,25 @@ impl Reader<'_> {
                     && self.component.is_some()
                 {
                     let line = statement.first().map_or(0, |token| token.line);
-                    self.declare(variable, Holds::Value, false, line);
-                    // The variable of a `for` is a record: a caller's cannot be read by its bare name.
-                    if head == "for"
-                        && let Some((_, visible)) = &mut self.component
-                        && let Some(last) = visible.last_mut()
-                    {
-                        last.holds = Holds::Text;
-                        last.is_property = false;
-                        last.component.clear();
-                    }
+                    let holds = if head == "for" { Holds::Record } else { Holds::Value };
+                    self.declare(variable, holds, false, line);
                 }
             }
             "on" | "emit" if !property => {
-                let after_while = statement.iter().position(|token| name_of(Some(token)) == Some("while"));
-                let from = if head == "emit" { Some(2) } else { after_while };
+                // `on change expression` and `on still expression for 1s` read values; the others name a zone, a key…
+                let from = if head == "emit" || matches!(name_of(statement.get(1)), Some("change" | "still")) {
+                    Some(2)
+                } else {
+                    statement.iter().position(|token| name_of(Some(token)) == Some("while"))
+                };
                 self.read(from.and_then(|from| statement.get(from..)).unwrap_or_default(), false, false);
             }
             _ if property && WORDED.contains(&head) => {}
+            "cursor" if property => {
+                let is_cursor = |token: &Token| name_of(Some(token)).is_some_and(|name| CURSORS.contains(&name));
+                let value: Vec<Token> = statement.iter().filter(|token| !is_cursor(token)).cloned().collect();
+                self.read(&value, false, false);
+            }
             _ if property => {
                 let in_size = head == "size" && matches!(self.blocks.last(), Some(Block::Component));
                 self.read(statement, false, in_size);
@@ -378,15 +443,15 @@ impl Reader<'_> {
                 if let Some((caller, visible)) = &self.component
                     && self.scenes.components.contains_key(head)
                 {
-                    let visible = visible.iter().filter(|binder| !binder.component.is_empty()).cloned().collect();
-                    let call = Call { callee: head.to_owned(), caller: caller.clone(), file: self.file, visible };
+                    let call = Call {
+                        callee: head.to_owned(),
+                        caller: caller.clone(),
+                        file: self.file,
+                        visible: visible.clone(),
+                    };
                     self.scenes.calls.push(call);
                 }
-                let named = NAMING.contains(&head) && name_of(statement.get(1)).is_some();
-                let from = if named && !is_mark(statement.get(2), "(") { 2 } else { 1 };
-                let from =
-                    if matches!(statement.first().map(|token| &token.kind), Some(Kind::Name(_))) { from } else { 0 };
-                self.read(statement.get(from..).unwrap_or_default(), false, false);
+                self.read_element(head, statement);
             }
         }
         match ends {
@@ -490,6 +555,7 @@ impl Scenes {
                 Holds::Value => !colour,
                 Holds::Colour => colour,
                 Holds::Text => read.place.in_hole,
+                Holds::Record => false,
             })
     }
 }

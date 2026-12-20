@@ -21,11 +21,31 @@ pub fn code_only(text: &str) -> String {
     masked(text, |piece| piece != Piece::Code)
 }
 
-/// `text` with its comments and its long strings replaced by spaces, as in [`code_only`]; the strings
+/// `text` with its long strings and its block comments replaced by spaces, as in [`code_only`], and its
+/// other comments removed, so that two lines that differ by their comment are the same; the strings
 /// between quotes stay.
 #[must_use]
 pub fn without_long_texts(text: &str) -> String {
-    masked(text, |piece| matches!(piece, Piece::Comment | Piece::LongText))
+    let mut code = String::with_capacity(text.len());
+    for (kind, piece) in pieces(text) {
+        match kind {
+            Piece::Comment if !is_block_comment(piece) => {}
+            Piece::Comment | Piece::LongText => push_spaces(&mut code, piece),
+            Piece::QuotedText | Piece::Code => code.push_str(piece),
+        }
+    }
+    code
+}
+
+/// Whether the comment `piece` is a `--[[...]]` one.
+#[must_use]
+pub fn is_block_comment(piece: &str) -> bool {
+    piece.strip_prefix("--").and_then(long_bracket_length).is_some()
+}
+
+/// Adds to `code` as many spaces as `piece` has letters, its line ends kept.
+fn push_spaces(code: &mut String, piece: &str) {
+    code.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
 }
 
 /// `text` with its strings replaced by spaces, as in [`code_only`]; the comments stay.
@@ -39,7 +59,7 @@ fn masked(text: &str, hides: impl Fn(Piece) -> bool) -> String {
     let mut code = String::with_capacity(text.len());
     for (kind, piece) in pieces(text) {
         if hides(kind) {
-            code.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
+            push_spaces(&mut code, piece);
         } else {
             code.push_str(piece);
         }
@@ -126,7 +146,8 @@ mod tests {
     #[test]
     fn each_reading_hides_its_own_pieces() {
         let text = "a = [[x]] .. \"y\" -- z";
-        assert_eq!(without_long_texts(text), "a =       .. \"y\"     ");
+        assert_eq!(without_long_texts(text), "a =       .. \"y\" ");
+        assert_eq!(without_long_texts("a --[[ x\n]] b"), "a       \n   b");
         assert_eq!(without_strings(text), "a =       ..     -- z");
     }
 }

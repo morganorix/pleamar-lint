@@ -19,7 +19,7 @@ pub mod whitespace;
 
 mod identifier;
 
-use crate::core::luau::{Piece, pieces};
+use crate::core::luau::without_long_texts;
 use crate::core::pattern::Pattern;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
@@ -128,27 +128,10 @@ impl<'de> Deserialize<'de> for ConfiguredPattern {
 /// Token that starts a comment in Luau: the rules that get it read the long strings and the block comments too.
 pub(crate) const LUAU_COMMENT: &str = "--";
 
-/// `text` as the rules read it line by line: for Luau (`comment` is [`LUAU_COMMENT`]), the long
-/// strings and the block comments are replaced by spaces and the other comments removed. Lines keep
-/// their numbers.
+/// `text` as the rules read it line by line: for Luau (`comment` is [`LUAU_COMMENT`]), without its long
+/// strings and its comments. Lines keep their numbers.
 pub(crate) fn readable<'text>(text: &'text str, comment: Option<&str>) -> Cow<'text, str> {
-    if comment != Some(LUAU_COMMENT) {
-        return Cow::Borrowed(text);
-    }
-    let mut read = String::with_capacity(text.len());
-    for (kind, piece) in pieces(text) {
-        if kind == Piece::LongText || (kind == Piece::Comment && is_block_comment(piece)) {
-            read.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
-        } else if kind != Piece::Comment {
-            read.push_str(piece);
-        }
-    }
-    Cow::Owned(read)
-}
-
-/// Whether the Luau comment `piece` is a `--[[...]]` one.
-pub(crate) fn is_block_comment(piece: &str) -> bool {
-    piece.strip_prefix("--[").is_some_and(|rest| rest.trim_start_matches('=').starts_with('['))
+    if comment == Some(LUAU_COMMENT) { Cow::Owned(without_long_texts(text)) } else { Cow::Borrowed(text) }
 }
 
 /// The code of `line`: the text before `comment`, or the whole line without `comment`.

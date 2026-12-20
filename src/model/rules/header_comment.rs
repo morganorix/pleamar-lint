@@ -5,12 +5,10 @@
 //! that starts a comment: with `--`, a block comment counts as a comment, and long strings and
 //! comments are not read as code).
 
-use crate::core::luau::{Piece, pieces};
+use crate::core::luau::{Piece, is_block_comment, pieces};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{
-    ConfiguredPattern, LUAU_COMMENT, is_block_comment, optional_comment, readable, required_message,
-};
+use crate::model::rules::{ConfiguredPattern, LUAU_COMMENT, optional_comment, readable, required_message};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -58,40 +56,43 @@ impl Configurable for HeaderComment {
     }
 }
 
-/// The lines of `text` that a block comment and a long string cover, from the Luau reading.
+/// The lines of `text` that its block comments cover, then those that are neither a comment nor code:
+/// the lines of its long strings, and of the block comments opened after code.
 fn covered_lines(text: &str) -> (BTreeSet<usize>, BTreeSet<usize>) {
-    let (mut blocks, mut texts) = (BTreeSet::new(), BTreeSet::new());
+    let (mut comments, mut others) = (BTreeSet::new(), BTreeSet::new());
     let mut line = 1;
+    let mut after_code = false;
     for (kind, piece) in pieces(text) {
         let last = line + piece.matches('\n').count();
-        if kind == Piece::Comment && is_block_comment(piece) {
-            blocks.extend(line..=last);
-        } else if kind == Piece::LongText {
-            texts.extend(line..=last);
+        match kind {
+            Piece::Comment if is_block_comment(piece) && !after_code => comments.extend(line..=last),
+            Piece::Comment if is_block_comment(piece) => others.extend(line..=last),
+            Piece::LongText => others.extend(line..=last),
+            Piece::Comment | Piece::QuotedText | Piece::Code => {}
         }
+        let end = piece.rsplit('\n').next().unwrap_or_default();
+        after_code = (after_code && last == line) || (kind != Piece::Comment && !end.trim().is_empty());
         line = last;
     }
-    (blocks, texts)
+    (comments, others)
 }
 
 impl Rule for HeaderComment {
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let comment_token = self.luau.then_some(LUAU_COMMENT);
-        let (blocks, texts) = if self.luau { covered_lines(text) } else { Default::default() };
+        let (comments, others) = if self.luau { covered_lines(text) } else { Default::default() };
         let read = readable(text, comment_token);
         let mut findings = Vec::new();
         let mut commented = false;
         for ((number, line), (_, code)) in numbered_lines(text).zip(numbered_lines(&read)) {
             let blank = code.trim().is_empty();
-            // Inside a long string, a line is neither a comment nor a declaration.
-            if texts.contains(&number) && blank {
+            if others.contains(&number) && blank {
                 commented = false;
                 continue;
             }
-            if blocks.contains(&number) {
-                commented |= line.trim_start().starts_with("--[");
+            if comments.contains(&number) {
+                commented = true;
                 if blank {
-                    commented = true;
                     continue;
                 }
             } else if self.comment.is_match(line) {

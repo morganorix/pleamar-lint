@@ -5,8 +5,13 @@
 pub enum Kind {
     /// A name, dots included (`label.width`).
     Name(String),
-    /// A text between quotes, with the names written in its holes (`{n}`).
-    Text(Vec<Token>),
+    /// A text between quotes.
+    Text {
+        /// What is between the quotes, as written.
+        written: String,
+        /// The tokens written in its holes (`{n}`).
+        holes: Vec<Token>,
+    },
     /// `#fff`.
     Colour,
     /// `12`, `250ms`.
@@ -49,7 +54,9 @@ pub fn tokens(text: &str) -> Vec<Token> {
             (rest.find('\n').unwrap_or(rest.len()), None)
         } else if first == '"' {
             let length = text_length(rest);
-            (length, Some(Kind::Text(holes(rest.get(..length).unwrap_or_default(), line))))
+            let quoted = rest.get(..length).unwrap_or_default();
+            let written = quoted.trim_matches('"').to_owned();
+            (length, Some(Kind::Text { written, holes: holes(quoted, line) }))
         } else if first == '#' {
             (word_length(rest, 1), Some(Kind::Colour))
         } else if first.is_ascii_digit() {
@@ -142,7 +149,7 @@ mod tests {
             .iter()
             .flat_map(|token| match &token.kind {
                 Kind::Name(name) => vec![(token.line, name.clone())],
-                Kind::Text(holes) => names(holes),
+                Kind::Text { holes, .. } => names(holes),
                 _ => Vec::new(),
             })
             .collect()

@@ -551,6 +551,153 @@ fn captured_name_component_of_a_strict_library_is_captured_as_the_engine_does() 
 }
 
 #[test]
+fn captured_name_repeat_of_the_scene_is_a_caller() {
+    let component = "component C() { box { w: n } }\n";
+    for global in ["let n = 1\n", "prop n = 1\n", "fact n = 1\n"] {
+        assert_eq!(captured(&format!("{global}{component}repeat n in 1..2 {{ C() }}\n")), [2], "{global}");
+    }
+    // A `let` or a `prop` written in the `repeat`, a `group` around, a component in between.
+    assert_eq!(captured(&format!("let n = 1\n{component}repeat z in 1..2 {{\n let n = 9\n C()\n}}\n")), [2]);
+    assert_eq!(captured(&format!("let n = 1\n{component}repeat z in 1..2 {{\n prop n = 9\n C()\n}}\n")), [2]);
+    assert_eq!(captured(&format!("let n = 1\n{component}group {{ repeat n in 1..2 {{ group {{ C() }} }} }}\n")), [2]);
+    assert_eq!(captured(&format!("let n = 1\n{component}component Q() {{ C() }}\nrepeat n in 1..2 {{ Q() }}\n")), [2]);
+    // After the `repeat`, or with a name that only the `repeat` has.
+    assert_eq!(captured(&format!("let n = 1\n{component}repeat n in 1..2 {{ box {{ w: 1 }} }}\nC()\n")), []);
+    assert_eq!(captured(&format!("{component}repeat n in 1..2 {{ C() }}\n")), []);
+    let own = "component C() {\n prop n = 1\n box { w: n }\n}\n";
+    assert_eq!(captured(&format!("{own}repeat n in 1..2 {{ C() }}\n")), [3]);
+    assert_eq!(captured(&format!("{own}repeat z in 1..2 {{\n prop n = 9\n C()\n}}\n")), []);
+}
+
+#[test]
+fn captured_name_repeat_of_the_scene_is_named_as_the_scene() {
+    let rules = active_rules(&Configuration::parse("[rules.captured-name]\nfiles = [\"*.plm\"]\n").unwrap());
+    let files =
+        [Source { path: "a.plm", text: "let n = 1\ncomponent C() { box { w: n } }\nrepeat n in 1..2 { C() }\n" }];
+    let found = check_together(rules.first().unwrap(), &files, &["captured-name"]);
+    assert_eq!(
+        found.iter().map(|finding| finding.message.as_str()).collect::<Vec<_>>(),
+        [
+            "`n` is read here from the scene, which calls `C` and declares it at a.plm:3: rename one of the two, or pass the value as a parameter"
+        ]
+    );
+}
+
+#[test]
+fn captured_name_parameter_without_a_type_takes_the_reads_of_what_the_calls_give() {
+    let scene = |calls: &str| {
+        format!(
+            "let t = #f00\nlet m = 1\ncomponent C() {{ box {{ color: t }} }}\ncomponent N() {{ box {{ w: m }} }}\ncomponent P(t, m = 2) {{\n C()\n N()\n}}\n{calls}"
+        )
+    };
+    assert_eq!(captured(&scene("P(3)\n")), [4]);
+    assert_eq!(captured(&scene("P(#0f0)\n")), [3, 4]);
+    assert_eq!(captured(&scene("P(3)\nP(mix(#fff, t, 0.5))\n")), [3, 4]);
+    assert_eq!(captured(&scene("P(m: #fff, t: 3)\n")), []);
+    assert_eq!(captured(&scene("P(if(m > 1, #fff, t), #fff)\n")), [3]);
+    // The name of the scene, another parameter without a type, a name not known.
+    assert_eq!(captured(&scene("P(t, t)\n")), [3]);
+    assert_eq!(captured(&scene("component Q(x) { P(x, #fff) }\nQ(3)\n")), []);
+    assert_eq!(captured(&scene("component Q(x) { P(x, #fff) }\nQ(#fff)\n")), [3]);
+    assert_eq!(captured(&scene("P(other, #fff)\n")), [3]);
+    // Never called here: whatever it can be given.
+    assert_eq!(captured(&scene("")), [3, 4]);
+}
+
+#[test]
+fn captured_name_texts_are_captured_by_texts_only() {
+    let component = "component C() { text \"{w}\" { size: 9 } }\n";
+    let scene = |parameter: &str| format!("text w = \"a\"\n{component}component P({parameter}) {{ C() }}\n");
+    assert_eq!(captured(&scene("w: text")), [2]);
+    assert_eq!(captured(&scene("w: number")), []);
+    assert_eq!(captured(&format!("{}P(\"b\")\n", scene("w"))), [2]);
+    assert_eq!(captured(&format!("{}P(4)\n", scene("w"))), []);
+    let shown = "text w = \"a\"\ncomponent C() { text w { size: 9 } }\n";
+    assert_eq!(captured(&format!("{shown}component P(w: text) {{ C() }}\n")), [2]);
+    let own = "component C() {\n text w = \"a\"\n text \"{w}\" { size: 9 }\n}\n";
+    assert_eq!(captured(&format!("{own}component P(w: text) {{ C() }}\n")), [3]);
+}
+
+#[test]
+fn captured_name_imports_say_which_component_is_called() {
+    let reads = "library A { component Row() { box { w: n } } }\n";
+    let silent = "library B { component Row() { box { w: 1 } } }\n";
+    let scene = |import: &str, call: &str| {
+        format!("{import}\nscene S {{\n let n = 1\n component P(n: number) {{ {call}() }}\n P(2)\n}}\n")
+    };
+    let found = |import: &str, call: &str| {
+        let scene = scene(import, call);
+        found_in("captured-name", "", &[("lib/a.plm", reads), ("lib/b.plm", silent), ("ui/s.plm", &scene)])
+    };
+    let expected = [("lib/a.plm".to_owned(), 1)];
+    assert_eq!(found("import \"../lib/a.plm\"", "Row"), expected);
+    assert_eq!(found("import \"../lib/b.plm\"", "Row"), []);
+    let both = "import \"../lib/a.plm\" as first\nimport \"../lib/b.plm\" as second";
+    assert_eq!(found(both, "first.Row"), expected);
+    assert_eq!(found(both, "second.Row"), []);
+    assert_eq!(found("import \"../lib/a.plm\" as first\nimport \"../lib/b.plm\"", "Row"), []);
+}
+
+#[test]
+fn captured_name_names_of_another_scene_are_not_mixed() {
+    let library = "library K { component C() { box { w: n } } }\n";
+    let one = "import \"k.plm\"\nscene One {\n let n = 1\n C()\n}\n";
+    // `n` is only the caller's here: it is what the component asks for.
+    let other = "import \"k.plm\"\nscene Other { repeat n in 1..2 { C() } }\n";
+    assert_eq!(found_in("captured-name", "", &[("k.plm", library), ("one.plm", one), ("other.plm", other)]), []);
+    let faulty = other.replace("{ repeat", "{\n fact n = 1\n repeat").replace("} }", "}\n}");
+    let files = [("k.plm", library), ("one.plm", one), ("other.plm", faulty.as_str())];
+    assert_eq!(found_in("captured-name", "", &files), [("k.plm".to_owned(), 1)]);
+}
+
+#[test]
+fn captured_name_library_through_another_and_its_own_fact_are_followed() {
+    let deep = "library Deep {\n fact own = 1\n component D() {\n  box { w: n }\n  box { w: own }\n }\n}\n";
+    let middle = "import \"deep.plm\"\nlibrary Middle { component M() { D() } }\n";
+    let scene = |parameter: &str| {
+        format!(
+            "import \"middle.plm\" as middle\nscene S {{\n let n = 1\n component P({parameter}: number) {{ middle.M() }}\n}}\n"
+        )
+    };
+    let found = |parameter: &str| {
+        let scene = scene(parameter);
+        found_in("captured-name", "", &[("deep.plm", deep), ("middle.plm", middle), ("s.plm", &scene)])
+    };
+    assert_eq!(found("n"), [("deep.plm".to_owned(), 4)]);
+    assert_eq!(found("own"), [("deep.plm".to_owned(), 5)]);
+    // The fact of a library is `Deep.own` for the other files: they do not read it as `own`.
+    let other = "import \"deep.plm\"\nscene S {\n component C() { box { w: own } }\n component P(own) { C() }\n}\n";
+    assert_eq!(found_in("captured-name", "", &[("deep.plm", deep), ("s.plm", other)]), []);
+}
+
+#[test]
+fn captured_name_installed_library_is_found_when_the_project_carries_it() {
+    let library = "library Kit { component C() { box { w: n } } }\n";
+    let scene = "import \"lib:kit/parts/c\" version \"1.2\"\nscene S {\n let n = 1\n component P(n) { C() }\n}\n";
+    let carried = [("lib/kit/parts/c.plm", library), ("s.plm", scene)];
+    assert_eq!(found_in("captured-name", "", &carried), [("lib/kit/parts/c.plm".to_owned(), 1)]);
+    // Not carried: the component of that name elsewhere is another one.
+    assert_eq!(found_in("captured-name", "", &[("other/c.plm", library), ("s.plm", scene)]), []);
+}
+
+#[test]
+fn captured_name_included_part_gets_the_names_of_the_place_that_includes_it() {
+    let part = "part Page { C() }\n";
+    let scene =
+        |include: &str| format!("scene S {{\n let n = 1\n component C() {{ box {{ w: n }} }}\n {include}\n}}\n");
+    let found = |include: &str| {
+        let scene = scene(include);
+        found_in("captured-name", "", &[("pages/page.plm", part), ("s.plm", &scene)])
+    };
+    let include = "include \"pages/page.plm\"";
+    let expected = [("s.plm".to_owned(), 3)];
+    assert_eq!(found(&format!("repeat n in 1..2 {{ group {{ {include} }} }}")), expected);
+    assert_eq!(found(&format!("repeat n in 1..2 {{ {include} while n == 1 }}")), expected);
+    assert_eq!(found(&format!("component P(n) {{ {include} }}")), expected);
+    assert_eq!(found(include), []);
+}
+
+#[test]
 fn captured_name_exception_is_silent() {
     let text = "let n = 1\ncomponent C() {\n box { w: n } // pleamar-lint: allow captured-name -- meant\n}\ncomponent P(n) { C() }\n";
     assert_eq!(captured(text), []);

@@ -344,22 +344,28 @@ Exception: `// pleamar-lint: allow body-shape-property -- kept for a later engin
 
 ## captured-name
 
-**Purpose:** in `.plm`, a component reads the parameters and the `let`s of the components that call it, directly or
-through others, before its own `prop`s and the names of the scene, and `pleamar --check` says nothing. A finding is
-a read of `n` in a component `C` when `n` is a `prop` of `C`, or a `let`, `prop` or `fact` written outside every
-component, and a caller of `C` has a `n` visible at the call: parameter, `let`, `repeat` variable, or `prop` (which
-only hides the names of the scene). All the files of the rule are read together. **Options:** none.
+**Purpose:** in `.plm`, a component reads the parameters and the `let`s of those that call it, directly or through
+others, before its own `prop`s and the names of the scene, and `pleamar --check` says nothing. A finding is a read of
+`n` in a component `C` when `n` is a `prop` or a `text` of `C`, or a `let`, `prop`, `fact` or `text` written outside
+every component, and a caller of `C` has a `n` visible at the call: parameter, `let`, `repeat` variable, or `prop`
+(which only hides the names of the scene). The caller is a component, or a `repeat` of the scene itself.
+**Options:** none.
 
 The rule follows the engine:
 - a `let` of `C` hides the caller's only below its declaration (and in `size:`, read after the body);
 - the default value of a parameter is read with the names of the caller, even those `C` declares;
 - what is given to `children` is read with the names of who wrote it;
-- a `library … strict` protects nothing here: its components are captured too.
+- a part (`include`) is read with the names of the place that includes it;
+- a `library … strict` protects nothing here: its components are captured too;
+- a number does not capture the read of a colour or of a text, nor the reverse (a text captures a number only when it is
+  shown in a text). A parameter without a type is what the calls give it; never called, it can be anything.
 
-A call means the component of that name in its own file, or else all of them.
+The files are read one scene at a time, through `import`, `import … as`, `import "lib:…"` (when the project carries the
+library) and `include`: give the rule all the `.plm` files of the project.
 
-Limits: a `repeat` written outside every component gives no name; a parameter without a type counts as able to
-take any read, even when every call gives it a number and the read is a colour.
+Limits: a library that is not among the files is not read; two parts that are each shown `while` something holds are
+read as one, so a name of one counts as a name of the other; a `let` written at the top of a part does not count as a
+name of the caller.
 ```toml
 [rules.captured-name]
 files = ["**/*.plm"]

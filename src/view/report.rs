@@ -2,6 +2,8 @@
 
 use crate::model::finding::Report;
 use crate::model::plan::PlanEntry;
+use crate::model::proof::{Deviation, Proof};
+use crate::model::rename::Renaming;
 use crate::model::scope::Summary;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
@@ -42,6 +44,48 @@ fn reported_line(report: &Report) -> Option<String> {
     let rules: Vec<String> = counts.iter().map(|(rule, count)| format!("{rule} {count}")).collect();
     (!counts.is_empty())
         .then(|| format!("pleamar-lint: {} in report ({}): --plan", report.reported.len(), rules.join(", ")))
+}
+
+/// The refusals of a renaming, or what it replaced.
+#[must_use]
+pub fn rename_lines(renaming: &Renaming, dry_run: bool) -> Vec<String> {
+    if !renaming.refusals.is_empty() {
+        let mut lines = renaming.refusals.clone();
+        lines.push(format!("pleamar-lint: {}, nothing written", counted(renaming.refusals.len(), "refusal")));
+        return lines;
+    }
+    let note = if dry_run { " (dry run, nothing written)" } else { "" };
+    vec![format!(
+        "pleamar-lint: {} in {}{note}",
+        counted(renaming.replacements, "replacement"),
+        counted(renaming.changed.len(), "file")
+    )]
+}
+
+/// One `path:line: genre: message` line per deviation, then whether the proof holds.
+#[must_use]
+pub fn proof_lines(proof: Proof, deviations: &[Deviation], files: usize) -> Vec<String> {
+    let mut lines: Vec<String> = deviations
+        .iter()
+        .map(|deviation| {
+            let place = match (deviation.path.as_str(), deviation.line) {
+                ("", _) => String::new(),
+                (path, None) => format!("{path}: "),
+                (path, Some(line)) => format!("{path}:{line}: "),
+            };
+            format!("{place}{}: {}", deviation.genre.name(), deviation.message)
+        })
+        .collect();
+    let failing = deviations.iter().filter(|deviation| deviation.fails).count();
+    let shown = deviations.len() - failing;
+    let verdict = if failing == 0 { "proven" } else { "not proven" };
+    lines.push(format!(
+        "pleamar-lint: {} {verdict} ({}, {}, {shown} only shown)",
+        proof.name(),
+        counted(files, "file"),
+        counted(failing, "deviation"),
+    ));
+    lines
 }
 
 /// The plan, in Markdown: a summary by rule, then the faults of each file.

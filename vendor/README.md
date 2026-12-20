@@ -1,12 +1,13 @@
 # Vendored tools
 
-`install.sh` downloads two programs into `vendor/linux-x86_64/` (ignored by git). It checks the
+`install.sh` downloads three programs into `vendor/linux-x86_64/` (ignored by git). It checks the
 SHA-256 of each archive and refuses to install when it differs. Run it again: nothing is downloaded
 when the tools are already in place. Other platforms: it prints one error line.
 
 | Tool | Version | Licence | Source |
 |---|---|---|---|
 | luau-lsp | 1.71.0 | MIT | https://github.com/JohnnyMorganz/luau-lsp/tree/1.71.0 |
+| luau-compile | 0.749 | MIT | https://github.com/luau-lang/luau/tree/0.749 |
 | ShellCheck | 0.12.0 | GPLv3 | https://github.com/koalaman/shellcheck/tree/v0.12.0 |
 
 ShellCheck is a separate program, run as its own process; `pleamar-lint` is not linked with it.

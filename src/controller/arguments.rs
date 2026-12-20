@@ -1,7 +1,30 @@
-//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [ROOT]` and the `LINT*` variables.
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [ROOT]`, `--rename MAP [--dry-run]`,
+//! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
 
 use crate::model::error::Error;
+use crate::model::proof::Proof;
 use std::path::PathBuf;
+
+/// What is asked instead of checking the rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// `--rename MAP [--dry-run]`.
+    Rename {
+        /// The map file.
+        map: PathBuf,
+        /// Nothing is written.
+        dry_run: bool,
+    },
+    /// `--same-names`, `--same-logic`, `--same-code`.
+    Prove {
+        /// Which one.
+        proof: Proof,
+        /// Git reference of the old version.
+        base: String,
+        /// Git reference of the new one; the working copy when absent.
+        after: Option<String>,
+    },
+}
 
 /// Which files a run reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +71,8 @@ pub struct Request {
     pub write_baseline: bool,
     /// Write the plan of the rules in report mode instead of checking (`--plan`).
     pub plan: bool,
+    /// Rename or prove instead of checking.
+    pub action: Option<Action>,
 }
 
 /// Configuration file of a project, relative to its root.
@@ -85,6 +110,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut list_only = false;
     let mut write_baseline = false;
     let mut plan = false;
+    let mut dry_run = false;
+    let mut actions: Vec<Action> = Vec::new();
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -92,6 +119,14 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             "--scope" => list_only = true,
             "--write-baseline" => write_baseline = true,
             "--plan" => plan = true,
+            "--dry-run" => dry_run = true,
+            "--rename" => {
+                let value = arguments.next().ok_or_else(|| Error::Usage("`--rename` needs a map file".to_owned()))?;
+                actions.push(Action::Rename { map: PathBuf::from(value), dry_run: false });
+            }
+            "--same-names" => actions.push(prove(Proof::SameNames, arguments.next())?),
+            "--same-logic" => actions.push(prove(Proof::SameLogic, arguments.next())?),
+            "--same-code" => actions.push(prove(Proof::SameCode, arguments.next())?),
             "--config" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--config` needs a file".to_owned()))?;
                 configuration = Some(PathBuf::from(value));
@@ -106,6 +141,18 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     }
     if plan && (list_only || write_baseline) {
         return Err(Error::Usage("`--plan` excludes `--scope` and `--write-baseline`".to_owned()));
+    }
+    if actions.len() > 1 || (!actions.is_empty() && (list_only || write_baseline || plan)) {
+        return Err(Error::Usage(
+            "`--rename` and the `--same-*` options exclude each other, `--plan`, `--scope` and `--write-baseline`"
+                .to_owned(),
+        ));
+    }
+    let mut action = actions.pop();
+    match &mut action {
+        Some(Action::Rename { dry_run: chosen, .. }) => *chosen = dry_run,
+        _ if dry_run => return Err(Error::Usage("`--dry-run` goes with `--rename`".to_owned())),
+        _ => {}
     }
     if write_baseline || plan {
         reach = Reach::All;
@@ -124,7 +171,22 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         failures_only: false,
         write_baseline,
         plan,
+        action,
     })
+}
+
+/// The proof of `versions`, written `BASE` or `BASE..AFTER`.
+fn prove(proof: Proof, versions: Option<String>) -> Result<Action, Error> {
+    let usage = || Error::Usage(format!("`--{}` needs `BASE` or `BASE..AFTER`", proof.name()));
+    let versions = versions.ok_or_else(usage)?;
+    let (base, after) = match versions.split_once("..") {
+        Some((base, after)) => (base, Some(after)),
+        None => (versions.as_str(), None),
+    };
+    if [Some(base), after].into_iter().flatten().any(|one| one.is_empty() || one.starts_with(['-', '.'])) {
+        return Err(usage());
+    }
+    Ok(Action::Prove { proof, base: base.to_owned(), after: after.map(str::to_owned) })
 }
 
 #[cfg(test)]

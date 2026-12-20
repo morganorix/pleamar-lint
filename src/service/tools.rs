@@ -10,7 +10,7 @@ use crate::model::tool::{ToolOutput, ToolRule};
 use crate::service::cache::Cache;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -298,6 +298,59 @@ fn run_one(program: &Path, root: &Path, arguments: &[String]) -> Result<ToolOutp
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
+}
+
+/// The program that compiles Luau, for `--same-logic`.
+#[derive(Debug)]
+pub struct Compiler {
+    program: PathBuf,
+    folder: PathBuf,
+}
+
+impl Compiler {
+    /// Finds `luau-compile` and makes a private folder for the sources given to it.
+    ///
+    /// # Errors
+    ///
+    /// The program or the folder missing.
+    pub fn find() -> Result<Self, String> {
+        let program = find_tool("luau-compile").ok_or_else(|| format!("`luau-compile` not found; {FIX}"))?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let folder =
+            std::env::temp_dir().join(format!("pleamar-lint-compile-{}-{}", std::process::id(), stamp.as_nanos()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&folder)
+            .map_err(|error| format!("`{}`: {error}", folder.display()))?;
+        Ok(Self { program, folder })
+    }
+
+    /// The instructions of `source`, one per line.
+    ///
+    /// # Errors
+    ///
+    /// The program not running, refusing the source or saying nothing.
+    pub fn instructions(&self, source: &str) -> Result<Vec<String>, String> {
+        let file = self.folder.join("source.luau");
+        std::fs::write(&file, source).map_err(|error| format!("`{}`: {error}", file.display()))?;
+        let arguments = ["--text", "-O1", "-g0"].map(str::to_owned).into_iter();
+        let arguments: Vec<String> = arguments.chain([file.display().to_string()]).collect();
+        let output = run_one(&self.program, &self.folder, &arguments)?;
+        let lines: Vec<String> =
+            output.stdout.lines().filter(|line| !line.trim().is_empty()).map(str::to_owned).collect();
+        if output.code != Some(0) || lines.is_empty() {
+            let said = format!("{}{}", output.stderr, output.stdout);
+            return Err(format!("`luau-compile` failed: {}", said.lines().next().unwrap_or("no output")));
+        }
+        Ok(lines)
+    }
+}
+
+impl Drop for Compiler {
+    fn drop(&mut self) {
+        // A folder left in the temporary folder is harmless: nothing to report.
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
 }
 
 /// The tool `name`: in the tools folder, else in `PATH`.

@@ -2,7 +2,7 @@
 
 /// What a piece of Luau source is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Piece {
+pub enum Piece {
     /// `--...` or `--[[...]]`.
     Comment,
     /// `[[...]]` or `[=[...]=]`.
@@ -37,8 +37,22 @@ pub fn without_strings(text: &str) -> String {
 /// `text` with the pieces that `hides` accepts replaced by spaces. Lines keep their numbers.
 fn masked(text: &str, hides: impl Fn(Piece) -> bool) -> String {
     let mut code = String::with_capacity(text.len());
+    for (kind, piece) in pieces(text) {
+        if hides(kind) {
+            code.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
+        } else {
+            code.push_str(piece);
+        }
+    }
+    code
+}
+
+/// `text` cut into comments, strings and code, in order; code comes one character at a time,
+/// interpolated strings in one piece.
+pub fn pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
     let mut rest = text;
-    while let Some(first) = rest.chars().next() {
+    std::iter::from_fn(move || {
+        let first = rest.chars().next()?;
         let (length, kind) = match first {
             '-' if rest.starts_with("--") => (comment_length(rest), Piece::Comment),
             '[' => long_bracket_length(rest).map_or((1, Piece::Code), |length| (length, Piece::LongText)),
@@ -47,14 +61,9 @@ fn masked(text: &str, hides: impl Fn(Piece) -> bool) -> String {
             _ => (rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position), Piece::Code),
         };
         let (piece, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
-        if hides(kind) {
-            code.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
-        } else {
-            code.push_str(piece);
-        }
         rest = after;
-    }
-    code
+        Some((kind, piece))
+    })
 }
 
 /// Length of the comment that starts `text`.

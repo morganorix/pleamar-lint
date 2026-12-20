@@ -17,7 +17,7 @@ git clone https://github.com/morganorix/pleamar-lint ~/.claude/skills/pleamar-li
 Then, in your project, ask Claude: "set up pleamar-lint on this project". It builds the program, writes a starting
 configuration for your files and shows what it finds ([docs/start.md](docs/start.md)).
 
-The two tools it runs, luau-lsp and ShellCheck, are installed by a script for x86_64 only
+The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a script for x86_64 only
 ([vendor/README.md](vendor/README.md)); elsewhere, install them yourself.
 
 ## What it checks
@@ -26,6 +26,10 @@ The two tools it runs, luau-lsp and ShellCheck, are installed by a script for x8
 - Global variables, numbers outside `let`, stray spaces ([docs/rules.md](docs/rules.md)).
 - The conventions of your project, described in its configuration ([docs/config.md](docs/config.md)) or written as small
   Rust rules ([docs/project-rules.md](docs/project-rules.md)).
+- Renaming from a map, all or nothing: `--rename MAP [--dry-run]` ([docs/rename.md](docs/rename.md)).
+- Proof that only names changed: `--same-names BASE[..AFTER]`.
+- Proof that the Luau compiles to the same instructions: `--same-logic BASE[..AFTER]`.
+- Proof that only comments changed: `--same-code BASE[..AFTER]`.
 - Faults already there can be noted, so that only new ones are reported ([docs/baseline.md](docs/baseline.md)).
 
 It also runs without Claude: [SKILL.md](SKILL.md) gives the commands. To work on it: `tests/verify.sh` runs every check.

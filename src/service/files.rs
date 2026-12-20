@@ -57,7 +57,7 @@ pub fn read_text_if_present(path: &Path) -> Result<Option<String>, Error> {
 }
 
 /// Writes `text` to `path` through a temporary file next to it then a rename: a reader sees the
-/// old file or the new one, never half of it.
+/// old file or the new one, never half of it. A file that was there keeps its permissions.
 ///
 /// # Errors
 ///
@@ -68,6 +68,11 @@ pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::write(&temporary, text))
+        .and_then(|()| match fs::metadata(path) {
+            Ok(state) => fs::set_permissions(&temporary, state.permissions()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        })
         .and_then(|()| fs::rename(&temporary, path));
     written.map_err(|error| {
         let _ = fs::remove_file(&temporary);
@@ -79,6 +84,28 @@ pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
 #[must_use]
 pub fn running_program() -> Option<Vec<u8>> {
     std::env::current_exe().and_then(fs::read).ok()
+}
+
+/// Whether `path`, relative to `root`, is a regular file reached through no symbolic link.
+#[must_use]
+pub fn is_plain_file(root: &Path, path: &str) -> bool {
+    let mut reached = root.to_path_buf();
+    for part in Path::new(path) {
+        reached.push(part);
+        if fs::symlink_metadata(&reached).map_or(true, |state| state.is_symlink()) {
+            return false;
+        }
+    }
+    reached.is_file()
+}
+
+/// Content of a file that must be read exactly.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the file cannot be read.
+pub fn read_bytes(path: &Path) -> Result<Vec<u8>, Error> {
+    fs::read(path).map_err(|error| read_error(path, &error))
 }
 
 /// Whether `path` is a folder.

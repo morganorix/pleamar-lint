@@ -404,3 +404,48 @@ fn real_tools_find_an_unquoted_variable_and_an_unknown_event() {
     assert!(shown.contains("bin/a.sh:3: shell-check: SC2086"), "{shown}");
     assert!(shown.contains("src/a.luau:2: luau-types: TypeError:"), "{shown}");
 }
+
+/// A copy of `vendor/install.sh` in its own folder, run against a local mirror.
+fn install(folder: &Path, mirror: &Path) -> (Option<i32>, String) {
+    let script = folder.join("install.sh");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/install.sh"), &script).unwrap();
+    let output = std::process::Command::new("sh")
+        .arg(&script)
+        .env("VENDOR_MIRROR", format!("file://{}", mirror.display()))
+        .output()
+        .unwrap();
+    let shown = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    (output.status.code(), shown)
+}
+
+#[test]
+fn an_archive_with_another_fingerprint_is_refused_and_tools_in_place_are_not_downloaded_again() {
+    let folder = std::env::temp_dir().join(format!("pleamar-lint-install-{}", std::process::id()));
+    let mirror = folder.join("mirror");
+    let releases = mirror.join("luau-lang/luau/releases/download/0.749");
+    fs::create_dir_all(&releases).unwrap();
+    fs::write(releases.join("luau-ubuntu.zip"), "not the archive").unwrap();
+    let target = folder.join("linux-x86_64");
+    fs::create_dir_all(&target).unwrap();
+    let script = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/install.sh")).unwrap();
+    let pinned = |variable: &str| {
+        let found = script.lines().find_map(|line| line.strip_prefix(variable)?.strip_prefix('='));
+        found.unwrap().to_owned()
+    };
+    let place = |name: &str, fingerprint: String| {
+        let tool = target.join(name);
+        fs::write(&tool, "").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(target.join(format!("{name}.sha256")), format!("{fingerprint}\n")).unwrap();
+    };
+    place("luau-lsp", pinned("LUAU_LSP_SHA256"));
+    let (code, shown) = install(&folder, &mirror);
+    assert_eq!(code, Some(1), "{shown}");
+    assert!(shown.contains("luau-compile: fingerprint") && shown.contains("nothing installed"), "{shown}");
+    assert!(!target.join("luau-compile").exists());
+    place("luau-compile", pinned("LUAU_SHA256"));
+    place("shellcheck", pinned("SHELLCHECK_SHA256"));
+    let (code, shown) = install(&folder, &folder.join("nowhere"));
+    assert_eq!((code, shown.matches("already installed").count()), (Some(0), 3), "{shown}");
+    fs::remove_dir_all(&folder).unwrap();
+}

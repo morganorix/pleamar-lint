@@ -1,11 +1,13 @@
 #!/bin/sh
-# Installs luau-lsp and ShellCheck into vendor/<platform>/, at the pinned versions and SHA-256.
-# Refuses an archive whose fingerprint differs; does nothing when both tools are already in place.
+# Installs luau-lsp, luau-compile and ShellCheck into vendor/<platform>/, at the pinned versions and SHA-256.
+# Refuses an archive whose fingerprint differs; does nothing when every tool is already in place.
 # VENDOR_MIRROR replaces https://github.com (tests point it to a local folder with file://).
 set -eu
 
 LUAU_LSP_VERSION=1.71.0
 LUAU_LSP_SHA256=8da6ed202c577bca5907ba40d43eb8f50c8807f427a866622c8831fdc11418c2
+LUAU_VERSION=0.749
+LUAU_SHA256=f568cabf32f3ab69ce164de023cc0a089027092395b03ac66ec7093570f11bc4
 SHELLCHECK_VERSION=0.12.0
 SHELLCHECK_SHA256=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
 
@@ -37,7 +39,7 @@ install_tool() {
     [ "$found" = "$expected" ] || fail "$name: fingerprint $found differs from the pinned $expected; nothing installed"
     mkdir "$work/$name.files"
     case $kind in
-        zip) unzip -q -o "$archive" -d "$work/$name.files" ;;
+        zip) unzip -q -o "$archive" "$inside" -d "$work/$name.files" ;;
         tar) tar -xzf "$archive" -C "$work/$name.files" ;;
     esac
     [ -f "$work/$name.files/$inside" ] || fail "$name: $inside not found in the archive"
@@ -49,6 +51,8 @@ install_tool() {
 
 install_tool luau-lsp "$LUAU_LSP_VERSION" "$LUAU_LSP_SHA256" \
     "$site/JohnnyMorganz/luau-lsp/releases/download/$LUAU_LSP_VERSION/luau-lsp-linux-x86_64.zip" zip luau-lsp
+install_tool luau-compile "$LUAU_VERSION" "$LUAU_SHA256" \
+    "$site/luau-lang/luau/releases/download/$LUAU_VERSION/luau-ubuntu.zip" zip luau-compile
 install_tool shellcheck "$SHELLCHECK_VERSION" "$SHELLCHECK_SHA256" \
     "$site/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.gz" \
     tar "shellcheck-v$SHELLCHECK_VERSION/shellcheck"

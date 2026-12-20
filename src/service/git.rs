@@ -101,6 +101,45 @@ impl Repository {
         Ok(parsed(&diff))
     }
 
+    /// Checks that `revision` names a commit.
+    ///
+    /// # Errors
+    ///
+    /// An unknown revision.
+    pub fn verify(&self, revision: &str) -> Result<(), String> {
+        let commit = format!("{revision}^{{commit}}");
+        self.run(&["rev-parse", "--verify", "--quiet", "--end-of-options", &commit])
+            .map(drop)
+            .map_err(|_| format!("git failed: unknown reference `{revision}`"))
+    }
+
+    /// Files under the project in `revision`, each with the identifier of its content.
+    ///
+    /// # Errors
+    ///
+    /// Git refusing the listing.
+    pub fn tree(&self, revision: &str) -> Result<BTreeMap<String, String>, String> {
+        let listing = self.run(&["ls-tree", "-r", "-z", "--end-of-options", revision])?;
+        Ok(listing
+            .split('\0')
+            .filter_map(|entry| {
+                let (state, path) = entry.split_once('\t')?;
+                let mut state = state.split(' ').skip(1);
+                (state.next() == Some("blob")).then(|| (path.to_owned(), state.next().unwrap_or_default().to_owned()))
+            })
+            .collect())
+    }
+
+    /// Content of `path`, which `revision` holds.
+    ///
+    /// # Errors
+    ///
+    /// Git failing, or content that is not UTF-8.
+    pub fn text_in(&self, revision: &str, path: &str) -> Result<String, String> {
+        let output = output(&self.root, &["show", "--end-of-options", &format!("{revision}:./{path}")])?;
+        String::from_utf8(output).map_err(|_| format!("`{path}` in `{revision}` is not UTF-8"))
+    }
+
     fn run(&self, arguments: &[&str]) -> Result<String, String> {
         run(&self.root, arguments)
     }
@@ -155,6 +194,10 @@ pub fn common_folder(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn run(root: &Path, arguments: &[&str]) -> Result<String, String> {
+    output(root, arguments).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn output(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -163,7 +206,7 @@ fn run(root: &Path, arguments: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|error| format!("git failed: {error}"))?;
     if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        return Ok(output.stdout);
     }
     let error = String::from_utf8_lossy(&output.stderr);
     Err(format!("git failed: {}", error.lines().next().unwrap_or("no message")))

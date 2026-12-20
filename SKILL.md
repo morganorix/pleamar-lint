@@ -19,6 +19,15 @@ No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/confi
 `ROOT` is the project folder (default: current folder).
 Unchanged project: under a second. A changed `.plm` takes a few more when `luau-types` is on: `pleamar` compiles the scene.
 
+## Rename and prove
+
+Steps and details: `docs/rename.md`.
+
+- `--rename MAP [--dry-run]`: replace whole names as `MAP` says (`old new [glob]`); all or nothing.
+- `--same-names BASE[..AFTER]`: prove that only names changed.
+- `--same-logic BASE[..AFTER]`: prove that the Luau compiles to the same instructions.
+- `--same-code BASE[..AFTER]`: prove that only comments changed.
+
 ## Scope
 
 By default only the files changed since `main` and their dependents (by name) are checked.

@@ -23,6 +23,8 @@ pub enum Error {
         /// The system error.
         message: String,
     },
+    /// `--rename` or a proof could not do its work: nothing is proven.
+    Command(String),
     /// The crate of the project rules could not be built or run.
     ProjectRules(String),
     /// A tool run by a rule is missing, failed or gave an output that cannot be read.
@@ -40,7 +42,7 @@ impl fmt::Display for Error {
             Self::Usage(message) => {
                 write!(
                     formatter,
-                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]",
+                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--rename MAP [--dry-run] | --same-names|--same-logic|--same-code BASE[..AFTER]] [ROOT]",
                     one_line(message)
                 )
             }
@@ -48,6 +50,7 @@ impl fmt::Display for Error {
                 write!(formatter, "{path}:{line}: {}", one_line(message))
             }
             Self::Tool { rule, message } => write!(formatter, "rule `{rule}`: {}", one_line(message)),
+            Self::Command(message) => write!(formatter, "{}", one_line(message)),
             Self::ProjectRules(message) => write!(formatter, "project rules: {}", one_line(message)),
             Self::Configuration { path, line: None, message } | Self::Read { path, message } => {
                 write!(formatter, "{path}: {}", one_line(message))

@@ -2,13 +2,15 @@
 //! joins the runner (`controller`) and the output (`view`). Shared by `pleamar-lint` and by the
 //! binary of the rules of a project (`docs/project-rules.md`).
 
-use crate::controller::arguments::{self, Request};
+use crate::controller::arguments::{self, Action, Request};
 use crate::controller::runner::{self, Outcome};
+use crate::controller::{proofs, rename};
 use crate::model::error::Error;
 use crate::model::rules::Kind;
 use crate::service::project_rules::{self, Built};
-use crate::view::report::{error_line, plan_lines, scoped_lines, written_line};
+use crate::view::report::{error_line, plan_lines, proof_lines, rename_lines, scoped_lines, written_line};
 use std::io::{ErrorKind, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 /// `pleamar-lint`: runs the binary of the project rules when the project has a crate of rules
@@ -18,6 +20,10 @@ pub fn skill_main() -> ExitCode {
         Ok(request) => request,
         Err(error) => return fail(&error_line(&error)),
     };
+    // Renaming and proofs read no configuration: the rules of the project are not built.
+    if let Some(action) = &request.action {
+        return perform(&request.root, action);
+    }
     match project_rules::binary(&request.configuration, &request.root) {
         Ok(Some(built)) => delegate(&built),
         Ok(None) => finish(runner::run(&request)),
@@ -29,7 +35,23 @@ pub fn skill_main() -> ExitCode {
 /// command line, output and exit codes of `pleamar-lint`.
 pub fn main(project: &[Kind]) -> ExitCode {
     match request() {
+        Ok(Request { root, action: Some(action), .. }) => perform(&root, &action),
         Ok(request) => finish(runner::run_with(&request, project)),
+        Err(error) => fail(&error_line(&error)),
+    }
+}
+
+/// Renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
+fn perform(root: &Path, action: &Action) -> ExitCode {
+    let done = match action {
+        Action::Rename { map, dry_run } => rename::run(root, map, *dry_run)
+            .map(|renaming| (rename_lines(&renaming, *dry_run), renaming.refusals.is_empty())),
+        Action::Prove { proof, base, after } => proofs::run(root, *proof, base, after.as_deref())
+            .map(|proven| (proof_lines(*proof, &proven.deviations, proven.files), proven.holds())),
+    };
+    match done {
+        Ok((lines, true)) => print(&lines, ExitCode::SUCCESS),
+        Ok((lines, false)) => print(&lines, ExitCode::from(1)),
         Err(error) => fail(&error_line(&error)),
     }
 }

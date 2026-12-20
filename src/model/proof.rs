@@ -185,22 +185,39 @@ type Pairs<'text> = BTreeMap<&'text str, BTreeMap<&'text str, Vec<(usize, usize)
 #[must_use]
 pub fn same_names(path: &str, before: &str, after: &str, admitted: &BTreeSet<(String, String)>) -> Vec<Deviation> {
     let (old_lines, new_lines) = (bare_lines(path, before), bare_lines(path, after));
-    let (old, new) = (worded(&old_lines), worded(&new_lines));
-    let shape = |lines: &[Line<'_>]| -> Vec<String> {
-        lines
-            .iter()
-            .map(|(_, words)| words.iter().map(|&word| if is_word_name(word) { "N" } else { word }).collect())
-            .collect()
-    };
+    let (pairs, changed) = paired_names(&worded(&old_lines), &worded(&new_lines));
+    let admits = |name: &str| admitted.contains(&(path.to_owned(), name.to_owned()));
+    let different = changed.filter(|_| !admits("*")).map(|changed| {
+        let listed: Vec<&str> = changed.stretches.iter().take(12).map(String::as_str).collect();
+        Deviation::different(path, changed.line, format!("lines {}", listed.join(" ")))
+    });
+    let merged = pairs.iter().filter(|(new_name, olds)| olds.len() > 1 && !admits(new_name));
+    different
+        .into_iter()
+        .chain(merged.map(|(new_name, olds)| merged_names(path, new_name, olds)))
+        .chain(split_names(path, &pairs))
+        .collect()
+}
+
+/// The lines that differ by more than names.
+struct Changed {
+    /// First one in the new version, when there is one.
+    line: Option<usize>,
+    /// `line before->line after` of each stretch.
+    stretches: Vec<String>,
+}
+
+/// The names of the lines that kept their shape, and the other lines.
+fn paired_names<'text>(old: &[Line<'text>], new: &[Line<'text>]) -> (Pairs<'text>, Option<Changed>) {
     let mut pairs = Pairs::new();
-    let mut hunks: Vec<String> = Vec::new();
-    let mut first_line = None;
+    let mut changed: Option<Changed> = None;
     let shown = |line: Option<&Line<'_>>| line.map_or_else(|| "end".to_owned(), |(number, _)| number.to_string());
-    for stretch in align(&shape(&old), &shape(&new)) {
+    for stretch in align(&shapes(old), &shapes(new)) {
         if !stretch.equal {
             let (left, right) = (old.get(stretch.first.start), new.get(stretch.second.start));
-            first_line = first_line.or_else(|| right.map(|(number, _)| *number));
-            hunks.push(format!("{}->{}", shown(left), shown(right)));
+            let changed = changed.get_or_insert_with(|| Changed { line: None, stretches: Vec::new() });
+            changed.line = changed.line.or_else(|| right.map(|(number, _)| *number));
+            changed.stretches.push(format!("{}->{}", shown(left), shown(right)));
             continue;
         }
         let left = old.get(stretch.first).unwrap_or_default();
@@ -211,48 +228,55 @@ pub fn same_names(path: &str, before: &str, after: &str, admitted: &BTreeSet<(St
             }
         }
     }
-    let admits = |name: &str| admitted.contains(&(path.to_owned(), name.to_owned()));
-    let mut found = Vec::new();
-    if !hunks.is_empty() && !admits("*") {
-        let listed: Vec<&str> = hunks.iter().take(12).map(String::as_str).collect();
-        found.push(Deviation::different(path, first_line, format!("lines {}", listed.join(" "))));
+    (pairs, changed)
+}
+
+/// Each line with its names replaced by the same letter.
+fn shapes(lines: &[Line<'_>]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|(_, words)| words.iter().map(|&word| if is_word_name(word) { "N" } else { word }).collect())
+        .collect()
+}
+
+/// The deviation of `new_name`, which several old names became.
+fn merged_names(path: &str, new_name: &str, olds: &BTreeMap<&str, Vec<(usize, usize)>>) -> Deviation {
+    let listed: Vec<String> = olds
+        .iter()
+        .map(|(old_name, lines)| {
+            let numbers: Vec<String> = lines.iter().take(3).map(|(number, _)| number.to_string()).collect();
+            format!("{old_name} (lines {})", numbers.join(","))
+        })
+        .collect();
+    Deviation {
+        path: path.to_owned(),
+        line: olds.values().filter_map(|lines| lines.first()).map(|&(_, line)| line).min(),
+        genre: Genre::Merged,
+        message: format!("{new_name} <- {}", listed.join(", ")),
+        fails: true,
     }
-    let mut became: BTreeMap<&str, (BTreeSet<&str>, usize)> = BTreeMap::new();
-    for (&new_name, olds) in &pairs {
+}
+
+/// The deviations of the old names that became several: shown, without preventing the proof.
+fn split_names(path: &str, pairs: &Pairs<'_>) -> Vec<Deviation> {
+    let mut became: BTreeMap<&str, (BTreeSet<&str>, Option<usize>)> = BTreeMap::new();
+    for (&new_name, olds) in pairs {
         for (&old_name, lines) in olds {
-            let line = lines.first().map_or(0, |&(_, line)| line);
-            let entry = became.entry(old_name).or_insert_with(|| (BTreeSet::new(), line));
-            entry.0.insert(new_name);
-        }
-        if olds.len() > 1 && !admits(new_name) {
-            let listed: Vec<String> = olds
-                .iter()
-                .map(|(old_name, lines)| {
-                    let numbers: Vec<String> = lines.iter().take(3).map(|(number, _)| number.to_string()).collect();
-                    format!("{old_name} (lines {})", numbers.join(","))
-                })
-                .collect();
-            found.push(Deviation {
-                path: path.to_owned(),
-                line: olds.values().filter_map(|lines| lines.first()).map(|&(_, line)| line).min(),
-                genre: Genre::Merged,
-                message: format!("{new_name} <- {}", listed.join(", ")),
-                fails: true,
-            });
+            let line = lines.first().map(|&(_, line)| line);
+            became.entry(old_name).or_insert_with(|| (BTreeSet::new(), line)).0.insert(new_name);
         }
     }
-    for (old_name, (news, line)) in became {
-        if news.len() > 1 {
-            found.push(Deviation {
-                path: path.to_owned(),
-                line: Some(line),
-                genre: Genre::Split,
-                message: format!("{old_name} -> {}", news.into_iter().collect::<Vec<_>>().join(", ")),
-                fails: false,
-            });
-        }
-    }
-    found
+    became
+        .into_iter()
+        .filter(|(_, (news, _))| news.len() > 1)
+        .map(|(old_name, (news, line))| Deviation {
+            path: path.to_owned(),
+            line,
+            genre: Genre::Split,
+            message: format!("{old_name} -> {}", news.into_iter().collect::<Vec<_>>().join(", ")),
+            fails: false,
+        })
+        .collect()
 }
 
 /// The lines that count in a `.plm` or `.luau` file: comments removed, directives kept, edges

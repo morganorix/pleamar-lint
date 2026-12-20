@@ -30,6 +30,49 @@ impl Proven {
     }
 }
 
+/// How the two texts of a file are compared, with what each proof needs.
+enum Comparison {
+    Names { admitted: BTreeSet<(String, String)> },
+    Logic { compiler: Compiler, renamed: Renamed },
+    Code,
+}
+
+impl Comparison {
+    fn new(proof: Proof, root: &Path) -> Result<Self, Error> {
+        Ok(match proof {
+            Proof::SameNames => Self::Names {
+                admitted: admitted_names(&read_text_if_present(&root.join(ADMITTED))?.unwrap_or_default()),
+            },
+            Proof::SameLogic => {
+                Self::Logic { compiler: Compiler::find().map_err(Error::Command)?, renamed: Renamed::default() }
+            }
+            Proof::SameCode => Self::Code,
+        })
+    }
+
+    /// What differs in the file `path`.
+    fn compare(&mut self, path: &str, before: &str, after: &str) -> Result<Vec<Deviation>, Error> {
+        Ok(match self {
+            Self::Names { admitted } => same_names(path, before, after, admitted),
+            Self::Logic { compiler, renamed } => {
+                let listing = |source: &str| {
+                    compiler.instructions(source).map_err(|message| Error::Command(format!("{path}: {message}")))
+                };
+                logic::compare(path, &listing(before)?, &listing(after)?, renamed)
+            }
+            Self::Code => same_code(path, before, after).into_iter().collect(),
+        })
+    }
+
+    /// What differs over the whole project, once every file is compared.
+    fn conclude(&self) -> Vec<Deviation> {
+        match self {
+            Self::Logic { renamed, .. } => renamed.deviations(),
+            Self::Names { .. } | Self::Code => Vec::new(),
+        }
+    }
+}
+
 /// Compares `base` with `after` (the working copy when absent).
 ///
 /// # Errors
@@ -41,13 +84,11 @@ pub fn run(root: &Path, proof: Proof, base: &str, after: Option<&str>) -> Result
     for revision in [Some(base), after].into_iter().flatten() {
         repository.verify(revision).map_err(Error::Command)?;
     }
-    let compiler = (proof == Proof::SameLogic).then(Compiler::find).transpose().map_err(Error::Command)?;
-    let admitted = admitted_names(&read_text_if_present(&root.join(ADMITTED))?.unwrap_or_default());
+    let mut comparison = Comparison::new(proof, root)?;
     let old = Version { root, repository: &repository, revision: Some(base) };
     let new = Version { root, repository: &repository, revision: after };
     let (old_files, new_files) = (old.files()?, new.files()?);
     let paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).filter(|path| proof.reads(path)).collect();
-    let mut renamed = Renamed::default();
     let mut proven = Proven { deviations: Vec::new(), files: paths.len() };
     for path in paths {
         let (Some(old_content), Some(new_content)) = (old_files.get(path), new_files.get(path)) else {
@@ -59,23 +100,10 @@ pub fn run(root: &Path, proof: Proof, base: &str, after: Option<&str>) -> Result
             continue;
         }
         let (before, after) = (old.text(path)?, new.text(path)?);
-        if before == after {
-            continue;
-        }
-        match (proof, &compiler) {
-            (Proof::SameNames, _) => proven.deviations.extend(same_names(path, &before, &after, &admitted)),
-            (Proof::SameCode, _) => proven.deviations.extend(same_code(path, &before, &after)),
-            (Proof::SameLogic, Some(compiler)) => {
-                let listing = |source: &str| {
-                    compiler.instructions(source).map_err(|message| Error::Command(format!("{path}: {message}")))
-                };
-                let (before, after) = (listing(&before)?, listing(&after)?);
-                proven.deviations.extend(logic::compare(path, &before, &after, &mut renamed));
-            }
-            // Found above for this proof.
-            (Proof::SameLogic, None) => return Err(Error::Command("no compiler".to_owned())),
+        if before != after {
+            proven.deviations.extend(comparison.compare(path, &before, &after)?);
         }
     }
-    proven.deviations.extend(renamed.deviations());
+    proven.deviations.extend(comparison.conclude());
     Ok(proven)
 }

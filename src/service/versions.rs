@@ -61,7 +61,7 @@ impl Version<'_> {
             return self.repository.text_in(revision, path).map_err(Error::Command);
         }
         let file = self.root.join(path);
-        if !is_plain_file(self.root, path)
+        if !is_plain_file(self.root, path)?
             && let Ok(target) = std::fs::read_link(&file)
         {
             return Ok(target.to_string_lossy().into_owned());

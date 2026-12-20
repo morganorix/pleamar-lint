@@ -88,16 +88,21 @@ pub fn running_program() -> Option<Vec<u8>> {
 }
 
 /// Whether `path`, relative to `root`, is a regular file reached through no symbolic link.
-#[must_use]
-pub fn is_plain_file(root: &Path, path: &str) -> bool {
+///
+/// # Errors
+///
+/// [`Error::Read`] when the system does not say.
+pub fn is_plain_file(root: &Path, path: &str) -> Result<bool, Error> {
     let mut reached = root.to_path_buf();
+    let mut is_file = false;
     for part in Path::new(path) {
         reached.push(part);
-        if fs::symlink_metadata(&reached).map_or(true, |state| state.is_symlink()) {
-            return false;
+        match state_if_present(&reached)? {
+            Some(state) if !state.is_symlink() => is_file = state.is_file(),
+            _ => return Ok(false),
         }
     }
-    reached.is_file()
+    Ok(is_file)
 }
 
 /// Whether `path` is a file or a symbolic link, not a folder nor absent.
@@ -106,9 +111,14 @@ pub fn is_plain_file(root: &Path, path: &str) -> bool {
 ///
 /// [`Error::Read`] when the system does not say.
 pub fn is_present(path: &Path) -> Result<bool, Error> {
+    Ok(state_if_present(path)?.is_some_and(|state| !state.is_dir()))
+}
+
+/// The state of `path` itself, links not followed; `None` when it is absent.
+fn state_if_present(path: &Path) -> Result<Option<fs::Metadata>, Error> {
     match fs::symlink_metadata(path) {
-        Ok(state) => Ok(!state.is_dir()),
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Ok(state) => Ok(Some(state)),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(error) => Err(read_error(path, &error)),
     }
 }

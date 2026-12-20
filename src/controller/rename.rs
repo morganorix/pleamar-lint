@@ -25,7 +25,7 @@ pub fn run(root: &Path, map: &Path, dry_run: bool) -> Result<Renaming, Error> {
         let known = Path::new(&path).extension().is_none_or(|extension| EXTENSIONS.iter().any(|one| extension == *one));
         if known
             && is_project_path(&path)
-            && is_plain_file(root, &path)
+            && is_plain_file(root, &path)?
             && let Ok(text) = String::from_utf8(read_bytes(&root.join(&path))?)
         {
             files.push((path, text));

@@ -83,3 +83,14 @@ fn a_map_that_chains_names_warns() {
     assert!(shown.starts_with("pleamar-lint: warning: the map has 1 name both old and new"), "{shown}");
     assert_eq!(read(&project, "a.luau"), "cd, ef = 1, 2\n");
 }
+
+#[test]
+fn a_folder_that_cannot_be_read_stops_the_renaming() {
+    let project = Project::new("closed", &FILES);
+    let folder = project.0.join("src");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, shown) = run(&project, "ab xy\n", &[]);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(code, 2, "{shown}");
+    assert_eq!((read(&project, "b.sh"), read(&project, "src/a.luau")), ("echo ab\n".into(), FILES[0].1.into()));
+}

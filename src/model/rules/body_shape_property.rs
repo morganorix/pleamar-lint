@@ -1,8 +1,8 @@
-//! `body-shape-property`: in `.plm`, `show`, `opacity` or `active` on a shape inside a `body`. The
-//! engine accepts them there without a word and ignores them: the shape is always drawn. They work on
-//! the `body` itself, and on a shape outside a `body`.
+//! `body-shape-property`: in `.plm`, a property that the engine accepts and ignores on a shape inside a
+//! `body`: `opacity`, and `show` before pleamar 0.9.0-exp.12. The shape is drawn all the same. They work
+//! on the `body` itself, and on a shape outside a `body`.
 //!
-//! No option. Quoted text and `//` comments are ignored.
+//! Option: `show_is_ignored` (the engine of the project is older than 0.9.0-exp.12). Quoted text and `//` comments are ignored.
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
@@ -17,26 +17,36 @@ pub const NAME: &str = "body-shape-property";
 /// The shapes a `body` is made of.
 const SHAPES: &[&str] = &["ellipse", "box", "arc", "line", "path"];
 
-/// The properties the engine ignores on them.
-const IGNORED: &[&str] = &["show", "opacity", "active"];
-
 /// A brace, the end of a statement, or a word with the colon that makes it a property.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[{};]|([A-Za-z_][A-Za-z0-9_]*)(\s*:)?|[^\s{};]"));
 
-/// Options of `body-shape-property`: none.
+/// Options of `body-shape-property`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BodyShapePropertyOptions {}
+pub struct BodyShapePropertyOptions {
+    /// Whether `show` is a finding too: true for an engine before 0.9.0-exp.12. Default: false.
+    #[serde(default)]
+    pub show_is_ignored: bool,
+}
 
 /// See the module documentation.
 #[derive(Debug, Clone, Default)]
-pub struct BodyShapeProperty;
+pub struct BodyShapeProperty {
+    show_is_ignored: bool,
+}
+
+impl BodyShapeProperty {
+    /// Whether the engine ignores the property `word` on a shape inside a `body`.
+    fn ignores(&self, word: &str) -> bool {
+        word == "opacity" || (word == "show" && self.show_is_ignored)
+    }
+}
 
 impl Configurable for BodyShapeProperty {
     type Options = BodyShapePropertyOptions;
 
-    fn configured(_options: BodyShapePropertyOptions) -> Result<Self, String> {
-        Ok(Self)
+    fn configured(options: BodyShapePropertyOptions) -> Result<Self, String> {
+        Ok(Self { show_is_ignored: options.show_is_ignored })
     }
 }
 
@@ -62,7 +72,7 @@ impl Rule for BodyShapeProperty {
                     ";" => statement = None,
                     _ if fresh || statement.is_none() => {
                         let word = token.get(1).map_or("", |found| found.as_str());
-                        if token.get(2).is_some() && IGNORED.contains(&word) && in_body_shape(&blocks) {
+                        if token.get(2).is_some() && self.ignores(word) && in_body_shape(&blocks) {
                             findings.push(LineFinding::new(
                                 number,
                                 format!("`{word}` has no effect on a shape inside a `body`: put it on the `body`, or move the shape"),
@@ -89,13 +99,21 @@ mod tests {
     use super::*;
 
     fn lines(text: &str) -> Vec<usize> {
-        BodyShapeProperty.check(text).iter().map(|finding| finding.line).collect()
+        BodyShapeProperty { show_is_ignored: true }.check(text).iter().map(|finding| finding.line).collect()
     }
 
     #[test]
     fn ignored_properties_of_a_body_shape_are_found() {
         assert_eq!(lines("body {\n    color: #000\n    ellipse { at: 0, 0; radius: 4; show: open }\n}\n"), [3]);
-        assert_eq!(lines("body\n{\n  box {\n    from: 0, 0\n    opacity: 0.5\n    active: no\n  }\n}\n"), [5, 6]);
+        assert_eq!(lines("body\n{\n  box {\n    from: 0, 0\n    opacity: 0.5\n    show: no\n  }\n}\n"), [5, 6]);
+    }
+
+    #[test]
+    fn show_is_silent_by_default_and_active_always() {
+        let text = "body {\n box { show: open }\n box { active: open }\n box { opacity: 0.5 }\n}\n";
+        assert_eq!(lines(text), [2, 4]);
+        let found = BodyShapeProperty::default().check(text);
+        assert_eq!(found.iter().map(|finding| finding.line).collect::<Vec<_>>(), [4]);
     }
 
     #[test]

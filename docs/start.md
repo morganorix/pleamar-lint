@@ -34,7 +34,7 @@ files = ["**/*.plm", "**/*.luau", "**/*.sh"]
 [rules.luau-global]
 files = ["**/*.luau"]
 
-# Properties the engine ignores without an error.
+# Properties the engine ignores. `pleamar --version` older than 0.9.0-exp.12: add `options = { show_is_ignored = true }`.
 [rules.body-shape-property]
 files = ["**/*.plm"]
 

@@ -310,11 +310,11 @@ In Luau (`comment = "--"`), the strings are not read, whatever their form (`"...
 
 ## body-shape-property
 
-**Purpose:** in `.plm`, `show`, `opacity` or `active` on a shape inside a `body`. The engine accepts them there
-without an error and ignores them: the shape is always drawn. A default of every project: it is a trap of the
-language, not a convention.
+**Purpose:** in `.plm`, a property that the engine accepts and ignores on a shape inside a `body`: `opacity`, and
+`show` before pleamar 0.9.0-exp.12. The shape is drawn all the same. A default of every project: it is a trap of
+the language, not a convention.
 
-**Options:** none.
+**Options:** `show_is_ignored` (default `false`): `true` when `pleamar --version` is older than 0.9.0-exp.12.
 ```toml
 [rules.body-shape-property]
 files = ["**/*.plm"]
@@ -323,13 +323,13 @@ Faulty:
 ```
 body {
     color: ink
-    ellipse { at: 0, 0; radius: 4; show: isOpen }
+    ellipse { at: 0, 0; radius: 4; opacity: 50% }
 }
 ```
 Correct: the property on the `body`, or the shape in a `body` of its own.
 ```
 body {
-    color: ink; show: isOpen
+    color: ink; opacity: 50%
     ellipse { at: 0, 0; radius: 4 }
 }
 ```

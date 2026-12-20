@@ -28,4 +28,8 @@ The two tools it runs, luau-lsp and ShellCheck, are installed by a script for x8
 
 It also runs without Claude: [SKILL.md](SKILL.md) gives the commands. To work on it: `tests/verify.sh` runs every check.
 
+## Support
+
+If pleamar-lint helps you, you can support it on [Ko-fi](https://ko-fi.com/morganorix).
+
 MIT licence. ShellCheck (GPLv3) and luau-lsp (MIT) are separate programs, downloaded from their own releases.

@@ -1,13 +1,19 @@
 //! `header-comment`: a declaration (a component, a function) has a comment just above it, which
 //! says what it is. Lines matching `skip` (blank lines, a `let`) may stand between the two.
 //!
-//! Options: `declaration`, `comment` and `message` (required), `skip`.
+//! Options: `declaration`, `comment` and `message` (required), `skip`, `comment_token` (the sign
+//! that starts a comment: with `--`, a block comment counts as a comment, and long strings and
+//! comments are not read as code).
 
+use crate::core::luau::{Piece, pieces};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, required_message};
+use crate::model::rules::{
+    ConfiguredPattern, LUAU_COMMENT, is_block_comment, optional_comment, readable, required_message,
+};
 use regex::Regex;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "header-comment";
@@ -22,6 +28,8 @@ pub struct HeaderOptions {
     pub comment: Option<ConfiguredPattern>,
     /// Pattern of a line that may stand between the comment and the declaration.
     pub skip: Option<ConfiguredPattern>,
+    /// Token that starts a comment: with `--`, block comments and long strings are known.
+    pub comment_token: Option<String>,
     /// What the finding says.
     #[serde(default)]
     pub message: String,
@@ -34,6 +42,8 @@ pub struct HeaderComment {
     comment: Regex,
     skip: Option<Regex>,
     message: String,
+    /// Whether the files are Luau, with block comments and long strings.
+    luau: bool,
 }
 
 impl Configurable for HeaderComment {
@@ -43,23 +53,55 @@ impl Configurable for HeaderComment {
         let declaration = options.declaration.ok_or("option `declaration` is missing")?.0;
         let comment = options.comment.ok_or("option `comment` is missing")?.0;
         let message = required_message(options.message)?;
-        Ok(Self { declaration, comment, skip: options.skip.map(|skip| skip.0), message })
+        let luau = optional_comment(options.comment_token, "comment_token")?.as_deref() == Some(LUAU_COMMENT);
+        Ok(Self { declaration, comment, skip: options.skip.map(|skip| skip.0), message, luau })
     }
+}
+
+/// The lines of `text` that a block comment and a long string cover, from the Luau reading.
+fn covered_lines(text: &str) -> (BTreeSet<usize>, BTreeSet<usize>) {
+    let (mut blocks, mut texts) = (BTreeSet::new(), BTreeSet::new());
+    let mut line = 1;
+    for (kind, piece) in pieces(text) {
+        let last = line + piece.matches('\n').count();
+        if kind == Piece::Comment && is_block_comment(piece) {
+            blocks.extend(line..=last);
+        } else if kind == Piece::LongText {
+            texts.extend(line..=last);
+        }
+        line = last;
+    }
+    (blocks, texts)
 }
 
 impl Rule for HeaderComment {
     fn check(&self, text: &str) -> Vec<LineFinding> {
+        let comment_token = self.luau.then_some(LUAU_COMMENT);
+        let (blocks, texts) = if self.luau { covered_lines(text) } else { Default::default() };
+        let read = readable(text, comment_token);
         let mut findings = Vec::new();
         let mut commented = false;
-        for (number, line) in numbered_lines(text) {
-            if self.comment.is_match(line) {
+        for ((number, line), (_, code)) in numbered_lines(text).zip(numbered_lines(&read)) {
+            let blank = code.trim().is_empty();
+            // Inside a long string, a line is neither a comment nor a declaration.
+            if texts.contains(&number) && blank {
+                commented = false;
+                continue;
+            }
+            if blocks.contains(&number) {
+                commented |= line.trim_start().starts_with("--[");
+                if blank {
+                    commented = true;
+                    continue;
+                }
+            } else if self.comment.is_match(line) {
                 commented = true;
                 continue;
             }
-            if self.skip.as_ref().is_some_and(|skip| skip.is_match(line)) {
+            if self.skip.as_ref().is_some_and(|skip| skip.is_match(code)) {
                 continue;
             }
-            if self.declaration.is_match(line) && !commented {
+            if self.declaration.is_match(code) && !commented {
                 findings.push(LineFinding::new(number, self.message.clone()));
             }
             commented = false;

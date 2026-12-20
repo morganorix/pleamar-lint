@@ -134,6 +134,13 @@ name and with its own `message`, by giving `kind` ([config.md](config.md)). Patt
 `comment`, where given, is the token from which the rest of a line is ignored (`"//"`, `"--"`); without it the
 whole line is read.
 
+With `comment = "--"` (Luau), the long strings (`[[ … ]]`, `[==[ … ]==]`) and the block comments (`--[[ … ]]`) are
+not code either, over as many lines as they take; findings keep their line numbers and quoted strings are still read.
+This holds for `forbidden-pattern`, `declared-names` (`declaration_comment` in the references), `duplicate`,
+`similar-code` and `name-style`; `same-value` does it by the extension of the file, `header-comment` with
+`comment_token`. **Limit:** without `comment`, `forbidden-pattern` reads everything, comments and long strings
+included, so that a rule may search the comments themselves.
+
 ## forbidden-pattern
 
 **Purpose:** a pattern that must not appear in the files of the rule. "Only in this file" is the same rule with that
@@ -335,6 +342,46 @@ body {
 ```
 Exception: `// pleamar-lint: allow body-shape-property -- kept for a later engine` on the line.
 
+## captured-name
+
+**Purpose:** in `.plm`, a component reads the parameters and the `let`s of the components that call it, directly or
+through others, before its own `prop`s and the names of the scene, and `pleamar --check` says nothing. A finding is
+a read of `n` in a component `C` when `n` is a `prop` of `C`, or a `let`, `prop` or `fact` written outside every
+component, and a caller of `C` has a `n` visible at the call: parameter, `let`, `repeat` variable, or `prop` (which
+only hides the names of the scene). All the files of the rule are read together. **Options:** none.
+
+The rule follows the engine:
+- a `let` of `C` hides the caller's only below its declaration (and in `size:`, read after the body);
+- the default value of a parameter is read with the names of the caller, even those `C` declares;
+- what is given to `children` is read with the names of who wrote it;
+- a `library … strict` protects nothing here: its components are captured too.
+
+A call means the component of that name in its own file, or else all of them.
+
+Limits: a `repeat` written outside every component gives no name; a parameter without a type counts as able to
+take any read, even when every call gives it a number and the read is a colour.
+```toml
+[rules.captured-name]
+files = ["**/*.plm"]
+```
+Faulty (`box` reads the `t` of `SunArc`, not the `prop` of `Press`):
+```
+component Press() {
+    prop t = 0
+    box { w: t }
+}
+component SunArc(t: number) { Press() }
+```
+Correct:
+```
+component Press() {
+    prop pressed = 0
+    box { w: pressed }
+}
+component SunArc(t: number) { Press() }
+```
+Exception: `// pleamar-lint: allow captured-name -- the caller's value is meant` on the line of the read.
+
 ## Report mode
 
 Any rule may set `report = true` ([config.md](config.md)). Its findings never change the exit code and are not
@@ -348,7 +395,9 @@ its faults and exits with code 1. A starting configuration is in [naming.md](nam
 **Purpose:** a declaration has a comment just above it, which says what it is. Lines matching `skip` may stand
 between the two.
 
-**Options:** `declaration`, `comment` and `message` (required), `skip`.
+**Options:** `declaration`, `comment` and `message` (required), `skip`, `comment_token` (`"--"` for Luau: the long
+strings and block comments are then not code, and a block comment just above the declaration, on one line or
+several, is its comment).
 ```toml
 [rules.component-header]
 kind = "header-comment"

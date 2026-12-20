@@ -9,7 +9,7 @@ use crate::core::pattern::Pattern;
 use crate::model::exception::comment_token_of;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, code_of, required_message};
+use crate::model::rules::{ConfiguredPattern, code_of, readable, required_message};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -67,19 +67,20 @@ impl Configurable for SameValue {
 }
 
 /// A value found: index of its file, its line and its text.
-type Found<'text> = (usize, usize, &'text str);
+type Found = (usize, usize, String);
 
 impl SameValue {
     /// Every value the entry `file`, `pattern` finds in `files`; `None` when no file matches `file`.
-    fn found_by<'text>(file: &Pattern, pattern: &Regex, files: &[Source<'text>]) -> Option<Vec<Found<'text>>> {
+    fn found_by(file: &Pattern, pattern: &Regex, files: &[Source<'_>]) -> Option<Vec<Found>> {
         let mut found = Vec::new();
         let mut any_file = false;
         for (index, source) in files.iter().enumerate().filter(|(_, source)| file.matches(source.path)) {
             any_file = true;
             let comment = comment_token_of(source.path, source.text);
-            for (number, line) in numbered_lines(source.text) {
+            let read = readable(source.text, comment);
+            for (number, line) in numbered_lines(&read) {
                 let values = pattern.captures_iter(code_of(line, comment)).filter_map(|captures| captures.get(1));
-                found.extend(values.map(|value| (index, number, value.as_str())));
+                found.extend(values.map(|value| (index, number, value.as_str().to_owned())));
             }
         }
         any_file.then_some(found)
@@ -101,7 +102,7 @@ impl Rule for SameValue {
 
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
         let mut findings = Vec::new();
-        let mut reference: Option<Found<'_>> = None;
+        let mut reference: Option<Found> = None;
         for (file, pattern) in &self.values {
             let Some(found) = Self::found_by(file, pattern, files) else {
                 // Files are given only when one of them is in the scope: the first one carries it.
@@ -116,10 +117,10 @@ impl Rule for SameValue {
                 findings.push((index, LineFinding::new(1, format!("{}: no value matches `{pattern}`", self.message))));
             }
             for (index, line, value) in found {
-                match reference {
+                match &reference {
                     None => reference = Some((index, line, value)),
-                    Some((first_index, first_line, first)) if first != value => {
-                        let path = files.get(first_index).map_or("", |source| source.path);
+                    Some((first_index, first_line, first)) if *first != value => {
+                        let path = files.get(*first_index).map_or("", |source| source.path);
                         let message = format!("{}: `{value}`, but `{first}` at {path}:{first_line}", self.message);
                         findings.push((index, LineFinding::new(line, message)));
                     }

@@ -9,7 +9,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, required_message};
+use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, readable, required_message};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -55,7 +55,7 @@ impl DeclaredNames {
     fn declared_in(&self, references: &[Source<'_>]) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         for source in references {
-            for (_, line) in numbered_lines(source.text) {
+            for (_, line) in numbered_lines(&readable(source.text, self.declaration_comment.as_deref())) {
                 let code = code_of(line, self.declaration_comment.as_deref());
                 names.extend(
                     self.declarations
@@ -103,7 +103,7 @@ impl Rule for DeclaredNames {
     fn check_with(&self, text: &str, references: &[Source<'_>]) -> Vec<LineFinding> {
         let names = self.declared_in(references);
         let mut findings = Vec::new();
-        for (number, line) in numbered_lines(text) {
+        for (number, line) in numbered_lines(&readable(text, self.comment.as_deref())) {
             let code = code_of(line, self.comment.as_deref());
             for name in self.uses.captures_iter(code).filter_map(|found| found.get(1)).map(|name| name.as_str()) {
                 if !self.allowed.iter().any(|allowed| allowed == name) && names.contains(name) != self.declared {

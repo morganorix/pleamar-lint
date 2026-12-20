@@ -7,7 +7,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, required_message};
+use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, readable, required_message};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -55,7 +55,7 @@ impl Configurable for ForbiddenPattern {
 
 impl Rule for ForbiddenPattern {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        numbered_lines(text)
+        numbered_lines(&readable(text, self.comment.as_deref()))
             .filter_map(|(number, line)| {
                 let code = code_of(line, self.comment.as_deref());
                 let found = self.pattern.find(code)?;

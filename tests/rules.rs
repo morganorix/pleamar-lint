@@ -374,3 +374,235 @@ fn comment_language_exception_is_silent() {
     let text = "-- Le bouton des réglages -- pleamar-lint: allow comment-english -- quoted from the French manual\n";
     assert_eq!(english(text), []);
 }
+
+/// `(file index, line)` of every finding of the rule `name`, set by `settings`, on `files`.
+fn found_in(name: &str, settings: &str, files: &[(&str, &str)]) -> Vec<(String, usize)> {
+    let text = format!("[rules.{name}]\nfiles = [\"**\"]\n{settings}");
+    let rules = active_rules(&Configuration::parse(&text).unwrap());
+    let rule = rules.first().unwrap();
+    let sources: Vec<Source<'_>> = files.iter().map(|&(path, text)| Source { path, text }).collect();
+    let mut findings = if rule.rule().several_files() {
+        check_together(rule, &sources, &[rule.name()])
+    } else {
+        let references: Vec<Source<'_>> =
+            sources.iter().copied().filter(|source| rule.refers_to(source.path)).collect();
+        sources
+            .iter()
+            .filter(|source| !rule.refers_to(source.path))
+            .flat_map(|source| {
+                let context = Context { known_rules: &[], references: &references };
+                check_file(source.path, source.text, &rules, context)
+            })
+            .collect()
+    };
+    findings.sort();
+    findings.into_iter().map(|finding| (finding.path, finding.line)).collect()
+}
+
+/// Lines of the `captured-name` findings of the scene `text`.
+fn captured(text: &str) -> Vec<usize> {
+    found_in("captured-name", "", &[("a.plm", text)]).into_iter().map(|(_, line)| line).collect()
+}
+
+#[test]
+fn captured_name_parameter_or_let_of_a_caller_over_a_property_of_the_component_is_found() {
+    let parameter = "component C() {\n prop n = 1\n box { w: n }\n}\ncomponent P(n) { C() }\n";
+    assert_eq!(captured(parameter), [3]);
+    let local = "component C() {\n prop n = 1\n box { w: n }\n}\ncomponent P() {\n let n = 2\n C()\n}\n";
+    assert_eq!(captured(local), [3]);
+    assert_eq!(captured("component C() {\n prop n = 1\n box { w: n }\n}\ncomponent P(m) { C() }\n"), []);
+}
+
+#[test]
+fn captured_name_scene_let_property_and_fact_are_found() {
+    let text = "scene S {\n let a = 1\n prop b = 2\n fact c = 3\n component C() {\n  box { w: a }\n  box { w: b }\n  box { w: c }\n }\n component P(a, b, c) { C() }\n}\n";
+    assert_eq!(captured(text), [6, 7, 8]);
+    assert_eq!(captured("component C() { box { w: a } }\ncomponent P(a) { C() }\n"), []);
+}
+
+#[test]
+fn captured_name_property_and_repeat_variable_of_a_caller_are_found() {
+    let text = "let n = 1\ncomponent C() {\n box { w: n }\n}\n";
+    assert_eq!(captured(&format!("{text}component P() {{\n prop n = 2\n C()\n}}\n")), [3]);
+    assert_eq!(captured(&format!("{text}component P() {{ repeat n in 0..2 {{ C() }} }}\n")), [3]);
+    // A `repeat` that is over no longer gives its variable.
+    assert_eq!(captured(&format!("{text}component P() {{\n repeat n in 0..2 {{ box {{ w: 1 }} }}\n C()\n}}\n")), []);
+    // A `prop` of a caller does not hide the `prop` of the component itself.
+    let own = "component C() {\n prop n = 1\n box { w: n }\n}\ncomponent P() {\n prop n = 2\n C()\n}\n";
+    assert_eq!(captured(own), []);
+}
+
+#[test]
+fn captured_name_through_other_components_is_found_once_for_several_callers() {
+    let text = "let n = 1\ncomponent C() { box { w: n } }\ncomponent Q() { C() }\ncomponent P(n) { Q() }\ncomponent R(n) { C() }\n";
+    assert_eq!(captured(text), [2]);
+    assert_eq!(
+        captured("let n = 1\ncomponent C() { box { w: n } }\ncomponent Q() { C() }\ncomponent P() { Q() }\n"),
+        []
+    );
+}
+
+#[test]
+fn captured_name_across_files_names_the_caller_and_its_declaration() {
+    let rules = active_rules(&Configuration::parse("[rules.captured-name]\nfiles = [\"*.plm\"]\n").unwrap());
+    let files = [
+        Source { path: "press.plm", text: "component Press() {\n prop t = 0\n box { w: t }\n}\n" },
+        Source { path: "sun.plm", text: "component SunArc(t: number) {\n Press()\n}\n" },
+    ];
+    let found = check_together(rules.first().unwrap(), &files, &["captured-name"]);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].path.as_str(), found[0].line), ("press.plm", 3));
+    assert_eq!(
+        found[0].message,
+        "`t` is read here from `SunArc`, which calls `Press` and declares it at sun.plm:1: rename one of the two, or pass the value as a parameter"
+    );
+}
+
+#[test]
+fn captured_name_same_component_name_in_two_scenes_is_not_mixed() {
+    let one = "let n = 1\ncomponent C() { box { w: n } }\ncomponent P(m) { C() }\n";
+    let other = "component C() { box { w: 1 } }\ncomponent P(n) { C() }\n";
+    assert_eq!(found_in("captured-name", "", &[("one.plm", one), ("other.plm", other)]), []);
+}
+
+#[test]
+fn captured_name_what_the_component_declares_itself_is_silent() {
+    let caller = "let n = 0\ncomponent P(n) { C() }\n";
+    for own in [
+        "component C(n) { box { w: n } }\n",
+        "component C() {\n let n = 2\n box { w: n }\n}\n",
+        "component C() { for n in rows { box { w: n } } }\n",
+        "component C() { repeat n in 0..2 { box { w: n } } }\n",
+        // `size:` is read after the body.
+        "component C() {\n size: n, 1\n let n = 2\n}\n",
+    ] {
+        assert_eq!(captured(&format!("{caller}{own}")), [], "{own}");
+    }
+    // Before its `let`, a component still reads the caller.
+    assert_eq!(captured(&format!("{caller}component C() {{\n box {{ w: n }}\n let n = 2\n}}\n")), [4]);
+}
+
+#[test]
+fn captured_name_default_value_is_read_with_the_names_of_the_caller() {
+    let caller = "component P(n) { C() }\n";
+    assert_eq!(captured(&format!("let n = 1\ncomponent C(k = n) {{ box {{ w: k }} }}\n{caller}")), [2]);
+    // Even from a parameter of the component itself.
+    assert_eq!(captured(&format!("component C(n = 1, k = n) {{ box {{ w: k }} }}\n{caller}")), [1]);
+    assert_eq!(captured(&format!("let n = 1\ncomponent C(k = 2) {{ box {{ w: k }} }}\n{caller}")), []);
+}
+
+#[test]
+fn captured_name_children_are_read_with_the_names_of_their_author() {
+    let text = "let n = 1\ncomponent C() { box { w: n } }\ncomponent Holder(n) { group { children } }\n";
+    assert_eq!(captured(&format!("{text}component P() {{\n Holder(2) {{ C() }}\n}}\n")), []);
+    assert_eq!(captured(&format!("{text}component P(n) {{\n Holder(2) {{ C() }}\n}}\n")), [2]);
+}
+
+#[test]
+fn captured_name_holes_of_texts_are_reads_and_a_text_parameter_takes_them_only() {
+    let component = "component C() {\n prop n = 1\n text \"v {n}\" { at: 0, 0 }\n box { w: n }\n}\n";
+    assert_eq!(captured(&format!("{component}component P(n: text) {{ C() }}\n")), [3]);
+    assert_eq!(captured(&format!("{component}component P(n: color) {{ C() }}\n")), []);
+}
+
+#[test]
+fn captured_name_what_is_not_a_read_is_silent() {
+    let caller = "component P(w, tone, top, open, x) { C() }\n\
+                  let w = 1\nlet tone = 1\nlet top = 1\nlet open = 1\nlet x = 1\n";
+    let component = "component C() {\n box { w: 1 }\n Other(tone: 1)\n anchor: top left\n on open { emit open }\n \
+                     text \"open {{w}}\" { at: 0, 0 } // w\n box { h: label.x; w: 2 ~open }\n}\n";
+    assert_eq!(captured(&format!("{caller}{component}component Other(tone) {{}}\n")), []);
+}
+
+#[test]
+fn captured_name_component_of_a_strict_library_is_captured_as_the_engine_does() {
+    let text = "library L strict {\n component C() {\n  prop n = 1\n  box { w: n }\n }\n}\ncomponent P(n) { C() }\n";
+    assert_eq!(captured(text), [4]);
+}
+
+#[test]
+fn captured_name_exception_is_silent() {
+    let text = "let n = 1\ncomponent C() {\n box { w: n } // pleamar-lint: allow captured-name -- meant\n}\ncomponent P(n) { C() }\n";
+    assert_eq!(captured(text), []);
+}
+
+/// `fault` on a line of code is found; the same inside a long string or a block comment is not, and
+/// the lines after a block keep their numbers.
+fn long_texts_are_not_code(name: &str, settings: &str, fault: &str, others: &[(&str, &str)]) {
+    let lines = |text: &str| {
+        let mut files = vec![("a.luau", text)];
+        files.extend_from_slice(others);
+        let mut found: Vec<usize> = found_in(name, settings, &files)
+            .into_iter()
+            .filter(|(path, _)| path == "a.luau")
+            .map(|(_, line)| line)
+            .collect();
+        found.dedup();
+        found
+    };
+    assert_eq!(lines(&format!("{fault}\n")), [1], "{name}");
+    assert_eq!(lines(&format!("local s = [[\n{fault}\n]]\n")), [], "{name}");
+    assert_eq!(lines(&format!("--[[\n{fault}\n]]\n")), [], "{name}");
+    let after = 3 + fault.lines().count();
+    assert_eq!(lines(&format!("--[==[\n{fault}\n]==]\n{fault}\n")), [after], "{name}");
+}
+
+#[test]
+fn forbidden_pattern_long_texts_are_not_code() {
+    let settings = "options = { pattern = 'notify-send', comment = '--', message = 'm' }\n";
+    long_texts_are_not_code("forbidden-pattern", settings, "run(\"notify-send\")", &[]);
+    // Without `comment`, everything is read.
+    let all = "options = { pattern = 'notify-send', message = 'm' }\n";
+    assert_eq!(found_in("forbidden-pattern", all, &[("a.luau", "--[[\nnotify-send\n]]\n")]).len(), 1);
+}
+
+#[test]
+fn declared_names_long_texts_are_not_code() {
+    let settings = "references = [\"ref.luau\"]\noptions = { uses = 'tr\\(\"(\\w+)\"', declarations = 'key (\\w+)', comment = '--', declaration_comment = '--', message = 'm' }\n";
+    long_texts_are_not_code("declared-names", settings, "tr(\"lost\")", &[("ref.luau", "key known\n")]);
+    // In the references too.
+    for hidden in ["x = [[\nkey lost\n]]\n", "--[[\nkey lost\n]]\n"] {
+        let files = [("a.luau", "tr(\"lost\")\n"), ("ref.luau", hidden)];
+        assert_eq!(found_in("declared-names", settings, &files), [("a.luau".to_owned(), 1)]);
+    }
+}
+
+#[test]
+fn duplicate_long_texts_are_not_code() {
+    let settings = "options = { pattern = '^local function (\\w+)', comment = '--', message = 'm' }\n";
+    long_texts_are_not_code("duplicate", settings, "local function twice()", &[("b.luau", "local function twice()\n")]);
+}
+
+#[test]
+fn similar_code_long_texts_are_not_code() {
+    let settings = "options = { minimum_lines = 2, minimum_tokens = 4, comment = '--' }\n";
+    let block = "local a = f(1, 2)\nif a then g(a) end";
+    long_texts_are_not_code("similar-code", settings, block, &[("b.luau", "local a = f(1, 2)\nif a then g(a) end\n")]);
+}
+
+#[test]
+fn same_value_long_texts_are_not_code() {
+    let settings = "options = { message = 'm', values = [{ file = 'b.luau', pattern = 'W = (\\d+)' }, { file = 'a.luau', pattern = 'W = (\\d+)' }] }\n";
+    let lines = |text: &str| {
+        let files = [("a.luau", text), ("b.luau", "W = 1\n")];
+        found_in("same-value", settings, &files).into_iter().map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines("W = 2\n"), [1]);
+    assert_eq!(lines("s = [[\nW = 2\n]]\nW = 1\n"), []);
+    assert_eq!(lines("--[[\nW = 2\n]]\nW = 2\n"), [4]);
+}
+
+#[test]
+fn header_comment_long_texts_are_not_code_and_block_comments_count() {
+    let settings = "options = { declaration = '^\\s*function ', comment = '^\\s*-- ', skip = '^\\s*$', comment_token = '--', message = 'm' }\n";
+    let lines = |text: &str| {
+        found_in("header-comment", settings, &[("a.luau", text)]).into_iter().map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines("function f()\n"), [1]);
+    assert_eq!(lines("s = [[\nfunction f()\n]]\n--[[\nfunction f()\n]]\n"), []);
+    assert_eq!(lines("--[[ Says what f is. ]]\nfunction f()\n"), []);
+    assert_eq!(lines("--[[\nSays what f is.\n\n]]\n\nfunction f()\nfunction g()\n"), [7]);
+    // A long string is no comment, nor is a comment after code.
+    assert_eq!(lines("s = [[\n-- note\n]]\nfunction f()\n"), [4]);
+    assert_eq!(lines("x = 1 --[[ note ]]\nfunction f()\n"), [2]);
+}

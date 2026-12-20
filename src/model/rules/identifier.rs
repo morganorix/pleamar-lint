@@ -1,12 +1,10 @@
 //! What the naming rules (`name-style`, `abbreviation`) share: the styles of a name, its words, and the
 //! message that carries the proposed name (read back by `--plan`).
 
-use crate::core::luau::without_long_texts;
 use crate::model::finding::LineFinding;
 use crate::model::rule::numbered_lines;
-use crate::model::rules::{ConfiguredPattern, LUAU_COMMENT, code_of, compiled, optional_comment, required_message};
+use crate::model::rules::{ConfiguredPattern, code_of, compiled, optional_comment, readable, required_message};
 use regex::Regex;
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 static CAMEL: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[a-z][A-Za-z0-9]*$"));
@@ -171,8 +169,7 @@ impl DeclaredNames {
 
     /// A finding for each name declared in `text` in which `fault` sees one.
     pub(crate) fn findings(&self, text: &str, fault: impl Fn(&str) -> Option<Fault>) -> Vec<LineFinding> {
-        let luau = self.comment.as_deref() == Some(LUAU_COMMENT);
-        let read = if luau { Cow::Owned(without_long_texts(text)) } else { Cow::Borrowed(text) };
+        let read = readable(text, self.comment.as_deref());
         let mut findings = Vec::new();
         for (number, line) in numbered_lines(&read) {
             let code = code_of(line, self.comment.as_deref());

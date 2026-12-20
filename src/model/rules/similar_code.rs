@@ -13,7 +13,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{code_of, compiled, optional_comment};
+use crate::model::rules::{code_of, compiled, optional_comment, readable};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -162,7 +162,7 @@ impl SimilarCode {
         for (file, source) in files.iter().enumerate() {
             let begin = codes.len();
             let mut in_table = false;
-            for (number, line) in numbered_lines(source.text) {
+            for (number, line) in numbered_lines(&readable(source.text, self.comment.as_deref())) {
                 let (shape, tokens, opens_table) = shape_of(code_of(line, self.comment.as_deref()), in_table);
                 if tokens == 0 {
                     continue;

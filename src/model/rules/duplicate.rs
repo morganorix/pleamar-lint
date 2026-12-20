@@ -7,7 +7,7 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, QUOTED, code_of, optional_comment, required_message};
+use crate::model::rules::{ConfiguredPattern, QUOTED, code_of, optional_comment, readable, required_message};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -47,7 +47,7 @@ impl Duplicate {
     /// Each compared text of `text` with the first line it is on.
     fn texts(&self, text: &str) -> BTreeMap<String, usize> {
         let mut found = BTreeMap::new();
-        for (number, line) in numbered_lines(text) {
+        for (number, line) in numbered_lines(&readable(text, self.comment.as_deref())) {
             let code = code_of(line, self.comment.as_deref());
             let code = if self.mask_strings { QUOTED.replace_all(code, "S") } else { code.into() };
             for captures in self.pattern.captures_iter(&code) {

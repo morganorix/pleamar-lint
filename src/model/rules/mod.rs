@@ -2,6 +2,7 @@
 
 pub mod abbreviation;
 pub mod body_shape_property;
+pub mod captured_name;
 pub mod comment_language;
 pub mod declared_names;
 pub mod duplicate;
@@ -18,6 +19,7 @@ pub mod whitespace;
 
 mod identifier;
 
+use crate::core::luau::{Piece, pieces};
 use crate::core::pattern::Pattern;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
@@ -25,6 +27,7 @@ use crate::model::finding::{Finding, LineFinding};
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
 use regex::Regex;
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -33,6 +36,7 @@ use std::sync::LazyLock;
 pub(crate) const TABLE: &[(&str, Load)] = &[
     (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
     (body_shape_property::NAME, ConfiguredRule::load::<body_shape_property::BodyShapeProperty>),
+    (captured_name::NAME, ConfiguredRule::load::<captured_name::CapturedName>),
     (comment_language::NAME, ConfiguredRule::load::<comment_language::CommentLanguage>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
@@ -123,6 +127,29 @@ impl<'de> Deserialize<'de> for ConfiguredPattern {
 
 /// Token that starts a comment in Luau: the rules that get it read the long strings and the block comments too.
 pub(crate) const LUAU_COMMENT: &str = "--";
+
+/// `text` as the rules read it line by line: for Luau (`comment` is [`LUAU_COMMENT`]), the long
+/// strings and the block comments are replaced by spaces and the other comments removed. Lines keep
+/// their numbers.
+pub(crate) fn readable<'text>(text: &'text str, comment: Option<&str>) -> Cow<'text, str> {
+    if comment != Some(LUAU_COMMENT) {
+        return Cow::Borrowed(text);
+    }
+    let mut read = String::with_capacity(text.len());
+    for (kind, piece) in pieces(text) {
+        if kind == Piece::LongText || (kind == Piece::Comment && is_block_comment(piece)) {
+            read.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));
+        } else if kind != Piece::Comment {
+            read.push_str(piece);
+        }
+    }
+    Cow::Owned(read)
+}
+
+/// Whether the Luau comment `piece` is a `--[[...]]` one.
+pub(crate) fn is_block_comment(piece: &str) -> bool {
+    piece.strip_prefix("--[").is_some_and(|rest| rest.trim_start_matches('=').starts_with('['))
+}
 
 /// The code of `line`: the text before `comment`, or the whole line without `comment`.
 pub(crate) fn code_of<'line>(line: &'line str, comment: Option<&str>) -> &'line str {

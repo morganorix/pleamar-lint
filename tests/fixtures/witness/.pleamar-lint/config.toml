@@ -11,3 +11,7 @@ files = ["ui/**/*.plm"]
 [rules.function-length]
 files = ["**/*.luau"]
 options = { max_lines = 2 }
+
+[rules.comment-language]
+files = ["lib/kommentare.luau"]
+options = { comment = "--" }

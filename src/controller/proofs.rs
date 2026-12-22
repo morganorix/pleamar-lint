@@ -93,10 +93,13 @@ pub fn run(root: &Path, configuration: &Path, proof: Proof, base: &str, after: O
     let mut paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).collect();
     let mut scripts = BTreeSet::new();
     if proof == Proof::SameCode {
+        // Git tells the files that differ from the working copy; two references are compared below.
+        let changed = after.is_none().then(|| repository.changed(base)).transpose().map_err(Error::Command)?;
         for &path in paths.iter().filter(|path| !proof.reads(path)) {
             let (before, now) = (old_files.get(path), new_files.get(path));
-            // Two equal references cannot differ: no need to read them.
-            if before.is_some_and(|content| content.is_some() && now == Some(content)) {
+            // Equal contents cannot differ: no need to read them.
+            let is_same = changed.as_ref().map_or_else(|| before == now, |changed| !changed.contains(path));
+            if is_same {
                 continue;
             }
             if (now.is_some() && new.starts_as_script(path)?) || (before.is_some() && old.starts_as_script(path)?) {

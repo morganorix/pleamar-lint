@@ -336,7 +336,7 @@ pub fn same_code(path: &str, before: &str, after: &str) -> Option<Deviation> {
         if has_extension(path, "plm") || has_extension(path, "luau") {
             source_lines(path, text)
         } else {
-            counted_lines(text, has_extension(path, "py"))
+            counted_lines(text, path.rsplit_once('.').map_or("", |(_, extension)| extension))
         }
     };
     let (old, new) = (lines(before), lines(after));

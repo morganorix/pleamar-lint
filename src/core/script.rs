@@ -7,20 +7,39 @@ use std::collections::VecDeque;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Language {
     Shell,
+    /// As a shell, without here-documents; `\'` is escaped in `'…'`.
+    Fish,
     Python,
     /// Another interpreter: its comments cannot be told, every line counts.
     Other,
 }
 
-/// A string left open.
+/// What is open at a point of a script, one inside the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Quote {
+enum Context {
     /// `'…'`, without escapes (shell).
     Raw,
-    /// `'…'` or `"…"`, with escapes.
-    Escaped(char),
+    /// `'…'` or `"…"`, with escapes; `formatted`: an f-string (Python).
+    Quoted { quote: char, formatted: bool },
     /// `"""…"""` or `'''…'''` (Python).
-    Triple(char),
+    Triple { quote: char, formatted: bool },
+    /// `{…}` in an f-string (Python).
+    Field,
+    /// `${…}` (shell).
+    Parameter,
+    /// `$(…)` (shell).
+    Substitution,
+    /// `(…)` (shell).
+    Group,
+    /// `` `…` `` (shell).
+    Backquoted,
+}
+
+impl Context {
+    /// Whether commands are read there, thus comments too.
+    const fn holds_commands(self) -> bool {
+        matches!(self, Self::Substitution | Self::Group | Self::Backquoted)
+    }
 }
 
 /// A here-document waiting for its closing word.
@@ -34,20 +53,29 @@ struct Document {
 /// What a line leaves to the next ones.
 #[derive(Debug, Default)]
 struct State {
-    quote: Option<Quote>,
+    open: Vec<Context>,
     documents: VecDeque<Document>,
     continued: bool,
+    /// Something that cannot be told for sure was met: every line counts from there on.
+    in_doubt: bool,
 }
 
-/// `(number, text)` of each line of the script `text` that counts; `python` says what its name
-/// says when it has no first line `#!`.
+impl State {
+    /// Whether the text read is not commands: a string, a `${…}`.
+    fn is_in_text(&self) -> bool {
+        self.open.iter().any(|context| !context.holds_commands())
+    }
+}
+
+/// `(number, text)` of each line of the script `text` that counts; `extension`, that of its name,
+/// tells the language when there is no first line `#!`.
 #[must_use]
-pub fn counted_lines(text: &str, python: bool) -> Vec<(usize, String)> {
-    let language = language_of(text, python);
+pub fn counted_lines(text: &str, extension: &str) -> Vec<(usize, String)> {
+    let language = language_of(text, extension);
     let mut state = State::default();
     let mut lines = Vec::new();
     for (number, line) in (1..).zip(text.split('\n')) {
-        if language == Language::Other || (number == 1 && line.starts_with("#!")) {
+        if language == Language::Other || state.in_doubt || (number == 1 && line.starts_with("#!")) {
             lines.push((number, line.trim_end().to_owned()));
             continue;
         }
@@ -59,16 +87,20 @@ pub fn counted_lines(text: &str, python: bool) -> Vec<(usize, String)> {
             lines.push((number, line.to_owned()));
             continue;
         }
-        let began_inside = state.quote.is_some() || state.continued;
+        let began_inside = state.is_in_text() || state.continued;
         let comment = read_line(line, language, &mut state);
+        if state.in_doubt {
+            lines.push((number, line.trim_end().to_owned()));
+            continue;
+        }
         let odd_backslashes = (line.len() - line.trim_end_matches('\\').len()) % 2 == 1;
         state.continued = comment.is_none() && odd_backslashes;
-        let ends_inside = state.quote.is_some() || state.continued;
+        let ends_inside = state.is_in_text() || state.continued;
         let (code, said) = comment.and_then(|start| line.split_at_checked(start)).unwrap_or((line, ""));
         let directive = said.contains("pleamar-lint: allow") || (code.trim().is_empty() && said.contains("shellcheck"));
         let mut kept = if directive || began_inside { line } else { code };
         // Indentation is part of a Python program.
-        if !began_inside && language == Language::Shell {
+        if !began_inside && language != Language::Python {
             kept = kept.trim_start();
         }
         if !ends_inside {
@@ -81,9 +113,13 @@ pub fn counted_lines(text: &str, python: bool) -> Vec<(usize, String)> {
     lines
 }
 
-fn language_of<'text>(text: &'text str, python: bool) -> Language {
+fn language_of<'text>(text: &'text str, extension: &str) -> Language {
     let Some(first) = text.lines().next().and_then(|line| line.strip_prefix("#!")) else {
-        return if python { Language::Python } else { Language::Shell };
+        return match extension {
+            "py" => Language::Python,
+            "fish" => Language::Fish,
+            _ => Language::Shell,
+        };
     };
     let mut words = first.split_whitespace();
     let name = |word: &'text str| word.rsplit('/').next();
@@ -92,59 +128,163 @@ fn language_of<'text>(text: &'text str, python: bool) -> Language {
         program = words.find(|word| !word.starts_with('-')).and_then(name).unwrap_or_default();
     }
     match program {
-        "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh" | "fish" => Language::Shell,
+        "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh" => Language::Shell,
+        "fish" => Language::Fish,
         other if other.starts_with("python") => Language::Python,
         _ => Language::Other,
     }
 }
 
-/// Follows the strings and here-documents of a line; gives where its comment starts.
+/// Follows what a line opens and closes; gives where its comment starts.
 fn read_line(line: &str, language: Language, state: &mut State) -> Option<usize> {
-    let shell = language == Language::Shell;
-    let mut previous = ' ';
-    let (mut escaped, mut skipped_to) = (false, 0);
+    if language == Language::Python { read_python(line, state) } else { read_shell(line, language, state) }
+}
+
+fn read_shell(line: &str, language: Language, state: &mut State) -> Option<usize> {
+    // After a `\` at the end of a line, a `#` may be the middle of a word.
+    let mut previous = if state.continued { '\\' } else { ' ' };
+    let mut letters = line.char_indices().peekable();
+    while let Some((index, letter)) = letters.next() {
+        let rest = line.get(index..).unwrap_or_default();
+        let context = state.open.last().copied();
+        let in_commands = context.is_none_or(Context::holds_commands);
+        if context == Some(Context::Raw) {
+            if letter == '\'' {
+                state.open.pop();
+            }
+            previous = letter;
+            continue;
+        }
+        if letter == '\\' {
+            // In `` `…` ``, a backslash is removed before the commands are read.
+            state.in_doubt |= state.open.contains(&Context::Backquoted);
+            letters.next();
+            previous = letter;
+            continue;
+        }
+        let mut seen = letter;
+        match (letter, context) {
+            (_, Some(Context::Quoted { quote, .. })) if letter == quote => {
+                state.open.pop();
+            }
+            ('$', _)
+                if rest.starts_with("$(") && context != Some(Context::Quoted { quote: '\'', formatted: false }) =>
+            {
+                state.open.push(Context::Substitution);
+                letters.next();
+                seen = '(';
+            }
+            (_, Some(Context::Quoted { quote: '\'', .. })) => {}
+            ('$', _) if rest.starts_with("${") => {
+                state.open.push(Context::Parameter);
+                letters.next();
+            }
+            ('`', Some(Context::Backquoted)) => {
+                state.open.pop();
+                seen = '\\';
+            }
+            ('`', _) if language == Language::Shell => state.open.push(Context::Backquoted),
+            (_, Some(Context::Quoted { .. })) => {}
+            // Whether `'` is a quote in `"${…}"` depends on the operator.
+            ('\'', Some(Context::Parameter)) if state.open.len() > 1 => state.in_doubt = true,
+            ('\'', _) if language == Language::Shell && previous != '$' => state.open.push(Context::Raw),
+            ('"' | '\'', _) => state.open.push(Context::Quoted { quote: letter, formatted: false }),
+            // A comment hides a closing `` ` ``, and `(#` is a pattern in zsh.
+            ('#', _) if in_commands && (previous.is_whitespace() || ";&|()".contains(previous)) => {
+                if previous == '(' || state.open.contains(&Context::Backquoted) {
+                    state.in_doubt = true;
+                    return None;
+                }
+                return Some(index);
+            }
+            ('(', _) if in_commands => state.open.push(Context::Group),
+            ('}', Some(Context::Parameter)) | (')', Some(Context::Group)) => {
+                state.open.pop();
+            }
+            (')', Some(Context::Substitution)) => {
+                state.open.pop();
+                // `$(a)#b` is one word.
+                seen = '\\';
+            }
+            // The `)` of a `case` closes nothing.
+            ('c', Some(_)) if in_commands && !previous.is_alphanumeric() && is_word(rest, "case") => {
+                state.in_doubt = true;
+            }
+            ('<', _) if in_commands && language == Language::Shell && previous != '<' => {
+                state.documents.extend(document_of(rest));
+            }
+            _ => {}
+        }
+        previous = seen;
+    }
+    None
+}
+
+/// Whether `text` starts with the whole word `word`.
+fn is_word(text: &str, word: &str) -> bool {
+    text.strip_prefix(word).is_some_and(|after| !after.starts_with(|next: char| next.is_alphanumeric() || next == '_'))
+}
+
+fn read_python(line: &str, state: &mut State) -> Option<usize> {
+    let mut skipped_to = 0;
     for (index, letter) in line.char_indices() {
-        // The character after a backslash is plain text; `previous` stays the backslash.
-        if escaped || index < skipped_to {
-            escaped = false;
+        if index < skipped_to {
             continue;
         }
         let rest = line.get(index..).unwrap_or_default();
-        let triple = |quote: char| rest.chars().take(3).filter(|&next| next == quote).count() == 3;
-        // A here-document may open inside `"$( … )"`.
-        let substituted =
-            state.quote == Some(Quote::Escaped('"')) && line.get(..index).is_some_and(|start| start.contains("$("));
-        if shell
-            && (state.quote.is_none() || substituted)
-            && previous != '<'
-            && let Some(document) = document_of(rest)
-        {
-            state.documents.push_back(document);
-        }
-        match state.quote {
+        let is_triple = |quote: char| rest.chars().take(3).filter(|&next| next == quote).count() == 3;
+        match state.open.last().copied() {
             None => match letter {
-                '#' if !shell || previous.is_whitespace() || ";&|()".contains(previous) => return Some(index),
-                '\\' => escaped = true,
-                '"' | '\'' if !shell && triple(letter) => {
-                    state.quote = Some(Quote::Triple(letter));
-                    skipped_to = index + 3;
+                '#' => return Some(index),
+                '"' | '\'' => {
+                    let start = line.get(..index).unwrap_or_default();
+                    let prefix = start.rsplit(|before: char| !before.is_ascii_alphabetic()).next().unwrap_or_default();
+                    let formatted = prefix.contains(['f', 'F', 't', 'T']);
+                    if is_triple(letter) {
+                        state.open.push(Context::Triple { quote: letter, formatted });
+                        skipped_to = index + 3;
+                    } else {
+                        state.open.push(Context::Quoted { quote: letter, formatted });
+                    }
                 }
-                '\'' if shell && previous != '$' => state.quote = Some(Quote::Raw),
-                '"' | '\'' => state.quote = Some(Quote::Escaped(letter)),
                 _ => {}
             },
-            Some(Quote::Raw) if letter == '\'' => state.quote = None,
-            Some(Quote::Escaped(_) | Quote::Triple(_)) if letter == '\\' => {
-                escaped = true;
+            Some(Context::Field) => {
+                // Since Python 3.12, the quote of the string may be used again in its fields.
+                let is_end = state.open.iter().any(|context| match *context {
+                    Context::Quoted { quote, .. } => letter == quote,
+                    Context::Triple { quote, .. } => is_triple(quote),
+                    _ => false,
+                });
+                state.in_doubt |= is_end;
+                match letter {
+                    '{' => state.open.push(Context::Field),
+                    '}' => {
+                        state.open.pop();
+                    }
+                    _ => {}
+                }
             }
-            Some(Quote::Escaped(quote)) if letter == quote => state.quote = None,
-            Some(Quote::Triple(quote)) if triple(quote) => {
-                state.quote = None;
-                skipped_to = index + 3;
+            Some(Context::Quoted { formatted, .. } | Context::Triple { formatted, .. }) => {
+                let closed = match state.open.last() {
+                    Some(&Context::Quoted { quote, .. }) if letter == quote => 1,
+                    Some(&Context::Triple { quote, .. }) if is_triple(quote) => 3,
+                    _ => 0,
+                };
+                if closed > 0 {
+                    state.open.pop();
+                    skipped_to = index + closed;
+                } else if letter == '\\' {
+                    // The character after a backslash is plain text.
+                    skipped_to = rest.char_indices().nth(2).map_or(line.len(), |(next, _)| index + next);
+                } else if formatted && rest.starts_with("{{") {
+                    skipped_to = index + 2;
+                } else if formatted && letter == '{' {
+                    state.open.push(Context::Field);
+                }
             }
             Some(_) => {}
         }
-        previous = letter;
     }
     None
 }
@@ -156,11 +296,13 @@ fn document_of(rest: &str) -> Option<Document> {
         return None;
     }
     let (after, indented) = after.strip_prefix('-').map_or((after, false), |after| (after, true));
-    let end: String = after
+    let word: String = after
         .trim_start()
         .chars()
         .take_while(|&letter| !letter.is_whitespace() && !";&|()<>".contains(letter))
-        .filter(|&letter| !"\"'\\".contains(letter))
         .collect();
+    let is_cut = word.chars().filter(|letter| "\"'".contains(*letter)).count() % 2 == 1;
+    // A closing word with a space in it is not looked for: no line equals a line feed.
+    let end = if is_cut { "\n".to_owned() } else { word.replace(['"', '\'', '\\'], "") };
     (!end.is_empty()).then_some(Document { end, indented })
 }

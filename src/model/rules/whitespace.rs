@@ -46,6 +46,7 @@ impl Rule for Whitespace {
                 let message = match (tab, trailing) {
                     (true, true) => "tab character and trailing space",
                     (true, false) => "tab character",
+                    (false, true) if line.trim_end_matches(' ').ends_with('\t') => "trailing tab character",
                     (false, true) => "trailing space",
                     (false, false) => return None,
                 };

@@ -47,5 +47,7 @@ is a deviation. What `[project] ignore` names is not read.
 - `--same-code` (`.plm`, `.luau`, `.sh`, `.bash`, `.py`, `.fish`, and any file starting with `#!`): only comments,
   blank lines and edge spaces changed. Indentation counts in Python, as do the texts of strings written over
   several lines and of here-documents (`<<END`). The comments of another interpreter (`#!/usr/bin/env node`)
-  are not told apart: every line counts. In doubt, not proven. Directives (`//!`, `--!strict`, `pleamar-lint: allow`, `#!`, and `shellcheck` on a
+  are not told apart: every line counts. In doubt, not proven: where strings and commands cannot be followed for
+  sure (a `case` in `$( )`, a backslash in `` ` ` ``, the quote of an f-string used again in its fields), every
+  line counts to the end of the file. Directives (`//!`, `--!strict`, `pleamar-lint: allow`, `#!`, and `shellcheck` on a
   line of its own) count as code.

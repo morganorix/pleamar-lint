@@ -52,10 +52,12 @@ fn the_witness_project_gives_the_findings_written_by_hand() {
         long(22, "M.quatrieme"),
         long(28, "fuenfte"),
         long(35, "sexta"),
+        "lib/kommentare.luau:1: comment-language: comment is not in English".to_owned(),
+        "lib/kommentare.luau:3: comment-language: comment is not in English".to_owned(),
         "ui/écran.plm:4: literal-outside-let: number outside let: 10px 2deg".to_owned(),
         "ui/écran.plm:5: literal-outside-let: number outside let: 50% 3".to_owned(),
         "tools/salue:2: whitespace: trailing space".to_owned(),
-        "tools/salue:4: whitespace: trailing space".to_owned(),
+        "tools/salue:4: whitespace: trailing tab character".to_owned(),
     ];
     let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();
     let mut found = found;
@@ -107,6 +109,17 @@ fn indentation_counts_in_python_and_the_text_of_a_here_document_in_shell() {
         ("a.sh", "x='\n# one\n'\n", "x='\n# two\n'\n"),
         ("a.sh", "echo \"a # b\n\"\n", "echo \"a # c\n\"\n"),
         ("a.sh", "a \\\nb\n", "a \\\n# said\nb\n"),
+        ("a.sh", "x=\"$(echo \"a # b\")\"\n", "x=\"$(echo \"a # c\")\"\n"),
+        ("a.sh", "x=\"$(\n echo \"\n# b\" )\"\n", "x=\"$(\n echo \"\n# c\" )\"\n"),
+        ("a.sh", "x=\"$(case a in a) echo \"a # b\";; esac)\"\n", "x=\"$(case a in a) echo \"a # c\";; esac)\"\n"),
+        ("a.sh", "x=\"`echo \\\"a # b\\\"`\"\n", "x=\"`echo \\\"a # c\\\"`\"\n"),
+        ("a.sh", "x=\"${y:-it's}\" z='a # b'\n", "x=\"${y:-it's}\" z='a # c'\n"),
+        ("a.sh", "x=${y/ #a/}\n", "x=${y/ #b/}\n"),
+        ("a.sh", "echo $(date)#a\n", "echo $(date)#b\n"),
+        ("a.sh", "echo a\\\n#b\n", "echo a\\\n#c\n"),
+        ("a.sh", "cat <<'A B'\n# one\nA B\n", "cat <<'A B'\n# two\nA B\n"),
+        ("a.fish", "echo 'it\\'s # b'\n", "echo 'it\\'s # c'\n"),
+        ("a.py", "x = f\"{d[\"a # b\"]}\"\n", "x = f\"{d[\"a # c\"]}\"\n"),
         ("tool", "#!/usr/bin/env node\n// one\n", "#!/usr/bin/env node\n// two\n"),
     ];
     for (path, before, after) in unproven {
@@ -114,6 +127,11 @@ fn indentation_counts_in_python_and_the_text_of_a_here_document_in_shell() {
         assert_eq!(code, 1, "{before:?} -> {after:?}: {shown}");
     }
     let proven = [
+        ("a.sh", "x=\"$(echo \"${#a}\")\" # it's one\ny=1 # b\n", "x=\"$(echo \"${#a}\")\" # two\ny=1\n"),
+        ("a.sh", "x=$(\n  a # one\n)\n", "x=$(\n  a # two\n)\n"),
+        ("a.sh", "case a in\na) b ;; # it's one\nesac\n", "case a in\na) b ;;\nesac\n"),
+        ("a.fish", "echo `a (b) # it's one\n", "echo `a (b)\n"),
+        ("a.py", "x = f\"{d['a']} {{\"  # it's one\n", "x = f\"{d['a']} {{\"\n"),
         ("b.py", "# one\nif a:\n    b()  # c\n", "if a:\n\n    # two\n    b()\n"),
         (
             "b.sh",

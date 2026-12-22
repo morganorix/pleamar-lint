@@ -1,12 +1,14 @@
 //! `literal-outside-let`: in `.plm`, a number outside the allowed values, or a percentage,
-//! only on a `let` or `spring` line. Durations in `ms` are allowed anywhere; quoted text and
+//! only on a `let` or `spring` line. Durations (`ms`, `s`) are allowed anywhere; quoted text and
 //! `//` comments are ignored.
 //!
-//! A number is a run of digits with an optional fraction and an optional `%` or `ms`, not glued
+//! A number is a run of digits with an optional fraction (or `.7` alone) and an optional `%`, `ms`, `s`,
+//! `px` or `deg`, not glued
 //! to a letter, a digit, `_`, `.` or (before it) `#`: `w2`, `1.2.3` and `#202020` hold none.
 
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
+use crate::model::rules::language::UNITS;
 use crate::model::rules::{QUOTED, code_of, compiled};
 use regex::Regex;
 use serde::Deserialize;
@@ -39,11 +41,17 @@ impl LiteralOutsideLet {
         Self { allowed }
     }
 
+    /// Durations are allowed anywhere, percentages nowhere; the others by their number.
     fn is_allowed(&self, number: &Number<'_>) -> bool {
         match number.unit {
-            Unit::Percent => false,
-            Unit::Milliseconds => true,
-            Unit::None => self.allowed.iter().any(|allowed| allowed == number.digits),
+            "%" => false,
+            "ms" | "s" => true,
+            _ => {
+                let whole = |digits: &str| {
+                    if digits.starts_with('.') { format!("0{digits}") } else { digits.to_owned() }
+                };
+                self.allowed.iter().any(|allowed| whole(allowed) == whole(number.digits))
+            }
         }
     }
 }
@@ -75,29 +83,16 @@ impl Rule for LiteralOutsideLet {
     }
 }
 
-/// Unit written after a number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
-    None,
-    Percent,
-    Milliseconds,
-}
-
-/// A number found in a line.
+/// A number found in a line, with what is written after it (`""`, or one of [`UNITS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Number<'a> {
     digits: &'a str,
-    unit: Unit,
+    unit: &'static str,
 }
 
 impl std::fmt::Display for Number<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let unit = match self.unit {
-            Unit::None => "",
-            Unit::Percent => "%",
-            Unit::Milliseconds => "ms",
-        };
-        write!(formatter, "{}{unit}", self.digits)
+        write!(formatter, "{}{}", self.digits, self.unit)
     }
 }
 
@@ -124,7 +119,8 @@ fn numbers(code: &str) -> Vec<Number<'_>> {
             .checked_sub(1)
             .and_then(|before| bytes.get(before))
             .is_some_and(|&before| is_word(before) || before == b'.' || before == b'#');
-        if !byte.is_ascii_digit() || glued {
+        let is_fraction = byte == b'.' && bytes.get(position + 1).is_some_and(u8::is_ascii_digit);
+        if !(byte.is_ascii_digit() || is_fraction) || glued {
             position += 1;
             continue;
         }
@@ -151,13 +147,12 @@ fn number_at(code: &str, start: usize) -> Option<(Number<'_>, usize)> {
         };
     let digits = code.get(start..fraction_end)?;
     let rest = bytes.get(fraction_end..).unwrap_or_default();
-    if rest.starts_with(b"%") && ends_here(bytes, fraction_end + 1) {
-        return Some((Number { digits, unit: Unit::Percent }, fraction_end + 1));
+    let unit =
+        UNITS.iter().find(|unit| rest.starts_with(unit.as_bytes()) && ends_here(bytes, fraction_end + unit.len()));
+    if let Some(&unit) = unit {
+        return Some((Number { digits, unit }, fraction_end + unit.len()));
     }
-    if rest.starts_with(b"ms") && ends_here(bytes, fraction_end + 2) {
-        return Some((Number { digits, unit: Unit::Milliseconds }, fraction_end + 2));
-    }
-    ends_here(bytes, fraction_end).then_some((Number { digits, unit: Unit::None }, fraction_end))
+    ends_here(bytes, fraction_end).then_some((Number { digits, unit: "" }, fraction_end))
 }
 
 #[cfg(test)]

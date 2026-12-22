@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 static SCENE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     compiled(
-        r"\b(?:(?:let|spring|part|component|fact|prop|event|model|text)|zone\s+[A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        r"\b(?:(?:let|spring|part|component|fact|prop|event|model|text|pose|image|figure|font|shader|gesture|posture|service|pages)|zone\s+[\p{L}_][\p{L}\p{M}\p{N}_]*)\s+([\p{L}_][\p{L}\p{M}\p{N}_]*)",
     )
 });
 static LUAU_FUNCTION: LazyLock<Regex> = LazyLock::new(|| {

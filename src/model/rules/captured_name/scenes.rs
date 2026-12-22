@@ -2,6 +2,7 @@
 
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
 use crate::model::rule::Source;
+use crate::model::rules::language::CURSORS;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The statements whose second word declares a name, which is therefore not a read.
@@ -13,66 +14,31 @@ const NAMING: &[&str] = &[
     "ellipse",
     "event",
     "figure",
+    "gesture",
     "group",
     "image",
     "input",
+    "layer",
     "line",
     "measure",
     "model",
     "particles",
     "path",
     "popup",
+    "posture",
     "row",
     "shader",
     "space",
     "spring",
     "surface",
+    "terminal",
     "text",
+    "window",
     "zone",
 ];
 
 /// The properties whose values are words of the language.
-const WORDED: &[&str] = &["align", "anchor"];
-
-/// The names of cursors, which a `cursor:` reads before any other name.
-const CURSORS: &[&str] = &[
-    "default",
-    "pointer",
-    "text",
-    "grab",
-    "grabbing",
-    "ew_resize",
-    "ns_resize",
-    "nwse_resize",
-    "nesw_resize",
-    "move",
-    "not_allowed",
-    "crosshair",
-    "context_menu",
-    "help",
-    "progress",
-    "wait",
-    "cell",
-    "vertical_text",
-    "alias",
-    "copy",
-    "no_drop",
-    "e_resize",
-    "n_resize",
-    "ne_resize",
-    "nw_resize",
-    "s_resize",
-    "se_resize",
-    "sw_resize",
-    "w_resize",
-    "col_resize",
-    "row_resize",
-    "all_scroll",
-    "zoom_in",
-    "zoom_out",
-    "dnd_ask",
-    "all_resize",
-];
+const WORDED: &[&str] = &["align", "anchor", "fit", "role"];
 
 /// The shapes a `zone` or a `clip` takes, each with or without a name.
 const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
@@ -354,7 +320,12 @@ impl Reader<'_> {
             Kind::Colour => Holds::Known(Kinds::COLOUR),
             Kind::Text { .. } if value.len() == 1 => Holds::Known(Kinds::TEXT),
             Kind::Name(name) if is_mark(value.get(1), "(") => match name.as_str() {
-                "mix" | "rgb" => Holds::Known(Kinds::COLOUR),
+                "rgb" => Holds::Known(Kinds::COLOUR),
+                // What is mixed says what comes out: numbers or colours.
+                "mix" => {
+                    let mixed = between_commas(bracketed(value.get(1..).unwrap_or_default()));
+                    self.holds(mixed.first().copied().unwrap_or_default())
+                }
                 "upper" | "lower" => Holds::Known(Kinds::TEXT),
                 "if" | "pick" => {
                     let chosen = between_commas(bracketed(value.get(1..).unwrap_or_default()));
@@ -544,6 +515,8 @@ impl Reader<'_> {
             && name_of(statement.get(word + 1)).is_some()
             && !is_mark(statement.get(word + 2), "(");
         let from = match name_of(statement.get(word)) {
+            // `gesture name class`, `posture name while …`: a name, then a word.
+            Some("gesture" | "posture") => word + 3,
             None => word,
             Some(_) if named => word + 2,
             Some(_) => word + 1,

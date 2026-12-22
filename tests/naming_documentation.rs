@@ -190,7 +190,7 @@ fn abbreviations_are_found_in_both_languages() {
             fault(1, "abbreviation: write whole words: `btn_width` (proposed `button_width`)"),
             fault(3, "abbreviation: write whole words: `fs_xl`"),
             fault(5, "abbreviation: write whole words: `bg` (proposed `background`)"),
-            fault(6, "abbreviation: write whole words: `pg_next` (proposed `page_next`)"),
+            fault(6, "abbreviation: write whole words: `pg_next`"),
         ]
     );
     let luau = "local cfg = 1\nlocal function msgOf() end\nfunction Feature:valOf() end\nlocal id = 1\nlocal buttonWidth = 1\ntype Cfg = number\n";
@@ -236,4 +236,23 @@ fn the_name_of_each_naming_message_is_read_back_with_and_without_a_proposal() {
             "{rule}: {message}"
         );
     }
+}
+
+#[test]
+fn every_declaration_of_the_language_and_every_spelling_of_a_number_is_read() {
+    let lines = |rule: &str, path: &str, text: &str| -> Vec<usize> {
+        faults(rule, path, text).into_iter().map(|(line, _)| line).collect()
+    };
+    let declared = "pose eye_size = 1\ngesture nod_once asked { }\nposture sit_down while true { }\nlayer face_mood { }\nmeasure mail_page\nwindows win_list max 2\npages all_settings { }\nimage mail_pic = html from body\nfigure top_hat = file \"hat.svg\"\nshader sky_blue = file \"sky.wgsl\"\nprop été_max = 1\nimage mail_pic { }\nfigure top_hat { }\nshader sky_blue { }\n";
+    assert_eq!(lines("naming-plm-camel", "a.plm", declared), (1..=11).collect::<Vec<_>>());
+    let short = "pose btn = 1\nfigure img = file \"a.svg\"\nlayer bg { }\n";
+    assert_eq!(lines("abbreviation-plm", "a.plm", short), [1, 2, 3]);
+    assert_eq!(lines("naming-let-value", "a.plm", "let gap_a = .7\nlet gap_b = -.7px\nlet été_max = 2s\n"), [1, 2, 3]);
+    assert_eq!(lines("naming-let-computed", "a.plm", "let gap_a = .7 * scale\nlet été_max = base\n"), [1, 2]);
+    assert_eq!(lines("naming-luau-variable", "a.luau", "const page_width = .7\n"), [1]);
+    assert_eq!(lines("naming-luau-function", "a.luau", "const function open_page() end\n"), [1]);
+    assert_eq!(lines("naming-luau-constant", "a.luau", "const Max_size = .7\n"), [1]);
+    assert_eq!(lines("naming-luau-class", "a.luau", "const page_view = setmetatable({}, nil)\n"), [1]);
+    assert_eq!(lines("naming-luau-bool", "a.luau", "const ready = true\n"), [1]);
+    assert_eq!(lines("abbreviation-luau", "a.luau", "const btn = 1\n"), [1]);
 }

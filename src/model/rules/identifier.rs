@@ -7,9 +7,10 @@ use crate::model::rules::{ConfiguredPattern, code_of, compiled, optional_comment
 use regex::Regex;
 use std::sync::LazyLock;
 
-static CAMEL: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[a-z][A-Za-z0-9]*$"));
-static PASCAL: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[A-Z][A-Za-z0-9]*$"));
-static UPPER: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$"));
+static CAMEL: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[\p{L}--\p{Lu}][\p{L}\p{M}\p{N}]*$"));
+static PASCAL: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[\p{L}--\p{Ll}][\p{L}\p{M}\p{N}]*$"));
+static UPPER: LazyLock<Regex> =
+    LazyLock::new(|| compiled(r"^[\p{L}--\p{Ll}][[\p{L}\p{M}\p{N}]--\p{Ll}]*(?:_[[\p{L}\p{M}\p{N}]--\p{Ll}]+)*$"));
 static PROPOSED: LazyLock<Regex> = LazyLock::new(|| compiled(r"`([^`]+)`(?: \(proposed `([^`]+)`\))?$"));
 
 /// How a name is written.
@@ -49,7 +50,7 @@ impl Style {
         let words = sure_words(core)?;
         let capitalized = |word: &String| {
             let mut letters = word.chars();
-            letters.next().map_or_else(String::new, |first| first.to_ascii_uppercase().to_string() + letters.as_str())
+            letters.next().map_or_else(String::new, |first| first.to_uppercase().collect::<String>() + letters.as_str())
         };
         let converted = match self {
             Self::Camel => {
@@ -57,7 +58,7 @@ impl Style {
                 first.clone() + &rest.iter().map(capitalized).collect::<String>()
             }
             Self::Pascal => words.iter().map(capitalized).collect(),
-            Self::Upper => words.iter().map(|word| word.to_ascii_uppercase()).collect::<Vec<_>>().join("_"),
+            Self::Upper => words.iter().map(|word| word.to_uppercase()).collect::<Vec<_>>().join("_"),
         };
         (converted != core && self.accepts(&converted)).then_some(converted)
     }
@@ -67,25 +68,18 @@ impl Style {
 fn sure_words(core: &str) -> Option<Vec<String>> {
     if core.contains('_') {
         let parts: Vec<&str> = core.split('_').collect();
-        let lower = |part: &&str| part.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit());
-        let upper = |part: &&str| part.chars().all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit());
+        let lower = |part: &&str| part.chars().all(|letter| letter.is_lowercase() || letter.is_numeric());
+        let upper = |part: &&str| part.chars().all(|letter| letter.is_uppercase() || letter.is_numeric());
         let same_case = parts.iter().all(lower) || parts.iter().all(upper);
         if !same_case || parts.iter().any(|part| part.is_empty()) {
             return None;
         }
-        return Some(parts.iter().map(|part| part.to_ascii_lowercase()).collect());
+        return Some(parts.iter().map(|part| part.to_lowercase()).collect());
     }
-    if !core.starts_with(|first: char| first.is_ascii_alphabetic())
-        || !core.chars().all(|letter| letter.is_ascii_alphanumeric())
-    {
+    if !core.starts_with(|first: char| first.is_alphabetic()) || !core.chars().all(char::is_alphanumeric) {
         return None;
     }
-    Some(
-        tokens(core)
-            .into_iter()
-            .map(|(start, end)| core.get(start..end).unwrap_or_default().to_ascii_lowercase())
-            .collect(),
-    )
+    Some(tokens(core).into_iter().map(|(start, end)| core.get(start..end).unwrap_or_default().to_lowercase()).collect())
 }
 
 /// Byte ranges of the words of `name`: cut at `_`, before a capital that follows a lower-case letter
@@ -96,7 +90,7 @@ pub(crate) fn tokens(name: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut start: Option<usize> = None;
     for (position, &(offset, letter)) in characters.iter().enumerate() {
-        if letter == '_' || !letter.is_ascii_alphanumeric() {
+        if letter == '_' || !letter.is_alphanumeric() {
             if let Some(from) = start.take() {
                 found.push((from, offset));
             }
@@ -105,11 +99,9 @@ pub(crate) fn tokens(name: &str) -> Vec<(usize, usize)> {
         let previous = position.checked_sub(1).and_then(|before| characters.get(before)).map(|&(_, kept)| kept);
         let next = characters.get(position + 1).map(|&(_, kept)| kept);
         let boundary = previous.is_some_and(|before| {
-            (letter.is_ascii_uppercase() && (before.is_ascii_lowercase() || before.is_ascii_digit()))
-                || (letter.is_ascii_uppercase()
-                    && before.is_ascii_uppercase()
-                    && next.is_some_and(|after| after.is_ascii_lowercase()))
-                || (letter.is_ascii_digit() != before.is_ascii_digit() && before != '_')
+            (letter.is_uppercase() && (before.is_lowercase() || before.is_numeric()))
+                || (letter.is_uppercase() && before.is_uppercase() && next.is_some_and(char::is_lowercase))
+                || (letter.is_numeric() != before.is_numeric() && before != '_')
         });
         if boundary && let Some(from) = start.replace(offset) {
             found.push((from, offset));
@@ -137,7 +129,7 @@ pub(crate) fn segments(name: &str) -> Vec<(usize, &str)> {
 
 /// A segment that names something: it starts with a letter or an underscore (not `3` of `tw.3`).
 pub(crate) fn is_identifier(segment: &str) -> bool {
-    segment.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+    segment.starts_with(|first: char| first.is_alphabetic() || first == '_')
 }
 
 /// A name judged faulty, with the name to use instead when the conversion is sure.
@@ -173,7 +165,11 @@ impl DeclaredNames {
         let mut findings = Vec::new();
         for (number, line) in numbered_lines(&read) {
             let code = code_of(line, self.comment.as_deref());
-            for name in self.declaration.captures_iter(code).filter_map(|found| found.get(1)).map(|name| name.as_str())
+            for name in self
+                .declaration
+                .captures_iter(code)
+                .filter_map(|found| found.iter().skip(1).flatten().next())
+                .map(|name| name.as_str())
             {
                 if let Some(found) = fault(name) {
                     findings.push(LineFinding::new(number, message_of(&self.message, name, found.proposed.as_deref())));

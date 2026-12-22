@@ -46,12 +46,12 @@ options = { max_depth = 3 }
 [rules.duplicate-function]
 kind = "duplicate"
 files = ["**/*.luau"]
-options = { pattern = '^local function ([A-Za-z_][A-Za-z0-9_]*)', comment = "--", message = "local function defined in several files: share it" }
+options = { pattern = '^(?:local|const) (?:function )?([A-Za-z_][A-Za-z0-9_]*)(?:\s*[(<]|\s*=\s*function\b)', comment = "--", message = "local function defined in several files: share it" }
 
 [rules.duplicate-component]
 kind = "duplicate"
 files = ["**/*.plm"]
-options = { pattern = '^\s*component ([A-Za-z_][A-Za-z0-9_]*)', comment = "//", message = "component defined in several files: share it" }
+options = { pattern = '^\s*component ([\p{L}_][\p{L}\p{M}\p{N}_]*)', comment = "//", message = "component defined in several files: share it" }
 
 [rules.copied-instruction]
 kind = "duplicate"
@@ -96,4 +96,4 @@ options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(le
 kind = "header-comment"
 report = true
 files = ["**/*.luau"]
-options = { declaration = '^\s*(?:local\s+)?function\s', comment = '^\s*--', skip = '^\s*$', message = "function without a comment above it" }
+options = { declaration = '^\s*(?:(?:(?:local|const)\s+)?function\s|(?:(?:local|const)\s+[A-Za-z_]\w*|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*=\s*function\b)', comment = '^\s*--', skip = '^\s*$', message = "function without a comment above it" }

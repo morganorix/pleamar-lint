@@ -43,6 +43,31 @@ pub fn is_block_comment(piece: &str) -> bool {
     piece.strip_prefix("--").and_then(long_bracket_length).is_some()
 }
 
+/// Whether `word`, followed by `next`, is the `const` of a declaration, which is read like `local`.
+#[must_use]
+pub fn declares_constant(word: &str, next: &str) -> bool {
+    word == "const" && next.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
+}
+
+/// `text` with its block comments written as line comments, so that each of their lines is read as one.
+#[must_use]
+pub fn with_line_comments(text: &str) -> String {
+    let mut code = String::with_capacity(text.len());
+    for (kind, piece) in pieces(text) {
+        if kind != Piece::Comment || !is_block_comment(piece) {
+            code.push_str(piece);
+            continue;
+        }
+        let opened = piece.trim_start_matches('-').trim_start_matches('[').trim_start_matches('=');
+        let body = opened.strip_prefix('[').unwrap_or(opened);
+        let closed = body.strip_suffix(']').map(|rest| rest.trim_end_matches('='));
+        let body = closed.and_then(|rest| rest.strip_suffix(']')).unwrap_or(body);
+        code.push_str("-- ");
+        code.push_str(&body.replace('\n', "\n-- "));
+    }
+    code
+}
+
 /// Adds to `code` as many spaces as `piece` has letters, its line ends kept.
 fn push_spaces(code: &mut String, piece: &str) {
     code.extend(piece.chars().map(|letter| if letter == '\n' { '\n' } else { ' ' }));

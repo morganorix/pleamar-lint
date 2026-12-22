@@ -59,7 +59,7 @@ impl Occurrences {
 
 /// Whether `text` writes `name` between two characters that cannot be part of a name.
 fn holds_whole(text: &str, name: &str) -> bool {
-    let part_of_name = |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == '.';
+    let part_of_name = |letter: char| letter.is_alphanumeric() || letter == '_' || letter == '.';
     text.match_indices(name).any(|(start, _)| {
         let before = text.get(..start).and_then(|head| head.chars().next_back());
         let after = text.get(start + name.len()..).and_then(|tail| tail.chars().next());

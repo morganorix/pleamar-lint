@@ -19,7 +19,7 @@ pub const NAME: &str = "body-shape-property";
 const SHAPES: &[&str] = &["ellipse", "box", "arc", "line", "path"];
 
 /// A brace, the end of a statement, or a word with the colon that makes it a property.
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[{};]|([A-Za-z_][A-Za-z0-9_]*)(\s*:)?|[^\s{};]"));
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[{};]|([\p{L}_][\p{L}\p{M}\p{N}_]*)(\s*:)?|[^\s{};]"));
 
 /// Options of `body-shape-property`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -77,7 +77,7 @@ impl Rule for BodyShapeProperty {
                     ";" => statement = None,
                     _ if fresh || statement.is_none() => {
                         let word = token.get(1).map_or("", |found| found.as_str());
-                        if token.get(2).is_some() && self.ignores(word) && in_body_shape(&blocks) {
+                        if token.get(2).is_some() && self.ignores(word) && in_body_shape(&blocks, word) {
                             findings.push(LineFinding::new(
                                 number,
                                 format!("`{word}` has no effect on a shape inside a `body`: put it on the `body`, or move the shape"),
@@ -95,8 +95,10 @@ impl Rule for BodyShapeProperty {
 }
 
 /// Whether the innermost of the open `blocks` is a shape directly inside a `body`.
-fn in_body_shape(blocks: &[String]) -> bool {
-    matches!(blocks, [.., outer, shape] if outer == "body" && SHAPES.contains(&shape.as_str()))
+fn in_body_shape(blocks: &[String], word: &str) -> bool {
+    // A `figure` in a `body` is a shape of it too: the engine does not read its `opacity`.
+    let is_shape = |shape: &str| SHAPES.contains(&shape) || (shape == "figure" && word == "opacity");
+    matches!(blocks, [.., outer, shape] if outer == "body" && is_shape(shape))
 }
 
 #[cfg(test)]

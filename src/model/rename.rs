@@ -110,11 +110,11 @@ pub fn rename(map: &RenameMap, files: &[(String, String)]) -> Renaming {
 }
 
 fn starts_name(letter: char) -> bool {
-    letter.is_ascii_alphabetic() || letter == '_'
+    letter.is_alphabetic() || letter == '_'
 }
 
 fn continues_name(letter: char) -> bool {
-    letter.is_ascii_alphanumeric() || letter == '_'
+    letter.is_alphanumeric() || letter == '_'
 }
 
 fn is_name(word: &str) -> bool {

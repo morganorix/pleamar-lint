@@ -1,7 +1,7 @@
 //! The words of a Luau file, for the rules that look for the names it gives to the scene: which
 //! calls name what, which names are bound, and which are constants.
 
-use crate::core::luau::{Piece, pieces};
+use crate::core::luau::{Piece, declares_constant, pieces};
 use crate::core::path::extension;
 use crate::model::rule::Source;
 use crate::model::rules::luau_blocks::Blocks;
@@ -75,6 +75,14 @@ fn words(text: &str) -> Vec<Word<'_>> {
         line += piece.matches('\n').count();
     }
     read_code(text.get(start..end).unwrap_or_default(), start, &mut line, &mut found);
+    for index in 1..found.len() {
+        let next = found.get(index).map_or("", |word| word.text);
+        if let Some(constant) = found.get_mut(index - 1)
+            && declares_constant(constant.text, next)
+        {
+            constant.text = "local";
+        }
+    }
     found
 }
 

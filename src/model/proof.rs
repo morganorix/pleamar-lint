@@ -113,7 +113,7 @@ pub fn admitted_names(text: &str) -> BTreeSet<(String, String)> {
 /// A line of code: its number and its words.
 type Line<'text> = (usize, Vec<&'text str>);
 
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[A-Za-z_]\w*|\d[\w.]*|\S"));
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[\p{L}_]\w*|\d[\w.]*|\S"));
 static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| compiled(r"pleamar-lint: *allow [\w-]+"));
 static TRAILING: LazyLock<Regex> = LazyLock::new(|| compiled(r#"\s+# [^"'`]*$"#));
 
@@ -175,7 +175,7 @@ fn worded(lines: &[(usize, String)]) -> Vec<Line<'_>> {
 }
 
 fn is_word_name(token: &str) -> bool {
-    token.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
+    token.starts_with(|letter: char| letter.is_alphabetic() || letter == '_')
 }
 
 /// `new name -> old name -> (line before, line after)` of each name of the unchanged lines.

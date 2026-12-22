@@ -22,6 +22,7 @@ pub mod unsent_event;
 pub mod whitespace;
 
 mod identifier;
+mod language;
 mod links;
 mod luau_blocks;
 mod luau_code;
@@ -82,6 +83,12 @@ impl Configuration {
 #[must_use]
 pub fn read_naming_message(message: &str) -> Option<(String, Option<String>)> {
     identifier::read_message(message)
+}
+
+/// Every word of the scene language that the rules know.
+#[must_use]
+pub fn vocabulary() -> BTreeSet<&'static str> {
+    [language::SCENE_WORDS, language::CURSORS, language::UNITS].concat().into_iter().collect()
 }
 
 /// A kind of rule: its name (the `kind` setting) and how to build it.
@@ -174,22 +181,27 @@ pub(crate) fn code_of<'line>(line: &'line str, comment: Option<&str>) -> &'line 
 pub(crate) fn split_comment<'line>(line: &'line str, comment: &str) -> Option<(&'line str, &'line str)> {
     line.match_indices(comment).find_map(|(start, _)| {
         let (code, rest) = line.split_at_checked(start)?;
-        (!ends_inside_text(code)).then(|| (code, rest.strip_prefix(comment).unwrap_or(rest)))
+        (!ends_inside_text(code, comment)).then(|| (code, rest.strip_prefix(comment).unwrap_or(rest)))
     })
 }
 
-/// Whether a text opened in `code` by a double quote is still open at its end.
-fn ends_inside_text(code: &str) -> bool {
-    let (mut inside, mut escaped) = (false, false);
+/// Whether a text opened in `code` is still open at its end: between double quotes, and in Luau and
+/// shell (their `comment` says which) between apostrophes or backquotes too.
+fn ends_inside_text(code: &str, comment: &str) -> bool {
+    let (is_shell, is_luau) = (comment == "#", comment == LUAU_COMMENT);
+    let (mut open, mut escaped) = (None, false);
     for letter in code.chars() {
         match letter {
             _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '"' => inside = !inside,
+            // Between apostrophes, the shell has no escape.
+            '\\' if !(is_shell && open == Some('\'')) => escaped = true,
+            _ if open == Some(letter) => open = None,
+            '"' if open.is_none() => open = Some(letter),
+            '\'' | '`' if open.is_none() && (is_shell || is_luau) => open = Some(letter),
             _ => {}
         }
     }
-    inside
+    open.is_some()
 }
 
 /// A rule turned on by the configuration, with the files it reads.

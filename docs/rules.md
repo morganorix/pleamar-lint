@@ -48,8 +48,9 @@ echo end
 ## literal-outside-let
 
 **Purpose** (`.plm`): sizes and values live in named `let` constants. A number outside the allowed values, or any
-percentage, is a finding unless the line starts with `let` or `spring`. Durations (`250ms`) are allowed anywhere;
-quoted text and `//` comments are ignored. A number glued to a letter, a digit, `_`, `.` or (before it) `#` is not
+percentage, is a finding unless the line starts with `let` or `spring`. Durations (`250ms`, `2s`) are allowed
+anywhere; a number with `px` or `deg` is allowed when the number alone is (`0px` with `0`); `.7` is read as `0.7` is
+written, without its `0`. Quoted text and `//` comments are ignored. A number glued to a letter, a digit, `_`, `.` or (before it) `#` is not
 a number (`w2`, `1.2.3`, `#202020`).
 
 **Options:** `allowed`: numbers allowed anywhere, written as in the source (default: none).
@@ -282,7 +283,8 @@ Correct: the function in one shared module, required by both.
 `allowed`. When the conversion is sure (`snake_case` to `camelCase`, for example), the message carries the proposed
 name; otherwise the name is only reported.
 
-**Options:** `declaration` (required: a regex with one group on the name), `style` (required: one of `camelCase`,
+**Options:** `declaration` (required: a regex with one group on the name; with several alternatives, one group each,
+and the group that matched is the name), `style` (required: one of `camelCase`,
 `PascalCase`, `UPPER_CASE`, or a list of them), `message` (required), `prefixes` (words the name may start with,
 followed by at least one more word, such as `is` or `has`), `allowed` (names left alone), `comment`.
 ```toml
@@ -327,7 +329,8 @@ let buttonRow = 4
 ## similar-code
 
 **Purpose:** two blocks of lines that are the same once names and values are erased: a block copied, then its names
-changed. The words of the language and the names of fields stay (else all code would look alike); every other name
+changed. The words of the language (`box`, `ellipse`, `row`, `zone`, `fact`, `rule`... in `.plm`) and the names of
+fields (so a name written right after `:` too) stay (else all code would look alike); every other name
 reads as `I`, a number or a color as `N`, a text as `S`. A block is a finding on its first line, with the other place
 (`same shape as src/A.luau:12-27`); of blocks that overlap, only the longest is told, never its pieces. A block in
 which more than half of the lines repeat a shape already seen in it is a list (constants, `on press` handlers): it is
@@ -359,7 +362,7 @@ Correct: the block in one shared function. Exception: `-- pleamar-lint: allow si
 
 **Purpose:** a comment that is not in English. The rule tells two degrees apart.
 
-**Fault** (sure), line by line, on a comment alone on its line or after code:
+**Fault** (sure), line by line, on a comment alone on its line, after code, or in a Luau block comment (`--[[ ]]`):
 - two different words that only another language uses (function words of French, Spanish and German: `les`, `pour`,
   `der`, `ist`...), or
 - letters mostly outside the Latin script (Cyrillic, Japanese, Arabic, Greek...), two at least: `2π` alone is a
@@ -414,7 +417,7 @@ In Luau (`comment = "--"`), the strings are not read, whatever their form (`"...
 ## body-shape-property
 
 **Purpose:** in `.plm`, a property that the engine accepts and ignores on a shape inside a `body`: `opacity`, and
-`show` before pleamar 0.9.0-exp.12. The shape is drawn all the same. A default of every project: it is a trap of
+`show` before pleamar 0.9.0-exp.12. A `figure` in a `body` has its `opacity` ignored too. The shape is drawn all the same. A default of every project: it is a trap of
 the language, not a convention.
 
 **Options:** `show_is_ignored` (default `false`): `true` when `pleamar --version` is older than 0.9.0-exp.12.
@@ -465,6 +468,7 @@ of the component hides it only below its declaration (and in `size:`), a default
 caller, and a `library … strict` protects nothing.
 
 In both orders:
+- a word of the language is no read (`fit: cover`, `role: button`); `let t = mix(1, 9, 0.5)` is a number;
 - what is given to `children` is read with the names of who wrote it;
 - a part (`include`) is read with the names of the place that includes it;
 - a number does not capture the read of a colour or of a text, nor the reverse (a text captures a number only when it is

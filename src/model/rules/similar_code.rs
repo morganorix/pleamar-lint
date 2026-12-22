@@ -11,8 +11,10 @@
 //! shape already seen in it is a list (constants, handlers): data, not a copy. Each block is a
 //! finding on its first line; of blocks that overlap, only the longest is kept, never its pieces.
 
+use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
+use crate::model::rules::language::SCENE_WORDS;
 use crate::model::rules::{code_of, compiled, optional_comment, readable};
 use regex::Regex;
 use serde::Deserialize;
@@ -32,6 +34,7 @@ const KEYWORDS: &[&str] = &[
     "break",
     "case",
     "component",
+    "const",
     "continue",
     "do",
     "done",
@@ -72,7 +75,7 @@ const KEYWORDS: &[&str] = &[
 /// One piece of a line: a text, a color or a number, a word, a two-character operator or any other mark.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     compiled(
-        r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|#[0-9A-Fa-f]{3,8}\b|[0-9][0-9A-Za-z_.]*|[A-Za-z_][A-Za-z0-9_]*|==|~=|!=|<=|>=|\.\.|->|&&|\|\||\S"#,
+        r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|#[0-9A-Fa-f]{3,8}\b|[0-9][0-9A-Za-z_.]*|[\p{L}_][\p{L}\p{M}\p{N}_]*|==|~=|!=|<=|>=|\.\.|->|&&|\|\||\S"#,
     )
 });
 
@@ -119,7 +122,7 @@ struct Block {
 /// The shape of a line (names and values erased), its number of tokens and whether it ends a table
 /// entry or opens a table (`{` or `,`), so that a field name that starts the next line is kept.
 /// `in_table` tells that the line before ended so.
-fn shape_of(code: &str, in_table: bool) -> (String, usize, bool) {
+fn shape_of(code: &str, in_table: bool, is_scene: bool) -> (String, usize, bool) {
     let tokens: Vec<&str> = TOKEN.find_iter(code).map(|found| found.as_str()).collect();
     let mut shape = String::new();
     for (index, token) in tokens.iter().enumerate() {
@@ -133,12 +136,16 @@ fn shape_of(code: &str, in_table: bool) -> (String, usize, bool) {
             shape.push('S');
         } else if first.is_ascii_digit() || (first == '#' && token.len() > 1) {
             shape.push('N');
-        } else if first.is_ascii_alphabetic() || first == '_' {
+        } else if first.is_alphabetic() || first == '_' {
             let field = matches!(before, Some("." | ":"))
                 || (index == 0 && in_table && after == Some("="))
                 || (index == 0 && after == Some(":"))
                 || (matches!(before, Some("{" | ",")) && after == Some("="));
-            shape.push_str(if field || KEYWORDS.contains(token) { token } else { "I" });
+            shape.push_str(if field || KEYWORDS.contains(token) || (is_scene && SCENE_WORDS.contains(token)) {
+                token
+            } else {
+                "I"
+            });
         } else {
             shape.push_str(token);
         }
@@ -162,8 +169,9 @@ impl SimilarCode {
         for (file, source) in files.iter().enumerate() {
             let begin = codes.len();
             let mut in_table = false;
+            let is_scene = extension(source.path) == Some("plm");
             for (number, line) in numbered_lines(&readable(source.text, self.comment.as_deref())) {
-                let (shape, tokens, opens_table) = shape_of(code_of(line, self.comment.as_deref()), in_table);
+                let (shape, tokens, opens_table) = shape_of(code_of(line, self.comment.as_deref()), in_table, is_scene);
                 if tokens == 0 {
                     continue;
                 }

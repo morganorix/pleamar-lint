@@ -1,9 +1,9 @@
 //! Words of a source text: identifiers, whatever their case.
 
-/// Every identifier (`[A-Za-z_][A-Za-z0-9_]*`) of `text`.
+/// Every identifier (letters of any alphabet, digits and `_`) of `text`.
 pub fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-        .filter(|word| word.starts_with(|first: char| !first.is_ascii_digit()))
+    text.split(|character: char| !(character.is_alphanumeric() || character == '_'))
+        .filter(|word| word.starts_with(|first: char| !first.is_numeric()))
 }
 
 #[cfg(test)]

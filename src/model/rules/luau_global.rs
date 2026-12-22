@@ -74,7 +74,10 @@ impl Rule for LuauGlobal {
 
 /// The names that `line` declares local to the file (`local a, b: number = 1, 2`, `local function run()`).
 fn declared_locals(line: &str) -> Vec<&str> {
-    let Some(declared) = line.strip_prefix("local ").map(str::trim_start) else { return Vec::new() };
+    let Some(declared) = line.strip_prefix("local ").or_else(|| line.strip_prefix("const ")).map(str::trim_start)
+    else {
+        return Vec::new();
+    };
     let declared = declared.strip_prefix("function ").unwrap_or(declared);
     let mut names = Vec::new();
     let mut depth = 0_usize;

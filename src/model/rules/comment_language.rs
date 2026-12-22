@@ -13,7 +13,7 @@
 //! Options: `comment` (required: the token that starts a comment), `words` (more words that
 //! betray another language, added to the short list of the program) and `message` (of the sure fault).
 
-use crate::core::luau::without_strings;
+use crate::core::luau::{with_line_comments, without_strings};
 use crate::model::exception::MARKER;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
@@ -113,7 +113,7 @@ impl Rule for CommentLanguage {
 
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let luau = self.comment == LUAU_COMMENT;
-        let read = if luau { Cow::Owned(without_strings(text)) } else { Cow::Borrowed(text) };
+        let read = if luau { Cow::Owned(without_strings(&with_line_comments(text))) } else { Cow::Borrowed(text) };
         let mut findings = Vec::new();
         // The comment lines that follow each other, and the number of the first one.
         let mut block: Vec<&str> = Vec::new();

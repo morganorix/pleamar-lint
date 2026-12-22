@@ -11,7 +11,7 @@ const LONGEST_CHAIN: usize = 16;
 type Inherited<'scenes> = BTreeMap<Body, BTreeMap<&'scenes str, BTreeSet<&'scenes Binder>>>;
 
 /// How the files of the rule are joined.
-pub(super) struct Links<'files> {
+pub(in crate::model::rules) struct Links<'files> {
     files: &'files [Source<'files>],
     numbers: BTreeMap<&'files str, usize>,
 }
@@ -47,13 +47,13 @@ fn joined(from: &str, path: &str) -> Option<String> {
 }
 
 impl<'files> Links<'files> {
-    pub(super) fn new(files: &'files [Source<'files>]) -> Self {
+    pub(in crate::model::rules) fn new(files: &'files [Source<'files>]) -> Self {
         Self { files, numbers: files.iter().enumerate().map(|(number, source)| (source.path, number)).collect() }
     }
 
     /// The files that `path`, written in the file `from`, means: none when they are not given to
     /// the rule. An installed library (`lib:name/file`) is found when the project carries it.
-    fn found(&self, from: usize, path: &str) -> Vec<usize> {
+    pub(in crate::model::rules) fn found(&self, from: usize, path: &str) -> Vec<usize> {
         if let Some(installed) = path.strip_prefix("lib:") {
             let ending = format!("{installed}.plm");
             let is_it = |path: &str| {

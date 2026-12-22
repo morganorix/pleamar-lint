@@ -19,6 +19,18 @@ files = ["**/*.plm"]
 files = ["**/*.sh"]               # add the scripts without the extension, such as "bin/*"
 options = { severity = "info" }   # `info` includes the unquoted variables (`rm -r $dir`)
 
+# Faults `pleamar --check` lets through: an event listened to but never sent, a name written but not declared.
+# Give both rules all the `.plm` files of the project.
+[rules.unsent-event]
+files = ["**/*.plm", "**/*.luau"]
+exclude = ["tests/**"]
+# options = { listeners = ["on", "bind"] }   # your functions that listen to an event
+
+[rules.undeclared-write]
+files = ["**/*.plm", "**/*.luau"]
+exclude = ["tests/**"]
+# options = { setters = ["setFact", "setText"] }   # your functions whose first argument is the written name
+
 # Short functions, few blocks inside one another. Tests are left out: they lay out their cases.
 [rules.function-length]
 files = ["**/*.luau"]

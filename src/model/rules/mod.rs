@@ -17,9 +17,13 @@ pub mod nesting_depth;
 pub mod same_value;
 pub mod shell_check;
 pub mod similar_code;
+pub mod undeclared_write;
+pub mod unsent_event;
 pub mod whitespace;
 
 mod identifier;
+mod luau_code;
+mod scene_names;
 
 use crate::core::luau::without_long_texts;
 use crate::core::pattern::Pattern;
@@ -53,6 +57,8 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
+    (undeclared_write::NAME, ConfiguredRule::load::<undeclared_write::UndeclaredWrite>),
+    (unsent_event::NAME, ConfiguredRule::load::<unsent_event::UnsentEvent>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
 ];
 
@@ -102,6 +108,15 @@ impl Configuration {
 /// The `message` option of a rule, refused when empty.
 pub(crate) fn required_message(message: String) -> Result<String, String> {
     if message.is_empty() { Err("option `message` is missing".to_owned()) } else { Ok(message) }
+}
+
+/// The function names of the option `name`, an empty one refused.
+pub(crate) fn function_names(names: Vec<String>, name: &str) -> Result<BTreeSet<String>, String> {
+    if names.iter().any(String::is_empty) {
+        Err(format!("option `{name}` holds an empty function name"))
+    } else {
+        Ok(names.into_iter().collect())
+    }
 }
 
 /// The `comment` option of a rule, refused when empty: an empty token would cut every line at

@@ -443,6 +443,70 @@ component SunArc(t: number) { Press() }
 ```
 Exception: `// pleamar-lint: allow captured-name -- the caller's value is meant` on the line of the read.
 
+## unsent-event
+
+**Purpose:** the logic listens to an event that the scene never sends to it. `on("x", …)` is only called when the
+scene declares `event x ->`; with `event x`, `pleamar --check` says nothing and the function never runs. A finding is
+a listener, on its Luau line, whose name is declared `event x` without `->` in a scene file and with `->` in none. A
+name declared nowhere is left alone: the engine has events of its own (`key_down`, `frame`…).
+**Options:** `listeners`, the names of the functions and methods that listen (default `["on"]`: `on(…)`, `a.on(…)`,
+`a:on(…)`). An empty list or an empty name is an error.
+
+Give the rule all the `.plm` and `.luau` files of the project. The name is a literal (`on("x", f)`, `on "x"`) or a
+constant of the file (`local X = "x"`, never reassigned).
+
+Limits: a name that is built, or that comes from another module, is not read. The events of all the scene files are
+read together: one `event x ->` anywhere makes every listener of `x` silent.
+```toml
+[rules.unsent-event]
+files = ["**/*.plm", "**/*.luau"]
+options = { listeners = ["on", "bind"] }
+```
+Faulty (`event toggle` in the scene):
+```
+on("toggle", function() mute() end)
+```
+Correct: `event toggle ->` in the scene, with the same line.
+Exception: `-- pleamar-lint: allow unsent-event -- emitted by a plugin` on the line of the listener.
+
+## undeclared-write
+
+**Purpose:** the logic writes a name that no scene file declares. `pleamar --check` says nothing and the write fails
+only when the line runs. A finding is `text.x = …`, `fact.x = …`, `model.x = …`, `fact["x"] = …` (also `+=`, `..=`
+and the other compound assignments) when no `.plm` declares `x` with `fact`, `model`, `prop`, `pages` or `text x =`.
+One finding per name and per file, on its first write. A read or a comparison is not a write.
+**Options:** `setters`, the functions and methods of the project whose first argument is the written name, such as
+`setFact` (empty by default). An empty name is an error.
+
+Give the rule all the `.plm` and `.luau` files of the project. The name is a literal or a constant of the file
+(`local X = "x"`, never reassigned). Names of a library are read plain, as `Library.name` and as `Surname.name`
+(`import … as Surname`). A name made in a `repeat` (`fact ws.$i.there`) stands for every name it can make.
+
+The rule is silent when in doubt:
+- the name is built (`"x" .. n`), or held by anything other than a constant of the file;
+- the file defines `text`, `fact` or `model` itself (local, parameter, loop variable): none of its `text.x` count;
+- an `include` leads to a file that is not read; or the name is `Library.x` and the library may be in a file that is
+  not read (`import`, the library `ui` of the engine);
+- the engine makes the name itself: `screen.width`, `pointer.x`, `locale`, `list.pinned`, `items.count`…, and the
+  names under a `service`, `windows`, `mount` or `share`.
+
+Limits: the names of all the scene files are read together, so a name declared by another scene is accepted. A
+`repeat` name that is only a hole (`fact $name`) accepts any name without a dot.
+```toml
+[rules.undeclared-write]
+files = ["**/*.plm", "**/*.luau"]
+options = { setters = ["setFact", "setText"] }
+```
+Faulty (the scene declares `fact isOpen`):
+```
+fact.isOpne = true
+```
+Correct:
+```
+fact.isOpen = true
+```
+Exception: `-- pleamar-lint: allow undeclared-write -- made by a plugin` on the line of the write.
+
 ## Report mode
 
 Any rule may set `report = true` ([config.md](config.md)). Its findings never change the exit code and are not

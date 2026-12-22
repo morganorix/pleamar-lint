@@ -1031,3 +1031,184 @@ fn block_rule_options_are_checked() {
         }
     }
 }
+
+/// Lines of the findings of the rule `name`, set by `settings`, on the scene and the logic.
+fn scene_lines(name: &str, settings: &str, scene: &str, logic: &str) -> Vec<usize> {
+    let found = found_in(name, settings, &[("a.plm", scene), ("a.luau", logic)]);
+    found.into_iter().map(|(_, line)| line).collect()
+}
+
+/// The configuration error of the rule `name` set by `settings`.
+fn refused(name: &str, settings: &str) -> String {
+    let text = format!("[rules.{name}]\nfiles = [\"**\"]\n{settings}");
+    Configuration::parse(&text).err().unwrap().message
+}
+
+fn unsent(scene: &str, logic: &str) -> Vec<usize> {
+    scene_lines("unsent-event", "", scene, logic)
+}
+
+#[test]
+fn unsent_event_listened_without_an_arrow_is_found_at_each_listener() {
+    let logic = "on(\"toggle\", f)\nbar.on('toggle', f)\nbar:on([[toggle]], f)\n";
+    assert_eq!(unsent("event toggle // comes from outside\n", logic), [1, 2, 3]);
+    assert_eq!(unsent("event a(x, y)\n", "on(\"a\", f)\n"), [1]);
+    assert_eq!(unsent("event toggle\n", "local NAME = \"toggle\"\non(NAME, f)\n"), [2]);
+}
+
+#[test]
+fn unsent_event_declared_with_an_arrow_somewhere_is_silent() {
+    assert_eq!(unsent("event go ->\nevent step(x) ->\nevent last ->\n", "on(\"go\", f)\non(\"step\", f)\n"), []);
+    let files = [("a.plm", "event x\n"), ("b.plm", "event x -> // out\n"), ("a.luau", "on(\"x\", f)\n")];
+    assert_eq!(found_in("unsent-event", "", &files), []);
+}
+
+#[test]
+fn unsent_event_declared_nowhere_built_or_not_code_is_silent() {
+    let scene = "event x\n// event y\ntext note = \"; event y\"\n";
+    let logic = "on(\"key_down\", f)\non(\"y\", f)\n-- on(\"x\", f)\ns = 'on(\"x\", f)'\non(\"x\" .. k, f)\n\
+                 turn_on(\"x\")\nbind(\"x\", f)\n";
+    assert_eq!(unsent(scene, logic), []);
+}
+
+#[test]
+fn unsent_event_listeners_are_chosen_by_the_option() {
+    let settings = "options = { listeners = [\"on\", \"bind\"] }";
+    let logic = "self:bind(\"x\", f)\non(\"x\", f)\n";
+    assert_eq!(scene_lines("unsent-event", settings, "event x\n", logic), [1, 2]);
+    assert_eq!(scene_lines("unsent-event", "options = { listeners = [\"bind\"] }", "event x\n", logic), [1]);
+}
+
+#[test]
+fn unsent_event_exception_is_silent() {
+    assert_eq!(unsent("event x\n", "on(\"x\", f) -- pleamar-lint: allow unsent-event -- sent by a tool\n"), []);
+}
+
+#[test]
+fn unsent_event_and_undeclared_write_options_are_checked() {
+    for (rule, option) in [("unsent-event", "listeners"), ("undeclared-write", "setters")] {
+        assert!(refused(rule, &format!("options = {{ {option} = [\"\"] }}")).contains(option));
+        assert!(refused(rule, "options = { other = 1 }").contains("other"));
+    }
+    assert!(refused("unsent-event", "options = { listeners = [] }").contains("listeners"));
+}
+
+const SCENE: &str = "fact open = false\nfact count: number = 0; text title = \"\"\nmodel rows: 4 {\n text label\n}\n\
+                     prop size = 1\ntext toast.ago = \"now\"\n";
+
+fn writes(logic: &str) -> Vec<usize> {
+    scene_lines("undeclared-write", "", SCENE, logic)
+}
+
+#[test]
+fn undeclared_write_every_form_is_found() {
+    let logic = "text.a = \"\"\nfact[\"b\"] = 1\nmodel.c = {}\nfact.d += 1\ntext.e ..= \"x\"\n\
+                 fact.f, fact.g = 1, 2\nif x then fact['h'] //= 2 end\ntext[\"toast.agoo\"] = \"\"\n\
+                 local t = { run = function() fact.i = 1 end }\n";
+    assert_eq!(writes(logic), [1, 2, 3, 4, 5, 6, 6, 7, 8, 9]);
+}
+
+#[test]
+fn undeclared_write_is_told_once_by_name_and_file() {
+    assert_eq!(writes("print(1)\nfact.a = 1\nfact.a = 2\ntext.a = \"\"\n"), [2]);
+    let files = [("a.plm", SCENE), ("a.luau", "fact.a = 1\n"), ("b.luau", "\nfact.a = 1\n")];
+    let found = found_in("undeclared-write", "", &files);
+    assert_eq!(found, [("a.luau".to_owned(), 1), ("b.luau".to_owned(), 2)]);
+}
+
+#[test]
+fn undeclared_write_declared_names_reads_and_texts_are_silent() {
+    let logic = "fact.open = true\nfact.count += 1\ntext.title = \"\"\nmodel.rows = {}\nfact.size = 2\n\
+                 text[\"toast.ago\"] = \"\"\nif fact.a == 1 then end\nlocal x = fact.b\nprint(text.c, model.d)\n\
+                 -- fact.e = 1\ns = \"fact.f = 1\"\ns = [[\nfact.g = 1\n]]\nlocal y = { fact.h, z = 1 }\n\
+                 call(fact.i, k)\nhost.fact.j = 1\nmodel.rows[1].k = 2\nfact.l.m = 1\n";
+    assert_eq!(writes(logic), []);
+}
+
+#[test]
+fn undeclared_write_constant_of_the_file_is_read_as_the_name() {
+    assert_eq!(writes("local X = \"a\"\nfact[X] = 1\n"), [2]);
+    assert_eq!(writes("local X: string = 'a'\nlocal t = { X = 2 }\nfact[X] = 1\n"), [3]);
+    assert_eq!(writes("local X = \"open\"\nfact[X] = true\n"), []);
+}
+
+#[test]
+fn undeclared_write_any_doubt_is_silent() {
+    for logic in [
+        "local X = \"a\"\nX = \"open\"\nfact[X] = 1\n",
+        "local X = \"a\"\nlocal function f(X) fact[X] = 1 end\n",
+        "local X = \"a\"\nX, y = 1, 2\nfact[X] = 1\n",
+        "local X = \"a\" .. n\nfact[X] = 1\n",
+        "fact[\"a\" .. n] = 1\nfact[n] = 1\nfact[`a{n}`] = 1\n",
+        "local fact = {}\nfact.a = 1\n",
+        "local b, text = 1, {}\ntext.a = 1\n",
+        "local function f(x: number, model) model.a = 1 end\n",
+        "for _, fact in pairs(t) do fact.a = 1 end\n",
+        "fact = {}\nfact.a = 1\n",
+    ] {
+        assert_eq!(writes(logic), [], "{logic}");
+    }
+    assert_eq!(found_in("undeclared-write", "", &[("a.luau", "fact.a = 1\n")]), []);
+    let files = [("a.plm", "include \"gone.plm\"\nfact b = 1\n"), ("a.luau", "fact.a = 1\n")];
+    assert_eq!(found_in("undeclared-write", "", &files), []);
+}
+
+#[test]
+fn undeclared_write_names_of_libraries() {
+    let library = "library Theme {\n fact scale = 1\n text font\n}\n";
+    let scene = "import \"lib.plm\" as T\nimport \"ui\"\nfact b = 1\n";
+    let logic = "fact[\"Theme.scale\"] = 1\ntext[\"Theme.font\"] = \"\"\nfact[\"T.scale\"] = 1\nfact[\"Ui.a\"] = 1\n\
+                 fact[\"Theme.scal\"] = 1\nfact[\"T.scal\"] = 1\nfact[\"Gone.a\"] = 1\n";
+    let files = [("lib.plm", library), ("a.plm", scene), ("a.luau", logic)];
+    let lines: Vec<usize> = found_in("undeclared-write", "", &files).into_iter().map(|(_, line)| line).collect();
+    assert_eq!(lines, [5, 6, 7]);
+    for scene in ["import \"gone.plm\"\n", "import \"gone.plm\" as Gone\n"] {
+        assert_eq!(scene_lines("undeclared-write", "", scene, "fact[\"Gone.a\"] = 1\n"), [], "{scene}");
+    }
+}
+
+#[test]
+fn undeclared_write_names_the_engine_makes_are_silent() {
+    let scene = "service time as now\nimage cam = stream \"cam\"\nfact b = 1\n";
+    let logic = "fact.locale = \"fr\"\nfact[\"screen.width\"] = 1\nfact[\"screens.count\"] = 1\ntext[\"screen.0.name\"] = \"\"\n\
+                 fact[\"stream.cam.live\"] = true\nfact[\"camera.on\"] = true\nfact[\"list.pinned\"] = true\n\
+                 fact[\"field.mentioning\"] = true\nfact[\"panel.screen.index\"] = 1\nfact[\"now.hour\"] = 1\n";
+    assert_eq!(scene_lines("undeclared-write", "", scene, logic), []);
+    assert_eq!(scene_lines("undeclared-write", "", scene, "fact[\"screen.widht\"] = 1\n"), [1]);
+}
+
+#[test]
+fn undeclared_write_setters_are_those_of_the_option() {
+    let logic = "local X = \"b\"\nsetFact(\"a\", 1)\nself:setFact(X, 1)\nself.setText(\"c\")\n\
+                 self:setFact(\"open\", 1)\nself:setFact(\"d\" .. n, 1)\nself:setFact(name, 1)\n\
+                 local function setFact(name, value) end\n";
+    assert_eq!(writes(logic), []);
+    let settings = "options = { setters = [\"setFact\", \"setText\"] }";
+    assert_eq!(scene_lines("undeclared-write", settings, SCENE, logic), [2, 3, 4]);
+}
+
+#[test]
+fn undeclared_write_exception_is_silent() {
+    assert_eq!(writes("-- pleamar-lint: allow undeclared-write -- made by a plugin\nfact.a = 1\n"), []);
+}
+
+#[test]
+fn undeclared_write_pages_declare_their_fact() {
+    let scene = "fact b = 1\n pages view {\n  page root \"Root\" { }\n  page look \"Look\" { }\n }\n";
+    assert_eq!(scene_lines("undeclared-write", "", scene, "fact.view = \"look\"\nfact.viev = \"look\"\n"), [2]);
+}
+
+#[test]
+fn undeclared_write_names_of_templates_match_what_they_can_make() {
+    let scene = "repeat i in 0..4 {\n fact ws.$i.there = false\n prop smooth.$i = 0\n fact lamp$i = 0\n}\n";
+    let logic = "fact[\"ws.3.there\"] = true\nfact[\"smooth.0\"] = 1\nfact.lamp2 = 1\n\
+                 fact[\"ws.3.busy\"] = true\nfact[\"smoth.0\"] = 1\nfact.lam = 1\n";
+    assert_eq!(scene_lines("undeclared-write", "", scene, logic), [4, 5, 6]);
+}
+
+#[test]
+fn undeclared_write_names_of_models_and_screens_are_silent() {
+    let logic =
+        "fact[\"rows.count\"] = 1\nfact[\"rows.total\"] = 1\nfact[\"screen.0.index\"] = 1\nfact[\"rows.cout\"] = 1\n";
+    assert_eq!(writes(logic), [4]);
+}

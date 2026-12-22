@@ -14,7 +14,7 @@
 //! a type. No option of its own.
 
 mod scenes;
-mod world;
+pub(super) mod world;
 
 use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;

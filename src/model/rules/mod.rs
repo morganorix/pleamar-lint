@@ -23,7 +23,9 @@ pub mod whitespace;
 
 mod identifier;
 mod links;
+mod luau_blocks;
 mod luau_code;
+mod luau_origins;
 mod scene_names;
 
 use crate::core::luau::without_long_texts;

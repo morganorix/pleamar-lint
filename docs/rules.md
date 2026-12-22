@@ -524,10 +524,22 @@ name of a scene is accepted. A name made in a `repeat` (`fact ws.$i.there`) stan
 - the name is built (`"x" .. n`, `` `x{n}` ``, or held by anything other than a constant of the file): one doubt per
   write, citing the expression (`setFact(row.key)`), with the known part of the name and the declared names that match
   it, or that none does;
+- a followed name (see below) that nothing declares, when it is joined or found by the name of a field or of a function:
+  one doubt where the logic holds the name;
 - the name is joined from texts and constants only (`LIST .. ".first"`) and nothing declares it: one doubt per write;
 - an included file or a library that may declare the name is not given to the rule: one doubt per such file, on the
   line of its `include` or `import`, naming it and the written names it may declare. No doubt when there is no name
   to explain.
+
+**Followed names.** When the write does not say the name, the rule looks for all the names it may give:
+- `for _, name in LIST`, `P.ROWS[n].fact`: the elements of a table written in the file, or once as `Class.NAME = { … }`;
+- `channel.fact`: the field `fact` of the tables of the project that have all the fields read from `channel`;
+- a parameter (`function P:flip(key) self:setFact(key, …)`): what each call gives; for a function of `setters`, its calls
+  are already judged.
+
+When all are known, each is judged where the logic holds it: silent if declared, a fault if not (a doubt in the cases
+above). One value that cannot be read, a table changed later (`T[n] = …`, `table.insert`), a field also written as
+`x.fact = …`, a function used without being called: the write stays a doubt.
 
 The rule is silent when:
 - the file defines `text`, `fact` or `model` itself (local, parameter, loop variable): none of its `text.x` count;
@@ -535,7 +547,8 @@ The rule is silent when:
   names under `ui`, a `service`, `windows` or `mount`;
 - there is no scene file at all.
 
-Limits: the names of all the scene files are read together, so a name declared by another scene is accepted. A
+Limits: a table without one of the fields read is not looked at, and neither is a call such as `self[name](…)`.
+The names of all the scene files are read together, so a name declared by another scene is accepted. A
 `repeat` name that is only a hole (`fact $name`) accepts any name without a dot.
 ```toml
 [rules.undeclared-write]

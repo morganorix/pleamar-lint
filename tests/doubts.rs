@@ -441,6 +441,123 @@ fn a_field_that_may_hold_something_else_is_not_a_constant() {
     }
 }
 
+/// The doubts then the faults of `undeclared-write` for `files`, where `good` and `fine` are declared.
+fn written(files: &[(&str, &str)]) -> (Found, Found) {
+    let mut all = vec![("a.plm", "fact good = 1\nfact fine = 1\nfact goodRed = 1\nfact fineRed = 1\n")];
+    all.extend(files);
+    judged("undeclared-write", "options = { setters = [\"setFact\", \"choose\"] }", &all)
+}
+
+#[test]
+fn a_field_is_read_in_the_tables_of_the_project() {
+    let reader = "function P:show(channel)\n self:setFact(channel.fact, channel.kind)\nend\n";
+    let known = "return { a = table.freeze({ kind = 1, fact = \"good\" }), b = { fact = \"fine\", kind = 2 } }\n";
+    let (doubts, faults) = written(&[("p.luau", reader), ("t.luau", known)]);
+    assert!(doubts.is_empty() && faults.is_empty(), "{doubts:?} {faults:?}");
+    // The table is not followed up to the reader: a doubt, where the name is written.
+    let wrong =
+        "return {\n { kind = 1, fact = \"good\" },\n { kind = 2, fact = \"typo\" },\n { fact = \"other shape\" },\n}\n";
+    let (doubts, faults) = written(&[("p.luau", reader), ("t.luau", wrong)]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("t.luau", 3)], 0), "{doubts:?}");
+    assert!(doubts[0].2.contains("`typo`") && doubts[0].2.contains("`setFact(channel.fact)`"), "{doubts:?}");
+    assert!(doubts[0].2.contains("p.luau:2") && doubts[0].2.ends_with('?'), "{doubts:?}");
+    // A file whose blocks do not close may hold another table.
+    let (doubts, faults) = written(&[("p.luau", reader), ("t.luau", known), ("u.luau", "end end\n")]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 2)], 0), "{doubts:?}");
+    for unread in
+        ["return { kind = 1, fact = n }\n", "x.fact = n\nreturn { kind = 1, fact = \"good\" }\n", "return 1\n"]
+    {
+        let (doubts, faults) = written(&[("p.luau", reader), ("t.luau", unread)]);
+        assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 2)], 0), "{unread}: {doubts:?}");
+    }
+}
+
+#[test]
+fn an_element_of_a_table_of_the_file_is_followed() {
+    let logic = "local P = {}\nP.ROWS = {\n [0] = { fact = \"good\" },\n [1] = { fact = \"typo\" },\n}\n\
+                 function P:f(n)\n self:setFact(P.ROWS[n].fact, 1)\nend\n";
+    let (doubts, faults) = written(&[("p.luau", logic), ("t.luau", "return { fact = n }\n")]);
+    assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 4)]), "{doubts:?} {faults:?}");
+}
+
+#[test]
+fn a_loop_on_a_written_list_gives_its_names() {
+    let sure = [
+        "for _, name in { \"good\", \"typo\" } do self:setFact(name, 1) end\n",
+        "local LIST = { [0] = \"good\", [1] = \"typo\" } for _, name in LIST do self:setFact(name, 1) end\n",
+        "local LIST = table.freeze({ \"good\", \"typo\" }) for _, name in ipairs(LIST) do fact[name] = 1 end\n",
+        "local P = {} P.LIST = { \"good\"; \"typo\" } for _, name in P.LIST do fact[name] = 1 end\n",
+    ];
+    for logic in sure {
+        let (doubts, faults) = written(&[("p.luau", logic)]);
+        assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 1)]), "{logic}: {doubts:?} {faults:?}");
+        let (doubts, faults) = written(&[("p.luau", &logic.replace("typo", "fine"))]);
+        assert!(doubts.is_empty() && faults.is_empty(), "{logic}: {doubts:?} {faults:?}");
+    }
+    let unsure = [
+        "for name in { \"good\" } do self:setFact(name, 1) end\n",
+        "for _, name in { \"good\", n } do self:setFact(name, 1) end\n",
+        "for _, name in { \"good\" } do name = n self:setFact(name, 1) end\n",
+        "for _, name in { \"good\" } do for _, name in rows do self:setFact(name, 1) end end\n",
+        "for _, name in { \"good\" } do end self:setFact(name, 1)\n",
+        "local LIST = { \"good\" } table.insert(LIST, n) for _, name in LIST do self:setFact(name, 1) end\n",
+        "local LIST = { \"good\" } LIST[2] = n for _, name in LIST do self:setFact(name, 1) end\n",
+    ];
+    for logic in unsure {
+        let (doubts, faults) = written(&[("p.luau", logic)]);
+        assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 1)], 0), "{logic}: {doubts:?} {faults:?}");
+    }
+}
+
+#[test]
+fn parts_that_are_followed_are_joined() {
+    let list = "for _, name in { \"good\", \"fine\" } do\n self:setFact(name .. \"Red\", 1)\nend\n";
+    assert_eq!(written(&[("p.luau", list)]), (Vec::new(), Vec::new()));
+    let (doubts, faults) = written(&[("p.luau", &list.replace("fine", "typo"))]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 1)], 0), "{doubts:?}");
+    assert!(doubts[0].2.contains("`typoRed`"), "{doubts:?}");
+}
+
+#[test]
+fn a_function_that_writes_its_parameter_is_judged_on_its_calls() {
+    let relay = "local P = {}\nP.KEY = \"good\"\nfunction P:_flip(key: string, isOn)\n local x = if isOn then 1 else 2\n\
+                 \n self:setFact(key, x)\nend\nfunction P:a() self:_flip(P.KEY) end\n";
+    // Another class has a function of the same name: its own calls are not those of this one.
+    let other = "function Q:_flip(field, key) return key end\nfunction Q:a() self:_flip(\"_field\", \"k\") end\n";
+    assert_eq!(written(&[("p.luau", relay), ("q.luau", other)]), (Vec::new(), Vec::new()));
+    let wrong = format!("{relay}function P:b() self:_flip(\"typo\", true) end\n");
+    let (doubts, faults) = written(&[("p.luau", &wrong)]);
+    assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 9)]), "{doubts:?} {faults:?}");
+    // The second parameter, a call written `P.f(self, …)`, a local function, then a function held by a field.
+    let known = [
+        "function P:put(value, key)\n self:setFact(key, value)\nend\nfunction P:a() P.put(self, f(1, 2), \"good\") end\n",
+        "local function put(key) fact[key] = 1 end\nput(\"good\") put \"fine\"\n",
+        "local a = { mark = function(name) self:put(name) end }\nfunction P:put(key) self:setFact(key, 1) end\nb.mark(\"good\")\n",
+    ];
+    for logic in known {
+        assert_eq!(written(&[("p.luau", logic)]), (Vec::new(), Vec::new()), "{logic}");
+    }
+    let unsure = [
+        "function P:put(key) self:setFact(key, 1) end\n",
+        "function P:put(key) self:setFact(key, 1) end self:put(\"good\") self:put(n)\n",
+        "function P:put(key) self:setFact(key, 1) end self:put(\"good\") each(self.put)\n",
+        "function P:put(key) self:setFact(key, 1) end self:put(\"good\") self:put()\n",
+        "each(rows, function(key) self:setFact(key, 1) end)\n",
+        "function P:put(key) self:put(key) self:setFact(key, 1) end\n",
+    ];
+    for logic in unsure {
+        let (doubts, faults) = written(&[("p.luau", logic)]);
+        assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 1)], 0), "{logic}: {doubts:?} {faults:?}");
+    }
+}
+
+#[test]
+fn a_setter_that_calls_another_is_judged_on_its_calls_only() {
+    let logic = "function F:choose(list, names)\n self:setFact(list, names)\nend\nself:choose(\"typo\", 1)\n";
+    let (doubts, faults) = written(&[("p.luau", logic)]);
+    assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 4)]), "{doubts:?} {faults:?}");
+}
+
 const GONE: &str = "fact b = 1\ninclude \"sub/gone.plm\"\n";
 
 #[test]

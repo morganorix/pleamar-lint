@@ -32,12 +32,12 @@ pub(super) struct Word<'text> {
     pub text: &'text str,
 }
 
-fn is_name(text: &str) -> bool {
+pub(super) fn is_name(text: &str) -> bool {
     text.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
 }
 
 /// What is between the quotes, or the long brackets, of the string `text`.
-fn content(text: &str) -> Option<&str> {
+pub(super) fn content(text: &str) -> Option<&str> {
     if let Some(rest) = text.strip_prefix(['"', '\'']) {
         return rest.strip_suffix(['"', '\'']);
     }
@@ -84,9 +84,9 @@ pub(super) enum Written<'text> {
     Name(&'text str),
     /// Texts and constants of the file joined by `..`: the whole name is known.
     Joined(String),
-    /// A name built at run time: the expression, then what is known of the start and of the end of the
-    /// name, maybe nothing.
-    Built { expression: String, start: String, end: String },
+    /// A name built at run time: the first word of the expression and the one after it, then what is
+    /// known of the start and of the end of the name, maybe nothing.
+    Built { words: (usize, usize), start: String, end: String },
 }
 
 /// A file of Luau.
@@ -122,21 +122,38 @@ impl<'text> LuauCode<'text> {
         code
     }
 
-    fn text(&self, index: usize) -> &'text str {
+    pub(super) fn text(&self, index: usize) -> &'text str {
         self.words.get(index).map_or("", |word| word.text)
     }
 
-    fn line(&self, index: usize) -> usize {
+    pub(super) fn line(&self, index: usize) -> usize {
         self.words.get(index).map_or(0, |word| word.line)
     }
 
-    fn before(&self, index: usize) -> &'text str {
+    pub(super) fn before(&self, index: usize) -> &'text str {
         index.checked_sub(1).map_or("", |previous| self.text(previous))
     }
 
     /// Whether the word at `index` is a field or a method of what comes before.
-    fn is_field(&self, index: usize) -> bool {
+    pub(super) fn is_field(&self, index: usize) -> bool {
         matches!(self.before(index), "." | ":")
+    }
+
+    /// How many words the file has.
+    pub(super) fn count(&self) -> usize {
+        self.words.len()
+    }
+
+    /// Whether the table whose name, or last field, is at `index` is changed there: `name[…] = …` or
+    /// `table.insert(name, …)`.
+    pub(super) fn is_changed(&self, index: usize) -> bool {
+        let is_filled = self.text(index + 1) == "["
+            && self.target_end(index).is_some_and(|end| ASSIGNING.contains(&self.text(end)));
+        let given = self.target_start(index + 1).and_then(|start| start.checked_sub(2));
+        let is_given = given.is_some_and(|function| {
+            self.text(function + 1) == "(" && matches!(self.text(function), "insert" | "remove" | "clear" | "move")
+        });
+        is_filled || is_given
     }
 
     /// The name given at `index`: a text, or a constant of the file.
@@ -146,7 +163,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The name given by the words from `from` to `to`: a text, a constant of the file or `Class.NAME`.
-    fn name_in(&self, from: usize, to: usize) -> Option<&'text str> {
+    pub(super) fn name_in(&self, from: usize, to: usize) -> Option<&'text str> {
         if to == from + 1 {
             return self.name_at(from);
         }
@@ -155,7 +172,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The expression from `from` to `to` as the file writes it, on one line and cut when long.
-    fn expression(&self, from: usize, to: usize) -> String {
+    pub(super) fn expression(&self, from: usize, to: usize) -> String {
         let start = self.words.get(from).map_or(0, |word| word.start);
         let end =
             to.checked_sub(1).and_then(|last| self.words.get(last)).map_or(0, |word| word.start + word.text.len());
@@ -168,7 +185,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The position of the `[` that answers the `]` at `index`.
-    fn opening_of(&self, index: usize) -> Option<usize> {
+    pub(super) fn opening_of(&self, index: usize) -> Option<usize> {
         let mut depth = 0_usize;
         (0..=index).rfind(|&position| {
             match self.text(position) {
@@ -181,7 +198,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The first word of the target (`a`, `a.b`, `a[1].c`) that ends before `end`.
-    fn target_start(&self, end: usize) -> Option<usize> {
+    pub(super) fn target_start(&self, end: usize) -> Option<usize> {
         let mut position = end.checked_sub(1)?;
         loop {
             if self.text(position) == "]" {
@@ -218,7 +235,7 @@ impl<'text> LuauCode<'text> {
 
     /// Whether the target from `start` to `end` is written: alone, or among the targets of one
     /// assignment, which a list of a call or of a table is not.
-    fn is_written(&self, start: usize, end: usize) -> bool {
+    pub(super) fn is_written(&self, start: usize, end: usize) -> bool {
         let mut after = end;
         while self.text(after) == "," {
             let Some(next) = self.target_end(after + 1) else { return false };
@@ -320,7 +337,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The names of the list after `local` or `for`, their types skipped.
-    fn bound_list(&self, from: usize, bound: &mut Vec<&'text str>) {
+    pub(super) fn bound_list(&self, from: usize, bound: &mut Vec<&'text str>) {
         let mut index = from;
         while is_name(self.text(index)) {
             bound.push(self.text(index));
@@ -347,7 +364,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The parameters of the function whose name, if any, starts at `from`.
-    fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) {
+    pub(super) fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) {
         let Some(opening) = (from..self.words.len()).find(|&index| self.text(index) == "(") else { return };
         let mut depth = 0_usize;
         for index in opening..self.words.len() {
@@ -379,7 +396,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The position of the first `,` or closing mark that ends the expression starting at `from`.
-    fn expression_end(&self, from: usize) -> Option<usize> {
+    pub(super) fn expression_end(&self, from: usize) -> Option<usize> {
         let mut depth = 0_usize;
         (from..self.words.len()).find(|&index| {
             match self.text(index) {
@@ -393,7 +410,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The words from `from` to `to`, split at the `..` that no bracket holds.
-    fn joined_parts(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
+    pub(super) fn joined_parts(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
         let (mut parts, mut start, mut depth) = (Vec::new(), from, 0_usize);
         for index in from..to {
             match self.text(index) {
@@ -462,7 +479,7 @@ impl<'text> LuauCode<'text> {
             }
             rest = before;
         }
-        Written::Built { expression: self.expression(from, to), start, end }
+        Written::Built { words: (from, to), start, end }
     }
 
     /// Whether the call at `index` is in fact the definition of the function.

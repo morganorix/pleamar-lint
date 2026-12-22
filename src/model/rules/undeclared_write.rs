@@ -1,8 +1,10 @@
 //! `undeclared-write`: the logic writes `text.x`, `fact["x"]` or `model.x` and no `.plm` declares
 //! `x`: in a required module, the engine only says so when the line runs. A name is read from a text or from a constant
 //! of the file (`local NAME = "x"`, or `Class.NAME = "x"` written once). One finding by name and file,
-//! on its first write. A name built at run time is a doubt at each write; a name that a file not given to the rule may declare is a doubt on its
-//! `import` or `include`, one by file. A name the engine makes, and a `fact` bound by the file, are
+//! on its first write. A name held by a loop, a field or a parameter is followed to where the logic
+//! writes it (`luau_origins`) and judged there. A name built at run time is a doubt at each write; a
+//! name that a file not given to the rule may declare is a doubt on its `import` or `include`, one
+//! by file. A name the engine makes, and a `fact` bound by the file, are
 //! silent.
 //!
 //! Options: `setters` (functions or methods of the project whose first argument is the name
@@ -13,6 +15,7 @@ use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::function_names;
 use crate::model::rules::luau_code::{Written, luau_codes};
+use crate::model::rules::luau_origins::{Place, Project};
 use crate::model::rules::scene_names::{Declaration, SceneNames, UnreadNames};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -47,6 +50,16 @@ fn built_question(scene: &SceneNames, write: &str, start: &str, end: &str) -> St
     let others = names.len().saturating_sub(LISTED);
     let more = if others == 0 { String::new() } else { format!(" and {others} more") };
     format!("{known}; declared names that match: {}{more}: is it always one of them?", shown.join(", "))
+}
+
+/// What is said on `line`, where the logic holds `name`, that `by` writes and that nothing declares.
+fn followed_finding(line: usize, name: &str, by: &str, is_sure: bool) -> LineFinding {
+    let head = format!("`{name}` is written by the logic through {by}, but no scene file declares it");
+    if is_sure {
+        LineFinding::new(line, format!("{head} as a fact, a text or a model"))
+    } else {
+        LineFinding::doubt(line, format!("{head}: is it meant?"))
+    }
 }
 
 /// Options of `undeclared-write`.
@@ -93,7 +106,11 @@ impl Rule for UndeclaredWrite {
         let scene = SceneNames::read(files);
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        for (index, code) in luau_codes(files) {
+        let (indexes, codes): (Vec<usize>, Vec<_>) = luau_codes(files).unzip();
+        let project = Project::new(codes.iter().collect());
+        // What is said of a followed name, once for the place where the logic holds it.
+        let mut followed = BTreeSet::new();
+        for (file, (&index, code)) in indexes.iter().zip(&codes).enumerate() {
             let mut writes = code.writes(TABLES);
             writes.extend(code.setter_calls(&self.setters));
             writes.sort_by_key(|&(line, ..)| line);
@@ -114,13 +131,36 @@ impl Rule for UndeclaredWrite {
                         }
                         continue;
                     }
-                    Written::Built { expression, start, end } => {
-                        if scene.has_scene() && !scene.is_built_by_engine(&start, &end) {
+                    Written::Built { words: (from, to), start, end } => {
+                        let place = Place { file, from, to };
+                        if scene.has_scene()
+                            && !scene.is_built_by_engine(&start, &end)
+                            && !project.is_given_to(place, &self.setters)
+                        {
+                            let expression = code.expression(from, to);
                             let write = if TABLES.contains(&writer) {
                                 format!("{writer}[{expression}]")
                             } else {
                                 format!("{writer}({expression})")
                             };
+                            if let Some(origins) = project.names(place) {
+                                let by = files.get(index).map_or("", |source| source.path);
+                                let by = format!("`{write}` ({by}:{line})");
+                                for (held, line, name) in origins.names {
+                                    let Some(&held) = indexes.get(held) else { continue };
+                                    match scene.find(&name) {
+                                        Declaration::Known => {}
+                                        Declaration::MayBeIn(numbers) => unread.insert(numbers, &name),
+                                        Declaration::Unknown => {
+                                            let finding = followed_finding(line, &name, &by, origins.is_sure);
+                                            if followed.insert((held, line, name)) {
+                                                findings.push((held, finding));
+                                            }
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
                             let message = built_question(&scene, &write, &start, &end);
                             findings.push((index, LineFinding::doubt(line, message)));
                         }

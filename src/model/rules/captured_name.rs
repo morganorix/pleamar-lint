@@ -10,18 +10,18 @@
 //! `library … strict` does not protect its components.
 //!
 //! The files are read as the engine joins them, one scene at a time, through `import` and `include`
-//! ([`world`]); a name only captures the reads of its kind, which the calls say for a parameter without
+//! (`world`); a name only captures the reads of its kind, which the calls say for a parameter without
 //! a type. No option of its own.
 
 mod scenes;
-pub(super) mod world;
+mod world;
 
 use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source};
+use crate::model::rules::links::Links;
 use scenes::read_scenes;
 use std::collections::BTreeSet;
-use world::Links;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "captured-name";

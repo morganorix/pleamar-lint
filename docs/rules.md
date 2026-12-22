@@ -471,16 +471,17 @@ Exception: `-- pleamar-lint: allow unsent-event -- emitted by a plugin` on the l
 
 ## undeclared-write
 
-**Purpose:** the logic writes a name that no scene file declares. `pleamar --check` says nothing and the write fails
-only when the line runs. A finding is `text.x = …`, `fact.x = …`, `model.x = …`, `fact["x"] = …` (also `+=`, `..=`
-and the other compound assignments) when no `.plm` declares `x` with `fact`, `model`, `prop`, `pages` or `text x =`.
-One finding per name and per file, on its first write. A read or a comparison is not a write.
+**Purpose:** the logic writes a name that no scene file declares. The write fails only when the line runs, and
+`pleamar --check` says so for the logic file of the scene but not for the modules it requires. A finding is `text.x = …`, `fact.x = …`, `model.x = …`, `fact["x"] = …` (also `+=`, `..=`
+and the other compound assignments) when no `.plm` declares `x` with `fact`, `model`, `pages`, `hints` or `text x =`.
+A `prop` does not count: the engine refuses to write it from the logic. One finding per name and per file, on its first write. A read or a comparison is not a write.
 **Options:** `setters`, the functions and methods of the project whose first argument is the written name, such as
 `setFact` (empty by default). An empty name is an error.
 
 Give the rule all the `.plm` and `.luau` files of the project. The name is a literal or a constant of the file
 (`local X = "x"`, never reassigned). Names of a library are read plain, as `Library.name` and as `Surname.name`
-(`import … as Surname`). A name made in a `repeat` (`fact ws.$i.there`) stands for every name it can make.
+(`import … as Surname`); after the surname of a whole scene (`import scene … as Bar`, `uses scene … as Bar`), any
+name of a scene is accepted. A name made in a `repeat` (`fact ws.$i.there`) stands for every name it can make.
 
 The rule is silent when in doubt:
 - the name is built (`"x" .. n`), or held by anything other than a constant of the file;
@@ -488,7 +489,7 @@ The rule is silent when in doubt:
 - an `include` leads to a file that is not read; or the name is `Library.x` and the library may be in a file that is
   not read (`import`, the library `ui` of the engine);
 - the engine makes the name itself: `screen.width`, `pointer.x`, `locale`, `list.pinned`, `items.count`…, and the
-  names under a `service`, `windows`, `mount` or `share`.
+  names under a `service`, `windows` or `mount`.
 
 Limits: the names of all the scene files are read together, so a name declared by another scene is accepted. A
 `repeat` name that is only a hole (`fact $name`) accepts any name without a dot.

@@ -1118,7 +1118,7 @@ fn undeclared_write_is_told_once_by_name_and_file() {
 
 #[test]
 fn undeclared_write_declared_names_reads_and_texts_are_silent() {
-    let logic = "fact.open = true\nfact.count += 1\ntext.title = \"\"\nmodel.rows = {}\nfact.size = 2\n\
+    let logic = "fact.open = true\nfact.count += 1\ntext.title = \"\"\nmodel.rows = {}\n\
                  text[\"toast.ago\"] = \"\"\nif fact.a == 1 then end\nlocal x = fact.b\nprint(text.c, model.d)\n\
                  -- fact.e = 1\ns = \"fact.f = 1\"\ns = [[\nfact.g = 1\n]]\nlocal y = { fact.h, z = 1 }\n\
                  call(fact.i, k)\nhost.fact.j = 1\nmodel.rows[1].k = 2\nfact.l.m = 1\n";
@@ -1203,7 +1203,7 @@ fn undeclared_write_names_of_templates_match_what_they_can_make() {
     let scene = "repeat i in 0..4 {\n fact ws.$i.there = false\n prop smooth.$i = 0\n fact lamp$i = 0\n}\n";
     let logic = "fact[\"ws.3.there\"] = true\nfact[\"smooth.0\"] = 1\nfact.lamp2 = 1\n\
                  fact[\"ws.3.busy\"] = true\nfact[\"smoth.0\"] = 1\nfact.lam = 1\n";
-    assert_eq!(scene_lines("undeclared-write", "", scene, logic), [4, 5, 6]);
+    assert_eq!(scene_lines("undeclared-write", "", scene, logic), [2, 4, 5, 6]);
 }
 
 #[test]
@@ -1211,4 +1211,31 @@ fn undeclared_write_names_of_models_and_screens_are_silent() {
     let logic =
         "fact[\"rows.count\"] = 1\nfact[\"rows.total\"] = 1\nfact[\"screen.0.index\"] = 1\nfact[\"rows.cout\"] = 1\n";
     assert_eq!(writes(logic), [4]);
+}
+
+#[test]
+fn undeclared_write_on_a_property_is_found() {
+    assert_eq!(writes("fact.size = 2\n"), [1]);
+}
+
+#[test]
+fn undeclared_write_names_of_another_scene() {
+    let bar = "include \"part.plm\"\nscene Bar {\n fact volume = 3\n model rows: 4 {\n text label\n }\n}\n";
+    let logic = "fact[\"Bar.volume\"] = 1\nfact[\"Bar.muted\"] = true\nfact[\"Bar.rows.count\"] = 1\n\
+                 fact[\"Bar.volum\"] = 1\nfact[\"Baar.volume\"] = 1\n";
+    for head in ["import", "uses"] {
+        let scene = format!("{head} scene \"bar.plm\" as Bar\nscene Shell {{\n fact b = 1\n}}\n");
+        let files = [("bar.plm", bar), ("part.plm", "fact muted = false\n"), ("a.plm", &scene), ("a.luau", logic)];
+        let lines: Vec<usize> = found_in("undeclared-write", "", &files).into_iter().map(|(_, line)| line).collect();
+        assert_eq!(lines, [4, 5], "{head}");
+        let gone = format!("{head} scene \"gone.plm\" as Bar\nfact b = 1\n");
+        assert_eq!(scene_lines("undeclared-write", "", &gone, logic), [5], "{head}");
+    }
+}
+
+#[test]
+fn undeclared_write_hints_are_a_model() {
+    let scene = "scene S {\n hints walk { keys: \"as\" }\n}\n";
+    let logic = "model.walk = {}\nfact[\"walk.count\"] = 1\ntext[\"walk.0.key\"] = \"\"\nfact[\"walk.cout\"] = 1\n";
+    assert_eq!(scene_lines("undeclared-write", "", scene, logic), [4]);
 }

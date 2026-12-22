@@ -1,17 +1,19 @@
-//! What the `.plm` files declare, read once for the rules that judge the logic against the scene:
-//! `unsent-event` and `undeclared-write`.
+//! What the `.plm` files declare, for the rules that judge the logic against the scene.
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, tokens};
+use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
 use crate::model::rule::Source;
-use crate::model::rules::captured_name::world::Links;
+use crate::model::rules::links::Links;
 use std::collections::BTreeSet;
 
-/// The statements that give the logic a name it can write.
-const DECLARING: &[&str] = &["fact", "model", "pages", "prop"];
+/// The statements that give the logic a name it can write: a `prop` is not one, the engine refuses it.
+const DECLARING: &[&str] = &["fact", "hints", "model", "pages"];
+
+/// Those among them that make a list, with its `count` and its rows (`rows.0.label`).
+const LISTS: &[&str] = &["hints", "model"];
 
 /// The statements whose names own others that the engine makes (`now.hour`, `win.0.title`).
-const OWNING: &[&str] = &["service", "windows", "mount", "share"];
+const OWNING: &[&str] = &["service", "windows", "mount"];
 
 /// The facts that always exist (`ALWAYS`, `CAPTURES`, `locale` and `screens.count` in the engine).
 const ENGINE: &[&str] = &[
@@ -105,6 +107,8 @@ pub(super) struct SceneNames {
     /// The first part of the names that cannot: their owner is made by the engine or not read.
     doubtful: BTreeSet<String>,
     models: BTreeSet<String>,
+    /// The surnames of whole scenes: what follows is any name of a scene.
+    scenes: BTreeSet<String>,
     events: BTreeSet<String>,
     sent: BTreeSet<String>,
 }
@@ -114,25 +118,6 @@ pub(super) struct SceneNames {
 struct FileNames {
     library: Option<String>,
     names: Vec<String>,
-}
-
-fn name_of(token: Option<&Token>) -> Option<&str> {
-    match token.map(|found| &found.kind) {
-        Some(Kind::Name(name)) => Some(name),
-        _ => None,
-    }
-}
-
-fn is_mark(token: Option<&Token>, mark: &str) -> bool {
-    matches!(token.map(|found| &found.kind), Some(Kind::Mark(found)) if *found == mark)
-}
-
-/// What is written between the quotes of `token`.
-fn written(token: Option<&Token>) -> Option<&str> {
-    match token.map(|found| &found.kind) {
-        Some(Kind::Text { written, .. }) => Some(written),
-        _ => None,
-    }
 }
 
 /// Whether a statement can start after `previous`.
@@ -175,13 +160,16 @@ impl SceneNames {
                 let Some(head) = name_of(Some(token)).filter(|_| starts_statement(previous)) else { continue };
                 let Some(file) = read.get_mut(number) else { continue };
                 match head {
-                    "import" | "include" => {
-                        let Some(path) = written(found.get(position + 1)) else { continue };
-                        let surname = (name_of(found.get(position + 2)) == Some("as"))
-                            .then(|| name_of(found.get(position + 3)))
-                            .flatten();
+                    "import" | "include" | "uses" => {
+                        let is_scene = name_of(found.get(position + 1)) == Some("scene");
+                        let at = position + 1 + usize::from(is_scene);
+                        let Some(path) = written(found.get(at)) else { continue };
+                        let surname =
+                            (name_of(found.get(at + 1)) == Some("as")).then(|| name_of(found.get(at + 2))).flatten();
                         let targets = links.found(number, path);
-                        if let Some(surname) = surname {
+                        if let Some(surname) = surname.filter(|_| is_scene && !targets.is_empty()) {
+                            scene.scenes.insert(surname.to_owned());
+                        } else if let Some(surname) = surname {
                             surnames.extend(targets.iter().map(|target| (*target, surname.to_owned())));
                         }
                         if targets.is_empty() {
@@ -208,7 +196,7 @@ impl SceneNames {
                     _ if DECLARING.contains(&head) => {
                         if let Some(name) = name_of(found.get(position + 1)) {
                             file.names.push(name.to_owned());
-                            if head == "model" {
+                            if LISTS.contains(&head) {
                                 scene.models.insert(name.to_owned());
                             }
                         }
@@ -269,6 +257,7 @@ impl SceneNames {
         }
         let Some((prefix, rest)) = name.split_once('.') else { return false };
         self.doubtful.contains(prefix)
+            || (self.scenes.contains(prefix) && self.may_declare(rest))
             || (self.models.contains(prefix)
                 && (matches!(rest, "count" | "total") || rest.starts_with(|letter: char| letter.is_ascii_digit())))
             || (self.has_unread_library && !self.prefixes.contains(prefix))

@@ -37,6 +37,30 @@ const MARKS: &[&str] = &[
     "*", "/", "%", "<", ">", "!", "?", "|", "&", ".",
 ];
 
+/// The name that `token` is.
+#[must_use]
+pub fn name_of(token: Option<&Token>) -> Option<&str> {
+    match token.map(|found| &found.kind) {
+        Some(Kind::Name(name)) => Some(name),
+        _ => None,
+    }
+}
+
+/// Whether `token` is `mark`.
+#[must_use]
+pub fn is_mark(token: Option<&Token>, mark: &str) -> bool {
+    matches!(token.map(|found| &found.kind), Some(Kind::Mark(found)) if *found == mark)
+}
+
+/// What is written between the quotes of `token`.
+#[must_use]
+pub fn written(token: Option<&Token>) -> Option<&str> {
+    match token.map(|found| &found.kind) {
+        Some(Kind::Text { written, .. }) => Some(written),
+        _ => None,
+    }
+}
+
 fn is_name_letter(letter: char) -> bool {
     letter.is_alphanumeric() || letter == '_'
 }

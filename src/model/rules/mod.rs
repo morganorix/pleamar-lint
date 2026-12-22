@@ -22,6 +22,7 @@ pub mod unsent_event;
 pub mod whitespace;
 
 mod identifier;
+mod links;
 mod luau_code;
 mod scene_names;
 

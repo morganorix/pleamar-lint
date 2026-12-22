@@ -1,6 +1,6 @@
 //! What the `.plm` files say: the components, the names each of them can read, and who calls whom.
 
-use crate::core::plm::{Kind, Token, tokens};
+use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
 use crate::model::rule::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -260,25 +260,6 @@ struct Reader<'scenes> {
     component: Option<String>,
     /// The names visible here, besides those that every body sees.
     visible: Vec<Binder>,
-}
-
-fn name_of(token: Option<&Token>) -> Option<&str> {
-    match token.map(|found| &found.kind) {
-        Some(Kind::Name(name)) => Some(name),
-        _ => None,
-    }
-}
-
-fn is_mark(token: Option<&Token>, mark: &str) -> bool {
-    matches!(token.map(|found| &found.kind), Some(Kind::Mark(found)) if *found == mark)
-}
-
-/// What is written between the quotes of `token`.
-fn written(token: Option<&Token>) -> Option<&str> {
-    match token.map(|found| &found.kind) {
-        Some(Kind::Text { written, .. }) => Some(written),
-        _ => None,
-    }
 }
 
 /// The parts of `list` between its commas, not those inside brackets.

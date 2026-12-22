@@ -1,5 +1,5 @@
 //! `undeclared-write`: the logic writes `text.x`, `fact["x"]` or `model.x` and no `.plm` declares
-//! `x`: the engine only says so when the line runs. A name is read from a text or from a constant
+//! `x`: in a required module, the engine only says so when the line runs. A name is read from a text or from a constant
 //! of the file; any doubt (built name, `fact` bound by the file, name the engine makes, library
 //! that is not read) is silent. One finding by name and file, on its first write.
 //!
@@ -68,7 +68,9 @@ impl Rule for UndeclaredWrite {
             let mut told = BTreeSet::new();
             for (line, name) in writes {
                 if !scene.may_declare(name) && told.insert(name) {
-                    let message = format!("`{name}` is written by the logic, but no scene file declares it");
+                    let message = format!(
+                        "`{name}` is written by the logic, but no scene file declares it as a fact, a text or a model"
+                    );
                     findings.push((index, LineFinding::new(line, message)));
                 }
             }

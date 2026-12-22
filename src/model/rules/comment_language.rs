@@ -1,18 +1,28 @@
-//! `comment-language`: a comment that is not in English. Words that only another language uses
-//! (function words of French, Spanish and German) betray it: two different ones in one comment
-//! are a fault. Accented letters alone are not (proper names).
+//! `comment-language`: a comment that is not in English. It tells two degrees apart.
+//!
+//! A sure fault, line by line: two different words that only another language uses (function words
+//! of French, Spanish and German), or letters mostly outside the Latin script.
+//!
+//! A doubt, block by block: consecutive lines that only hold a comment are read together; at least
+//! `MINIMUM_WORDS` words and no common English word (`ENGLISH_WORDS`) is a question on the first
+//! line, unless the block already has a sure fault.
+//!
+//! Quoted texts, paths, identifiers, addresses and code are not words. Accented letters alone are no
+//! sign of another language (proper names), and a symbol or an arrow is no letter.
 //!
 //! Options: `comment` (required: the token that starts a comment), `words` (more words that
-//! betray another language, added to the short list of the program) and `message`.
+//! betray another language, added to the short list of the program) and `message` (of the sure fault).
 
 use crate::core::luau::without_strings;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{LUAU_COMMENT, optional_comment, split_comment};
+use crate::model::rules::{LUAU_COMMENT, compiled, optional_comment, split_comment};
+use regex::{Captures, Regex};
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "comment-language";
@@ -20,12 +30,37 @@ pub const NAME: &str = "comment-language";
 /// What the finding says when the configuration gives no `message`.
 const DEFAULT_MESSAGE: &str = "comment is not in English";
 
+/// Fewest words of a block of comment lines for a doubt.
+const MINIMUM_WORDS: usize = 5;
+
 /// Function words of French, Spanish and German that are no English word.
 const FOREIGN_WORDS: &[&str] = &[
     "aux", "avec", "cette", "dans", "des", "est", "les", "mais", "nous", "pour", "qui", "sont", "une", "vous", "del",
     "los", "las", "para", "pero", "como", "este", "esta", "una", "por", "der", "das", "und", "ist", "nicht", "eine",
     "mit", "von", "auf", "wird", "sind", "auch", "oder",
 ];
+
+/// The closed list of common English words: function words only.
+const ENGLISH_WORDS: &[&str] = &[
+    // Articles and determiners.
+    "a", "an", "the", "this", "that", "these", "those", "each", "every", "all", "any", "both", "some", "no", "other",
+    "same", "only", "one", // Prepositions.
+    "of", "to", "in", "on", "at", "by", "for", "with", "without", "from", "as", "into", "onto", "out", "up", "down",
+    "off", "over", "under", "after", "before", "between", "per", "until", // Auxiliaries.
+    "is", "are", "am", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "can",
+    "cannot", "may", "might", "must", "should", "shall", "will", "would", "could", // Conjunctions.
+    "and", "or", "but", "nor", "so", "if", "then", "than", "when", "while", "because", "unless", "whether", "not",
+    // Pronouns and question words.
+    "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them", "its", "his", "their", "our", "your",
+    "my", "who", "whose", "which", "what", "where", "how", "there", "here",
+];
+
+/// A text between quotes or backquotes; it may run over several lines.
+static QUOTED_TEXT: LazyLock<Regex> = LazyLock::new(|| compiled(r#""[^"]*"|`[^`]*`|“[^”]*”|„[^“”]*[“”]|«[^»]*»"#));
+
+/// A text between single quotes, which an apostrophe inside a word does not open.
+static SINGLE_QUOTED_TEXT: LazyLock<Regex> =
+    LazyLock::new(|| compiled(r"(^|[\s(])(?:'[^'\n]*'|‘[^’\n]*’)($|[\s.,;:!?)])"));
 
 /// Options of `comment-language`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -73,19 +108,140 @@ impl Rule for CommentLanguage {
         let luau = self.comment == LUAU_COMMENT;
         let read = if luau { Cow::Owned(without_strings(text)) } else { Cow::Borrowed(text) };
         let mut findings = Vec::new();
+        // The comment lines that follow each other, and the number of the first one.
+        let mut block: Vec<&str> = Vec::new();
+        let mut first = 0;
         for (number, line) in numbered_lines(&read) {
-            let Some((_, comment)) = split_comment(line, &self.comment) else { continue };
-            let lowered = comment.to_lowercase();
-            let betrayed: BTreeSet<&str> = lowered
-                .split(|letter: char| !letter.is_alphabetic())
-                .filter(|word| self.words.contains(*word))
-                .collect();
-            if betrayed.len() >= 2 {
+            let interpreter = number == 1 && line.starts_with("#!");
+            let split = split_comment(line, &self.comment).filter(|_| !interpreter);
+            if let Some((code, comment)) = split
+                && code.trim().is_empty()
+            {
+                if block.is_empty() {
+                    first = number;
+                }
+                block.push(self.without_marker(comment));
+                continue;
+            }
+            self.judge_block(first, &block, &mut findings);
+            block.clear();
+            if let Some((_, comment)) = split {
+                self.judge_lines(number, &prose(self.without_marker(comment)), &mut findings);
+            }
+        }
+        self.judge_block(first, &block, &mut findings);
+        findings
+    }
+}
+
+impl CommentLanguage {
+    /// `comment` without the rest of its opening marker (`///`, `//!`, `--[[`).
+    fn without_marker<'line>(&self, comment: &'line str) -> &'line str {
+        comment.trim_start_matches(|letter| self.comment.ends_with(letter) || matches!(letter, '!' | '[' | '='))
+    }
+
+    /// The sure faults of `prose`, whose first line is `first`. Whether there is one.
+    fn judge_lines(&self, first: usize, prose: &str, findings: &mut Vec<LineFinding>) -> bool {
+        let before = findings.len();
+        for (number, line) in (first..).zip(prose.split('\n')) {
+            if self.betrays_another_language(line) {
                 findings.push(LineFinding::new(number, self.message.clone()));
             }
         }
-        findings
+        findings.len() > before
     }
+
+    /// The sure faults of a block of comment lines, or else its doubt.
+    fn judge_block(&self, first: usize, block: &[&str], findings: &mut Vec<LineFinding>) {
+        if block.is_empty() {
+            return;
+        }
+        let prose = prose(&block.join("\n"));
+        if self.judge_lines(first, &prose, findings) {
+            return;
+        }
+        let words: Vec<String> = words(&prose).map(str::to_lowercase).collect();
+        if words.len() >= MINIMUM_WORDS && !words.iter().any(|word| ENGLISH_WORDS.contains(&word.as_str())) {
+            let count = words.len();
+            let message = format!("no common English word in {count} words: is this comment in English?");
+            findings.push(LineFinding::doubt(first, message));
+        }
+    }
+
+    /// Whether `line` alone is surely in another language.
+    fn betrays_another_language(&self, line: &str) -> bool {
+        let lowered = line.to_lowercase();
+        let betrayed: BTreeSet<&str> = words(&lowered).filter(|word| self.words.contains(*word)).collect();
+        let letters = line.chars().filter(|letter| is_letter(*letter)).count();
+        let foreign = line.chars().filter(|letter| is_letter(*letter) && !is_latin(*letter)).count();
+        betrayed.len() >= 2 || foreign * 2 > letters
+    }
+}
+
+/// The words of `text`: its runs of letters.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|letter: char| !letter.is_alphabetic()).filter(|word| !word.is_empty())
+}
+
+/// `comment` without what is not prose: quoted texts, paths, identifiers, addresses and code.
+/// Lines keep their numbers.
+fn prose(comment: &str) -> String {
+    let unquoted = QUOTED_TEXT.replace_all(comment, |quoted: &Captures<'_>| {
+        let ends = quoted.get(0).map_or(0, |found| found.as_str().matches('\n').count());
+        format!(" {}", "\n".repeat(ends))
+    });
+    let unquoted = SINGLE_QUOTED_TEXT.replace_all(&unquoted, "$1 $2");
+    let lines: Vec<String> = unquoted
+        .split('\n')
+        .map(|line| line.split_whitespace().filter(|token| !is_code(token)).collect::<Vec<_>>().join(" "))
+        .collect();
+    lines.join("\n")
+}
+
+/// Whether `token` is a path, an identifier, an address or a piece of code.
+fn is_code(token: &str) -> bool {
+    let letters: Vec<char> = token.chars().collect();
+    let marked = token.contains(['_', '/', '\\', '@', '=', '{', '}', '[', ']', '<', '>', '$', '#'])
+        || token.contains("::")
+        || token.contains("()")
+        || token.starts_with("--");
+    // `1er` or `10px`; not `3秒`, whose letters are no Latin ones.
+    let numbered = letters.iter().any(char::is_ascii_digit) && letters.iter().any(char::is_ascii_alphabetic);
+    // `file.luau`, `self:call`, `close(panel`.
+    let joined = letters.windows(3).any(|window| {
+        matches!(window, [before, '.' | ':' | '(', after]
+            if before.is_ascii_alphanumeric() && after.is_ascii_alphanumeric())
+    });
+    // `panelHeight`.
+    let humped = letters
+        .windows(2)
+        .any(|window| matches!(window, [before, after] if before.is_lowercase() && after.is_uppercase()));
+    marked || numbered || joined || humped
+}
+
+/// Whether `letter` is a letter of a language: neither the micro sign nor a letter-like symbol.
+fn is_letter(letter: char) -> bool {
+    let symbol = matches!(letter, 'µ' | '\u{2070}'..='\u{214F}' | '\u{2460}'..='\u{24FF}' | '\u{1D400}'..='\u{1D7FF}');
+    letter.is_alphabetic() && !symbol
+}
+
+/// Whether `letter` belongs to the Latin script.
+fn is_latin(letter: char) -> bool {
+    matches!(
+        letter,
+        'a'..='z'
+            | 'A'..='Z'
+            | 'ª'
+            | 'º'
+            | '\u{C0}'..='\u{36F}'
+            | '\u{1D00}'..='\u{1DBF}'
+            | '\u{1E00}'..='\u{1EFF}'
+            | '\u{2C60}'..='\u{2C7F}'
+            | '\u{A720}'..='\u{A7FF}'
+            | '\u{AB30}'..='\u{AB6F}'
+            | '\u{FB00}'..='\u{FB06}'
+            | '\u{FF21}'..='\u{FF5A}'
+    )
 }
 
 #[cfg(test)]
@@ -123,6 +279,122 @@ mod tests {
         let text = "// Le bouton\n// des des\n";
         assert_eq!(lines("comment = '//'", text), []);
         assert_eq!(lines("comment = '//'\nwords = ['le', 'Bouton']", text), [1]);
+    }
+
+    /// Lines of the sure faults, then of the doubts.
+    fn degrees(settings: &str, text: &str) -> (Vec<usize>, Vec<usize>) {
+        let (doubts, faults): (Vec<_>, Vec<_>) =
+            rule(settings).check(text).into_iter().partition(LineFinding::is_doubt);
+        let numbers = |found: Vec<LineFinding>| found.into_iter().map(|finding| finding.line).collect();
+        (numbers(faults), numbers(doubts))
+    }
+
+    fn silent() -> (Vec<usize>, Vec<usize>) {
+        (vec![], vec![])
+    }
+
+    #[test]
+    fn letters_mostly_outside_the_latin_script_are_a_fault() {
+        for comment in [
+            "Кнопка открывает панель после нажатия мыши",
+            "ボタンを押すとパネルが開きます",
+            "3秒後にパネルを閉じる",
+            "الزر يفتح اللوحة عند النقر",
+            "Το κουμπί ανοίγει τον πίνακα",
+        ] {
+            assert_eq!(degrees("comment = '--'", &format!("-- {comment}\n")), (vec![1], vec![]), "{comment}");
+        }
+        assert_eq!(degrees("comment = '--'", "x = 1 -- Кнопка\n"), (vec![1], vec![]));
+    }
+
+    #[test]
+    fn symbols_arrows_and_a_few_foreign_letters_are_not_a_fault() {
+        let text = "-- → ⇒ ✓ × ≤ ℹ Ⓐ\nx = 1 -- µs\ny = 2 -- the angle π of the arc\n";
+        assert_eq!(degrees("comment = '--'", text), silent());
+    }
+
+    #[test]
+    fn five_words_without_a_common_english_word_are_a_doubt() {
+        for comment in [
+            "Ferme le panneau après le délai",
+            "El panel se cierra cuando cambia el modo",
+            "Il pulsante apre la pagina delle impostazioni",
+            "O painel fecha quando o modo muda",
+            "De knop opent het paneel na een klik",
+            "Przycisk otwiera panel po kliknięciu myszą",
+            "Düğme tıklanınca ayarlar sayfasını açar",
+        ] {
+            assert_eq!(degrees("comment = '//'", &format!("// {comment}\n")), (vec![], vec![1]), "{comment}");
+        }
+    }
+
+    #[test]
+    fn english_sentences_with_an_accented_name_are_silent() {
+        for comment in [
+            "The button opens the page when it changes",
+            "Closes the panel after the delay",
+            "Button of the settings page, by Zoé",
+            "Zoé Müller wrote this for François",
+        ] {
+            assert_eq!(degrees("comment = '--'", &format!("-- {comment}\n")), silent(), "{comment}");
+        }
+    }
+
+    #[test]
+    fn consecutive_comment_lines_are_read_together_and_give_one_doubt() {
+        let text = "x = 1\n  -- Ferme le panneau\n  -- après le délai\n  -- puis rouvre la page\ny = 2\n";
+        assert_eq!(degrees("comment = '--'", text), (vec![], vec![2]));
+        assert_eq!(degrees("comment = '--'", "-- Ferme le panneau\n\n-- après le délai\n"), silent());
+        assert_eq!(degrees("comment = '--'", "-- Ferme le panneau\n-- après the délai\n"), silent());
+        assert_eq!(degrees("comment = '--'", "x = 1 -- Ferme le panneau après délai\n"), silent());
+    }
+
+    #[test]
+    fn fewer_words_than_the_threshold_are_silent() {
+        assert_eq!(MINIMUM_WORDS, 5);
+        assert_eq!(degrees("comment = '--'", "-- Ferme le panneau vite\n"), silent());
+    }
+
+    #[test]
+    fn a_block_with_a_sure_fault_has_no_doubt() {
+        let text = "-- Ferme le panneau ensuite\n-- Bouton pour les réglages\n";
+        assert_eq!(degrees("comment = '--'", text), (vec![2], vec![]));
+    }
+
+    #[test]
+    fn the_doubt_says_what_is_known_and_asks() {
+        let found = rule("comment = '--'\nmessage = 'own'").check("-- Ferme le panneau après le délai\n");
+        let messages: Vec<&str> = found.iter().map(|finding| finding.message.as_str()).collect();
+        assert_eq!(messages, ["no common English word in 6 words: is this comment in English?"]);
+    }
+
+    #[test]
+    fn quoted_texts_paths_identifiers_addresses_and_code_are_not_words() {
+        for comment in [
+            "\"Ferme le panneau après le délai\"",
+            "`ferme le panneau après le délai`",
+            "« Ferme le panneau après le délai »",
+            "'Ferme le panneau après délai'",
+            "src/Core/Host.luau tests/unit/run.sh ~/pleamar/menu ./bin/key dossier/fichier",
+            "self.panel panelHeight SURF_WIDTH Feature:call close() --config",
+            "https://exemple.org/page nom@exemple.org x=y {a} [b] 10px",
+            "Label: \"Кнопка открывает панель\"",
+        ] {
+            assert_eq!(degrees("comment = '--'", &format!("-- {comment}\n")), silent(), "{comment}");
+        }
+        assert_eq!(degrees("comment = '--'", "-- \"des pour les\n-- des pour les\"\n"), silent());
+        assert_eq!(degrees("comment = '--'", "-- l'écran ferme le panneau d'abord\n"), (vec![], vec![1]));
+    }
+
+    #[test]
+    fn every_comment_token_is_read_and_the_interpreter_line_is_not_a_comment() {
+        let words = "Ferme le panneau après le délai";
+        for token in ["//", "--", "#"] {
+            let settings = format!("comment = '{token}'");
+            assert_eq!(degrees(&settings, &format!("{token}{words}\n")), (vec![], vec![1]), "{token}");
+        }
+        assert_eq!(degrees("comment = '#'", "#!/opt/outils de la maison très locale bash\n"), silent());
+        assert_eq!(degrees("comment = '//'", &format!("/// {words}\n")), (vec![], vec![1]));
     }
 
     #[test]

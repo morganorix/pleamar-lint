@@ -375,6 +375,14 @@ fn comment_language_exception_is_silent() {
     assert_eq!(english(text), []);
 }
 
+#[test]
+fn comment_language_doubt_is_silenced_on_the_first_line_of_its_block() {
+    let block = "-- Ferme le panneau\n-- après le délai\n";
+    assert_eq!(english(block), [(1, "comment-english")]);
+    let allowed = "-- Ferme le panneau -- pleamar-lint: allow comment-english -- manual\n-- après le délai\n";
+    assert_eq!(english(allowed), []);
+}
+
 /// `(file index, line)` of every finding of the rule `name`, set by `settings`, on `files`.
 fn found_in(name: &str, settings: &str, files: &[(&str, &str)]) -> Vec<(String, usize)> {
     findings_in(name, settings, files).into_iter().map(|finding| (finding.path, finding.line)).collect()

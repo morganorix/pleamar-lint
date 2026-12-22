@@ -357,12 +357,25 @@ Correct: the block in one shared function. Exception: `-- pleamar-lint: allow si
 
 ## comment-language
 
-**Purpose:** a comment that is not in English. Words that only another language uses (function words of French,
-Spanish and German: `les`, `pour`, `der`, `ist`...) betray it: two different ones in one comment are a finding.
-Accented letters alone are not (proper names).
+**Purpose:** a comment that is not in English. The rule tells two degrees apart.
 
-**Options:** `comment` (required: the token that starts a comment), `words` (more words that betray another language,
-added to the short list of the program), `message` (default `comment is not in English`).
+**Fault** (sure), line by line, on a comment alone on its line or after code:
+- two different words that only another language uses (function words of French, Spanish and German: `les`, `pour`,
+  `der`, `ist`...), or
+- letters mostly outside the Latin script (Cyrillic, Japanese, Arabic, Greek...). A symbol or an arrow is no letter,
+  nor is the micro sign.
+
+**Doubt** (to verify, never a fault), block by block: consecutive lines that hold only a comment are read together;
+at least 5 words and no common English word among them. The common words are a short closed list of the program:
+articles, prepositions, auxiliaries, conjunctions, pronouns. One doubt per block, on its first line
+(`no common English word in 6 words: is this comment in English?`), and none when the block already has a fault.
+
+In both degrees these are no words: texts between quotes or backquotes, paths, identifiers, addresses and code.
+Accented letters alone are no sign of another language (proper names).
+
+**Options:** `comment` (required: the token that starts a comment: `//`, `--` or `#`; a `#!` first line is not a
+comment), `words` (more words that betray another language, added to the short list of the program), `message`
+(of the fault, default `comment is not in English`).
 ```toml
 [rules.comment-language]
 kind = "comment-language"
@@ -370,17 +383,30 @@ report = true
 files = ["src/**/*.luau"]
 options = { comment = "--", words = ["bouton"] }
 ```
-Faulty:
+Fault:
 ```
 -- Bouton pour les réglages
+```
+Doubt:
+```
+-- Ferme le panneau après le délai
 ```
 Correct:
 ```
 -- Button of the settings page, by Zoé.
 ```
-Exception: `-- pleamar-lint: allow comment-language -- quoted from the French manual` on the line.
+Exception: `-- pleamar-lint: allow comment-language -- quoted from the French manual` on the line; for a doubt, on the
+first line of the block or the line above it.
 
-In Luau (`comment = "--"`), the strings are not read, whatever their form (`"..."`, `[[...]]`).
+**Limits:**
+- A comment of fewer than 5 words gets no doubt: only the sure signs find it.
+- A language that shares words with English (`in`, `is` in Dutch; `a` in Spanish or Italian) stays silent when one of
+  them is in the block.
+- Telegraphic English, without any function word (`Unique non-empty names, sorted.`), gets a doubt.
+- A comment after code gets no doubt, only faults.
+
+In Luau (`comment = "--"`), the strings are not read, whatever their form (`"..."`, `[[...]]`); the lines inside a
+`--[[...]]` comment that do not start with `--` are not read either.
 
 ## body-shape-property
 

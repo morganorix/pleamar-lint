@@ -79,9 +79,9 @@ fn declarations_of_the_scene_are_camel_case_or_pascal_case() {
     assert_eq!(
         faults("naming-plm-camel", "a.plm", camel),
         [
-            fault(1, "prop, fact, text, model, event, page and spring: camelCase: `heard_late` (proposed `heardLate`)"),
-            fault(5, "prop, fact, text, model, event, page and spring: camelCase: `O` (proposed `o`)"),
-            fault(7, "prop, fact, text, model, event, page and spring: camelCase: `gum_soft` (proposed `gumSoft`)"),
+            fault(1, "name declared by the scene: camelCase: `heard_late` (proposed `heardLate`)"),
+            fault(5, "name declared by the scene: camelCase: `O` (proposed `o`)"),
+            fault(7, "name declared by the scene: camelCase: `gum_soft` (proposed `gumSoft`)"),
         ]
     );
     let pascal = "part LinkFields {\nlibrary notifications_ui {\ncomponent Glyph(a: text) {\ncomponent count_ring(frac: number) {\n// component bad_one\n";
@@ -243,10 +243,10 @@ fn every_declaration_of_the_language_and_every_spelling_of_a_number_is_read() {
     let lines = |rule: &str, path: &str, text: &str| -> Vec<usize> {
         faults(rule, path, text).into_iter().map(|(line, _)| line).collect()
     };
-    let declared = "pose eye_size = 1\ngesture nod_once asked { }\nposture sit_down while true { }\nlayer face_mood { }\nmeasure mail_page\nwindows win_list max 2\npages all_settings { }\nimage mail_pic = html from body\nfigure top_hat = file \"hat.svg\"\nshader sky_blue = file \"sky.wgsl\"\nprop été_max = 1\nimage mail_pic { }\nfigure top_hat { }\nshader sky_blue { }\n";
-    assert_eq!(lines("naming-plm-camel", "a.plm", declared), (1..=11).collect::<Vec<_>>());
-    let short = "pose btn = 1\nfigure img = file \"a.svg\"\nlayer bg { }\n";
-    assert_eq!(lines("abbreviation-plm", "a.plm", short), [1, 2, 3]);
+    let declared = "pose eye_size = 1\ngesture nod_once asked { }\nposture sit_down while true { }\nlayer face_mood { }\nmeasure mail_page\nwindows win_list max 2\npages all_settings { }\nimage mail_pic = html from body\nfigure top_hat = file \"hat.svg\"\nshader sky_blue = file \"sky.wgsl\"\nprop été_max = 1\nservice network as my_net { online: bool }\nimage mail_pic { }\nfigure top_hat { }\nshader sky_blue { }\n";
+    assert_eq!(lines("naming-plm-camel", "a.plm", declared), (1..=12).collect::<Vec<_>>());
+    let short = "pose btn = 1\nfigure img = file \"a.svg\"\nlayer bg { }\nservice network as msg { online: bool }\n";
+    assert_eq!(lines("abbreviation-plm", "a.plm", short), [1, 2, 3, 4]);
     assert_eq!(lines("naming-let-value", "a.plm", "let gap_a = .7\nlet gap_b = -.7px\nlet été_max = 2s\n"), [1, 2, 3]);
     assert_eq!(lines("naming-let-computed", "a.plm", "let gap_a = .7 * scale\nlet été_max = base\n"), [1, 2]);
     assert_eq!(lines("naming-luau-variable", "a.luau", "const page_width = .7\n"), [1]);

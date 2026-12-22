@@ -49,8 +49,8 @@ echo end
 
 **Purpose** (`.plm`): sizes and values live in named `let` constants. A number outside the allowed values, or any
 percentage, is a finding unless the line starts with `let` or `spring`. Durations (`250ms`, `2s`) are allowed
-anywhere; a number with `px` or `deg` is allowed when the number alone is (`0px` with `0`); `.7` is read as `0.7` is
-written, without its `0`. Quoted text and `//` comments are ignored. A number glued to a letter, a digit, `_`, `.` or (before it) `#` is not
+anywhere; a number with `px` or `deg` is allowed when the number alone is (`0px` with `0`); `.7` and `0.7` are
+the same number for `allowed`. Quoted text and `//` comments are ignored. A number glued to a letter, a digit, `_`, `.` or (before it) `#` is not
 a number (`w2`, `1.2.3`, `#202020`).
 
 **Options:** `allowed`: numbers allowed anywhere, written as in the source (default: none).

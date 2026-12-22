@@ -40,7 +40,7 @@ written by the project, so nothing is excluded here.
 kind = "name-style"
 report = true
 files = ["**/*.plm"]
-options = { declaration = '^\s*(?:prop|fact|text|model|event|page|spring|pose|gesture|posture|layer|measure|windows|pages)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)|^\s*(?:image|figure|shader)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*=', style = "camelCase", comment = "//", message = "prop, fact, text, model, event, page and spring: camelCase" }
+options = { declaration = '^\s*(?:prop|fact|text|model|event|page|spring|pose|gesture|posture|layer|measure|windows|pages)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)|^\s*(?:image|figure|shader)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*=|^\s*service\s+[\w.]+\s+as\s+([\p{L}_][\p{L}\p{M}\p{N}_]*)', style = "camelCase", comment = "//", message = "name declared by the scene: camelCase" }
 
 [rules.naming-plm-pascal]
 kind = "name-style"
@@ -126,8 +126,8 @@ files = ["**/*.luau"]
 options = { declaration = '^\s*(?:local|const)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:true|false)\b', style = "camelCase", prefixes = ["is", "has", "can", "should"], comment = "--", message = "boolean: prefix is, has, can or should" }
 ```
 
-Abbreviations. A word of the short list of the program (`btn`, `cfg`, `idx`, `msg`, `nb`, `tmp`, `val`, `pos`,
-`bg`, `pg`...), or a word shorter than three letters, is a fault. The words allowed here are whole words: the axes
+Abbreviations. A word of the short list of the program (`btn`, `cfg`, `idx`, `msg`, `tmp`, `val`, `pos`,
+`bg`...), or a word shorter than three letters, is a fault. The words allowed here are whole words: the axes
 (`x`, `y`, `z`) and the short words of English (`of`, `is`, `to`...: `isOpen` starts with one). `words` adds
 abbreviations with their whole word. A project that accepts `id`, `w` or `px` adds them to `allowed`, and takes
 `id` out of `words`.
@@ -137,7 +137,7 @@ abbreviations with their whole word. A project that accepts `id`, `w` or `px` ad
 kind = "abbreviation"
 report = true
 files = ["**/*.plm"]
-options = { declaration = '^\s*(?:let|prop|fact|text|model|event|page|spring|pose|gesture|posture|layer|measure|windows|pages|part|library|component)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)|^\s*(?:image|figure|shader)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*=', allowed = ["x", "y", "z", "ok", "of", "to", "in", "on", "at", "by", "is", "as", "or", "no", "up", "if", "do"], words = { id = "identifier", max = "maximum", min = "minimum", uid = "identifier", url = "address" }, comment = "//", message = "abbreviation: write whole words" }
+options = { declaration = '^\s*(?:let|prop|fact|text|model|event|page|spring|pose|gesture|posture|layer|measure|windows|pages|part|library|component)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)|^\s*(?:image|figure|shader)\s+([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*=|^\s*service\s+[\w.]+\s+as\s+([\p{L}_][\p{L}\p{M}\p{N}_]*)', allowed = ["x", "y", "z", "ok", "of", "to", "in", "on", "at", "by", "is", "as", "or", "no", "up", "if", "do"], words = { id = "identifier", max = "maximum", min = "minimum", uid = "identifier", url = "address" }, comment = "//", message = "abbreviation: write whole words" }
 
 [rules.abbreviation-luau]
 kind = "abbreviation"

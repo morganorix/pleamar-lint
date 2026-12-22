@@ -1,5 +1,8 @@
 //! Reading of Luau code without its texts.
 
+/// Words that follow a value: a `const` before one of them is a name.
+const AFTER_VALUE: &[&str] = &["and", "do", "else", "elseif", "end", "or", "then", "until"];
+
 /// What a piece of Luau source is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Piece {
@@ -43,21 +46,39 @@ pub fn is_block_comment(piece: &str) -> bool {
     piece.strip_prefix("--").and_then(long_bracket_length).is_some()
 }
 
-/// Whether `word`, followed by `next`, is the `const` of a declaration, which is read like `local`.
+/// Places, among the `words` of a code, of each `const` that opens a declaration, which is read like
+/// `local`. `const` stays a name elsewhere: `t.const`, `const and x`.
 #[must_use]
-pub fn declares_constant(word: &str, next: &str) -> bool {
-    word == "const" && next.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
+pub fn constant_declarations<'text>(words: impl IntoIterator<Item = &'text str>) -> Vec<usize> {
+    let mut found = Vec::new();
+    let (mut before, mut last) = ("", "");
+    for (index, word) in words.into_iter().enumerate() {
+        let is_name = word.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_');
+        if last == "const" && !matches!(before, "." | ":") && is_name && !AFTER_VALUE.contains(&word) {
+            found.push(index - 1);
+        }
+        (before, last) = (last, word);
+    }
+    found
 }
 
 /// `text` with its block comments written as line comments, so that each of their lines is read as one.
+/// The code that follows a block comment on its last line is left out: it is no comment.
 #[must_use]
 pub fn with_line_comments(text: &str) -> String {
     let mut code = String::with_capacity(text.len());
+    let mut after_block = false;
     for (kind, piece) in pieces(text) {
         if kind != Piece::Comment || !is_block_comment(piece) {
-            code.push_str(piece);
+            if after_block && kind != Piece::Comment {
+                push_spaces(&mut code, piece);
+            } else {
+                code.push_str(piece);
+            }
+            after_block = after_block && !piece.contains('\n');
             continue;
         }
+        after_block = true;
         let opened = piece.trim_start_matches('-').trim_start_matches('[').trim_start_matches('=');
         let body = opened.strip_prefix('[').unwrap_or(opened);
         let closed = body.strip_suffix(']').map(|rest| rest.trim_end_matches('='));
@@ -198,6 +219,21 @@ mod tests {
         assert_eq!(code_only("a = `{_G.x} -- é`"), "a = `{_G.x} -- é`");
         assert_eq!(code_only("a = \"é\nb"), "a =   \nb");
         assert_eq!(code_only("a = [[é\nb"), "a =    \n ");
+    }
+
+    #[test]
+    fn const_is_a_name_unless_it_declares() {
+        let places = |code: &str| constant_declarations(code.split(' '));
+        assert_eq!(places("const x = 1 const function f ( )"), [0, 4]);
+        assert_eq!(places("y = t . const z = 1"), Vec::<usize>::new());
+        assert_eq!(places("if const then x = const or y end"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn block_comments_become_line_comments_without_the_code_after_them() {
+        assert_eq!(with_line_comments("a --[[ x\ny ]] b\nc"), "a --  x\n-- y   \nc");
+        assert_eq!(with_line_comments("--[=[ x ]=] b -- z"), "--  x    -- z");
+        assert_eq!(without_strings(&with_line_comments("--[[x]] [[\ny]] b\nc")), "-- x   \n    b\nc");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The blocks of Luau code (`function`, `if`, `for`, `while`, `repeat`, `do`), read without the texts
 //! and comments. An `if` expression (`x = if a then b else c`) has no `end` and is no block.
 
-use crate::core::luau::{Piece, declares_constant, pieces};
+use crate::core::luau::{Piece, constant_declarations, pieces};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -83,11 +83,8 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
         line += piece.matches('\n').count();
     }
     read_code(text.get(start..end).unwrap_or_default(), &mut line, &mut found);
-    for index in 1..found.len() {
-        let next = found.get(index).map_or("", |token| token.text);
-        if let Some(constant) = found.get_mut(index - 1)
-            && declares_constant(constant.text, next)
-        {
+    for index in constant_declarations(found.iter().map(|token| token.text)) {
+        if let Some(constant) = found.get_mut(index) {
             constant.text = "local";
         }
     }

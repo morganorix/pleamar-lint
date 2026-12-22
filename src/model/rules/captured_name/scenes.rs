@@ -38,7 +38,7 @@ const NAMING: &[&str] = &[
 ];
 
 /// The properties whose values are words of the language.
-const WORDED: &[&str] = &["align", "anchor", "fit", "role"];
+const WORDED: &[&str] = &["agent", "align", "anchor", "fit", "mode", "role", "shape"];
 
 /// The shapes a `zone` or a `clip` takes, each with or without a name.
 const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];

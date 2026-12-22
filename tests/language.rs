@@ -67,10 +67,16 @@ fn names_of_any_alphabet_are_read_whole() {
 
 #[test]
 fn every_statement_that_gives_a_name_makes_its_readers_checked() {
-    for keyword in ["pose", "image", "figure", "font", "shader", "gesture", "posture", "service", "pages"] {
+    for keyword in ["pose", "image", "figure", "font", "shader", "gesture", "posture", "pages"] {
         let text = format!("{keyword} thing = 1\n");
         let names = declared_names("a.plm", &text, &BTreeSet::from([1]));
         assert_eq!(names, BTreeSet::from(["thing".to_owned()]), "{keyword}");
+    }
+    // The name a service is read by: the one after `as`, or its own.
+    for (header, name) in [("clock", "clock"), ("network as net", "net"), ("clock.seconds as tick", "tick")] {
+        let text = format!("service {header} {{ online: bool }}\n");
+        let names = declared_names("a.plm", &text, &BTreeSet::from([1]));
+        assert_eq!(names, BTreeSet::from([name.to_owned()]), "{header}");
     }
 }
 
@@ -78,6 +84,12 @@ fn every_statement_that_gives_a_name_makes_its_readers_checked() {
 fn a_luau_block_comment_is_read_line_by_line() {
     let text = "--[[\nDer Knopf ist nicht hier und das\n]]\nlocal text = [[\nund das ist nicht]]\n--[==[ Die Liste ist nicht leer ]==]\n";
     assert_eq!(lines(&found(STARTER, "a.luau", text)), [2, 6]);
+}
+
+#[test]
+fn code_after_a_luau_block_comment_is_not_a_comment() {
+    let text = "f(--[[ note ]] der, ist)\nf(--[[ note ]] [[der\nist nicht]], 1) -- der Knopf ist hier\nlocal a = 1 --[[ one ]] + 2 -- der Knopf ist hier\n";
+    assert_eq!(lines(&found(STARTER, "a.luau", text)), [3, 4]);
 }
 
 #[test]
@@ -155,6 +167,26 @@ fn words_of_the_language_and_declared_names_are_not_reads() {
 }
 
 #[test]
+fn values_that_are_words_are_not_reads() {
+    let grammar = include_str!("fixtures/grammar-0.17.txt");
+    for (category, before, after) in [
+        ("text.align", "text \"a\" { align: ", " }"),
+        ("layout.align", "row { align: ", " }"),
+        ("group.mode", "group { mode: ", "; box { size: 5, 5 } }"),
+        ("image.fit", "image pic { size: 5, 5; fit: ", " }"),
+        ("particles.shape", "particles { count: 3; shape: ", " }"),
+        ("role", "zone box z { size: 5, 5; role: ", " }"),
+        ("agent", "box { size: 5, 5; agent: ", " }"),
+        ("cursors", "zone box z { size: 5, 5; cursor: ", " }"),
+    ] {
+        let words = grammar.lines().find_map(|line| line.strip_prefix(category)?.strip_prefix(": "));
+        for word in words.unwrap().split_whitespace() {
+            assert_eq!(captured(&format!("{before}{word}{after}"), word), 0, "{category}: {word}");
+        }
+    }
+}
+
+#[test]
 fn words_of_the_scene_language_stay_apart() {
     let similar = "[rules.similar-code]\nfiles = ['*.plm']\noptions = { minimum_lines = 5, minimum_tokens = 8, comment = '//' }\n";
     let shape = |word: &str, size: &str| {
@@ -207,6 +239,26 @@ const CATEGORIES: &[&str] = &[
     "units",
 ];
 
+/// The categories whose words no rule can mistake for a name of the project, each with why.
+const OTHER: &[(&str, &str)] = &[
+    ("language", "the version, not a word"),
+    ("library", "the statements a library may hold, all in `statements` or in the lists by hand"),
+    ("documented", "the statements again, as the documentation lists them"),
+    ("mounts", "a word of `mount` only"),
+    ("check_options", "options of the command line"),
+    ("properties", "always written before a colon: the name of a field, never a read"),
+    ("services", "written after `service` only; read as the name the scene gives it"),
+    ("springs", "names of springs that a scene may declare again: they are names, not words"),
+    ("surface", "values of a property of `surface`, which reads no name of a component"),
+    ("agent", "words of `agent:`, checked by `values_that_are_words_are_not_reads`"),
+    ("role", "words of `role:`, checked by `values_that_are_words_are_not_reads`"),
+    ("text", "words of `align:`, checked by `values_that_are_words_are_not_reads`"),
+    ("layout", "words of `align:`, checked by `values_that_are_words_are_not_reads`"),
+    ("group", "words of `mode:`, checked by `values_that_are_words_are_not_reads`"),
+    ("image", "words of `fit:`, checked by `values_that_are_words_are_not_reads`"),
+    ("particles", "words of `shape:`, checked by `values_that_are_words_are_not_reads`"),
+];
+
 /// Words of the grammar that no list holds, each with why.
 const ABSENT: &[(&str, &str)] = &[("%", "a mark, not a word")];
 
@@ -223,4 +275,15 @@ fn every_word_of_the_grammar_is_known_or_has_a_reason() {
         .filter(|word| !known.contains(word) && !ABSENT.iter().any(|(absent, _)| absent == word))
         .collect();
     assert!(missing.is_empty(), "words of the grammar no list holds: {missing:?}");
+    let unexplained: Vec<&str> = grammar
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .map(|(category, _)| category)
+        .filter(|category| !CATEGORIES.contains(category))
+        .filter(|category| {
+            let family = category.split('.').next().unwrap_or(category);
+            !OTHER.iter().any(|(other, _)| *other == family)
+        })
+        .collect();
+    assert!(unexplained.is_empty(), "categories of the grammar with no reason to be left out: {unexplained:?}");
 }

@@ -8,11 +8,12 @@ use repository::Project;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
-const FILES: [(&str, &str); 4] = [
+const FILES: [(&str, &str); 5] = [
     ("src/a.luau", "local ab, cd = 1, 2\n"),
     ("b.sh", "echo ab\n"),
     (".tache/notes.md", "ab\n"),
     (".claude/notes.md", "ab\n"),
+    (".pleamar-lint/config.toml", "[project]\nignore = [\".tache\", \".claude\"]\n"),
 ];
 
 fn read(project: &Project, path: &str) -> String {

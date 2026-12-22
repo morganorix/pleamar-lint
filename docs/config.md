@@ -4,6 +4,9 @@ Each project keeps its configuration in `<project>/.pleamar-lint/config.toml`; `
 Nothing specific to a project is written in the program.
 
 ```toml
+[project]
+ignore = ["build", "**/notes"]  # optional: folders and files never read
+
 [rules.<rule>]
 kind = "forbidden-pattern"     # optional, default: the name of the rule (rules.md)
 enabled = true                 # optional, default true
@@ -20,6 +23,10 @@ from = "src/View/Page/*.plm"
 also = ["menu.plm"]
 ```
 
+- **Ignored.** A folder or a file that matches a pattern of `[project] ignore` is never read: not by the check,
+  not by `--rename`, not by the proofs. The patterns are those of `files`, relative to the project root: `notes`
+  is the folder at the root, `**/notes` any folder of that name. A folder takes all it holds with it. The check
+  also leaves out what git ignores (`.gitignore`); without git, only `ignore` does.
 - **Name and kind.** Without `kind`, the name of the table is the kind (`[rules.whitespace]`). With `kind`, the
   name is free (lower-case letters, digits and `-`, not `exception` or `baseline`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown

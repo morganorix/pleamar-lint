@@ -1,6 +1,7 @@
 //! Outside access: files, git, the cache, external tools.
 
 pub mod cache;
+pub mod configuration;
 pub mod files;
 pub mod git;
 pub mod project_rules;

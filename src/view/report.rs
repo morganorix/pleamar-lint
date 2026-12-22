@@ -99,6 +99,10 @@ pub fn rename_lines(renaming: &Renaming, dry_run: bool) -> Vec<String> {
         let names = counted(renaming.chained, "name");
         lines.push(format!("pleamar-lint: warning: the map has {names} both old and new: do not run it twice"));
     }
+    if !renaming.unread.is_empty() {
+        let files = renaming.unread.join(", ");
+        lines.push(format!("pleamar-lint: warning: not read, an old name is in: {files}"));
+    }
     lines.push(format!(
         "pleamar-lint: {} in {}{note}",
         counted(renaming.replacements, "replacement"),

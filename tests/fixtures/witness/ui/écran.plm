@@ -1,0 +1,8 @@
+// écran principal — главный экран — 主画面
+let bordé: 4
+box {
+	at: 10px, 2deg
+	size: 50%, 3
+	fade: 200ms
+	wait: 2s
+}

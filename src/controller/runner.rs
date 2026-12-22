@@ -4,7 +4,7 @@ use crate::controller::arguments::{Request, Selection};
 use crate::controller::scope::decide;
 use crate::core::fingerprint::fingerprint;
 use crate::model::baseline::{self, Baseline};
-use crate::model::configuration::Configuration;
+use crate::model::configuration::{Configuration, Ignored};
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::{Finding, Report};
@@ -16,7 +16,7 @@ use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, LastRun};
 use crate::service::files::{
-    is_folder, project_files, read_text, read_text_if_present, running_program, write_text_atomically,
+    is_folder, project_files_without, read_text, read_text_if_present, running_program, write_text_atomically,
 };
 use crate::service::git::Repository;
 use crate::service::project_rules;
@@ -83,6 +83,13 @@ pub fn run(request: &Request) -> Result<Outcome, Error> {
     run_with(request, &[])
 }
 
+/// The files of the project, without those of `[project] ignore` nor those git ignores.
+fn listed_files(root: &std::path::Path, ignored: &Ignored) -> Result<Vec<String>, Error> {
+    // Without git, nothing is ignored by it.
+    let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
+    project_files_without(root, |path| by_git.contains(path) || ignored.contains(path))
+}
+
 /// Keeps the rules that failed last time, and adds their failed files to the scope.
 fn retry_failures(
     last: &LastRun,
@@ -131,8 +138,10 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     let baseline_path = request.root.join(baseline::FILE);
     let noted = if request.write_baseline { Baseline::default() } else { read_baseline(&baseline_path)? };
     let project = match &request.selection {
-        Selection::All => project_files(&request.root)?,
-        Selection::Files(files) => files.clone(),
+        Selection::All => listed_files(&request.root, configuration.ignored())?,
+        Selection::Files(files) => {
+            files.iter().filter(|path| !configuration.ignored().contains(path)).cloned().collect()
+        }
     };
     if let Some(path) = request.added.iter().find(|path| project.binary_search(path).is_err()) {
         return Err(Error::Usage(format!("`LINT_ADD`: no file `{path}` in the project")));
@@ -147,7 +156,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         configuration: fingerprint(text.as_bytes()),
         failures: Vec::new(),
     };
-    let mut decision = decide(request, repository.as_ref(), &current, last.as_ref(), configuration.links(), &project)?;
+    let mut decision = decide(request, repository.as_ref(), &current, last.as_ref(), &configuration, &project)?;
     if request.list_only {
         return Ok(listed(decision.scope, decision.summary, project));
     }
@@ -178,7 +187,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         request,
         &project,
         &rules,
-        &configuration.names(),
+        &configuration,
         decision.scope.as_ref(),
         &remembered,
         retried.is_none() && !request.write_baseline,
@@ -292,12 +301,13 @@ fn check(
     request: &Request,
     project: &[String],
     rules: &[ActiveRule],
-    known_rules: &[&str],
+    configuration: &Configuration,
     scope: Option<&Scope>,
     remembered: &Remembered<'_>,
     every_rule: bool,
 ) -> Result<Checking, Error> {
     let cache = remembered.clean;
+    let known_rules: &[&str] = &configuration.names();
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
         for path in files_of_rule(rule, project, scope) {
@@ -308,7 +318,7 @@ fn check(
     // Looked for in the whole project, even when only some files are checked.
     let whole_project = match request.selection {
         Selection::Files(_) if rules.iter().any(|rule| rule.has_references() || rule.rule().tool().is_some()) => {
-            Some(project_files(&request.root)?)
+            Some(listed_files(&request.root, configuration.ignored())?)
         }
         _ => None,
     };

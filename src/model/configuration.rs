@@ -20,6 +20,7 @@ pub struct Configuration {
     rules: BTreeMap<&'static str, ConfiguredRule>,
     links: Vec<Link>,
     levels: Levels,
+    ignored: Ignored,
 }
 
 /// One `[rules.<name>]` table, with its rule built from its options.
@@ -61,6 +62,55 @@ impl ConfiguredRule {
             })?),
         })
     }
+}
+
+/// The `[project]` table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectSettings {
+    #[serde(default)]
+    ignore: Vec<String>,
+}
+
+/// The folders and files never read (`[project] ignore`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ignored(Vec<Pattern>);
+
+impl Ignored {
+    /// Whether the relative `path`, or a folder holding it, matches a pattern.
+    #[must_use]
+    pub fn contains(&self, path: &str) -> bool {
+        let ends = path.match_indices('/').map(|(end, _)| end).chain([path.len()]);
+        ends.filter_map(|end| path.get(..end)).any(|start| self.0.iter().any(|pattern| pattern.matches(start)))
+    }
+
+    /// Reads the `[project]` table of a configuration `text`, and no other: renaming and proofs
+    /// do not build the rules.
+    ///
+    /// # Errors
+    ///
+    /// Malformed TOML, an unknown key or a pattern that [`Pattern::fault`] refuses.
+    pub fn parse(text: &str) -> Result<Self, ParseError> {
+        for (key, value) in DeTable::parse(text).map_err(|error| refused(text, &error))?.into_inner() {
+            if key.get_ref() == "project" {
+                return Self::read(text, value);
+            }
+        }
+        Ok(Self::default())
+    }
+
+    fn read(text: &str, value: toml::Spanned<DeValue<'_>>) -> Result<Self, ParseError> {
+        let settings =
+            ProjectSettings::deserialize(ValueDeserializer::from(value)).map_err(|error| refused(text, &error))?;
+        match settings.ignore.iter().find_map(|one| Pattern::fault(one).map(|fault| (one, fault))) {
+            Some((one, fault)) => Err(ParseError { line: None, message: format!("project: pattern `{one}`: {fault}") }),
+            None => Ok(Self(settings.ignore.iter().map(|one| Pattern::new(one)).collect())),
+        }
+    }
+}
+
+fn refused(text: &str, error: &toml::de::Error) -> ParseError {
+    ParseError { line: error.span().map(|span| line_of(text, span.start)), message: error.message().to_owned() }
 }
 
 /// Settings shared by every rule, with the options `T` of the rule in a sub-table `options`.
@@ -136,10 +186,7 @@ impl Configuration {
     /// Malformed TOML, a wrong type, an unknown key, a rule with an empty `files` list or a
     /// pattern that [`Pattern::fault`] refuses.
     pub(crate) fn parse_with(text: &str, registry: &[(&'static str, Load)]) -> Result<Self, ParseError> {
-        let refused = |error: toml::de::Error| ParseError {
-            line: error.span().map(|span| line_of(text, span.start)),
-            message: error.message().to_owned(),
-        };
+        let refused = |error: toml::de::Error| refused(text, &error);
         let mut configuration = Self::default();
         for (key, value) in DeTable::parse(text).map_err(refused)?.into_inner() {
             if key.get_ref() == "scope" {
@@ -147,8 +194,13 @@ impl Configuration {
                 configuration.links = validated_links(settings.links)?;
                 continue;
             }
+            if key.get_ref() == "project" {
+                configuration.ignored = Ignored::read(text, value)?;
+                continue;
+            }
             if key.get_ref() != "rules" {
-                return Err(unknown_field(line_of(text, key.span().start), key.get_ref(), &["rules", "scope"]));
+                let line = line_of(text, key.span().start);
+                return Err(unknown_field(line, key.get_ref(), &["project", "rules", "scope"]));
             }
             let line = line_of(text, value.span().start);
             let DeValue::Table(rules) = value.into_inner() else {
@@ -200,6 +252,12 @@ impl Configuration {
     #[must_use]
     pub fn levels(&self) -> &Levels {
         &self.levels
+    }
+
+    /// What the `[project]` table leaves out.
+    #[must_use]
+    pub fn ignored(&self) -> &Ignored {
+        &self.ignored
     }
 
     /// The links of the `[scope]` table.

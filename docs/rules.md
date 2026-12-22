@@ -32,7 +32,8 @@ grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language
 
 ## whitespace
 
-**Purpose:** no tab character and no trailing space on any line. **Options:** none.
+**Purpose:** no tab character and no trailing space on any line. **Options:** `tabs` (default false):
+with `options = { tabs = true }`, tabulations are allowed, except at the end of a line.
 
 Faulty (`␉` is a tab, `·` a trailing space):
 ```

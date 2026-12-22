@@ -3,6 +3,7 @@
 
 use crate::core::alignment::align;
 use crate::core::luau::{Piece, pieces};
+use crate::core::script::counted_lines;
 use crate::model::rules::{code_of, compiled};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,8 +38,7 @@ impl Proof {
         let extensions: &[&str] = match self {
             Self::SameNames => &["plm", "luau"],
             Self::SameLogic => &["luau"],
-            Self::SameCode if path.starts_with("bin/") => return true,
-            Self::SameCode => &["plm", "luau", "sh", "py", "fish"],
+            Self::SameCode => &["plm", "luau", "sh", "bash", "py", "fish"],
         };
         extensions.iter().any(|&extension| has_extension(path, extension))
     }
@@ -115,7 +115,6 @@ type Line<'text> = (usize, Vec<&'text str>);
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[\p{L}_]\w*|\d[\w.]*|\S"));
 static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| compiled(r"pleamar-lint: *allow [\w-]+"));
-static TRAILING: LazyLock<Regex> = LazyLock::new(|| compiled(r#"\s+# [^"'`]*$"#));
 
 /// The pieces of a `.plm` text: its `//` comments and the rest.
 fn scene_pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
@@ -330,29 +329,6 @@ fn source_lines(path: &str, text: &str) -> Vec<(usize, String)> {
     lines
 }
 
-/// The lines that count in a script: blank lines and comments removed, except the first line of
-/// the interpreter, `shellcheck` and `pleamar-lint: allow` directives.
-fn script_lines(text: &str) -> Vec<(usize, String)> {
-    (1..)
-        .zip(text.split('\n'))
-        .filter_map(|(number, line)| {
-            let comment = TRAILING.find(line);
-            let kept = match comment {
-                Some(found) if !found.as_str().contains("pleamar-lint: allow") => {
-                    line.get(..found.start()).unwrap_or(line)
-                }
-                _ => line,
-            }
-            .trim();
-            let counts = !kept.starts_with('#')
-                || kept.starts_with("#!")
-                || kept.contains("shellcheck")
-                || kept.contains("pleamar-lint: allow");
-            (!kept.is_empty() && counts).then(|| (number, kept.to_owned()))
-        })
-        .collect()
-}
-
 /// The first line of code that differs between two versions of the file `path`.
 #[must_use]
 pub fn same_code(path: &str, before: &str, after: &str) -> Option<Deviation> {
@@ -360,7 +336,7 @@ pub fn same_code(path: &str, before: &str, after: &str) -> Option<Deviation> {
         if has_extension(path, "plm") || has_extension(path, "luau") {
             source_lines(path, text)
         } else {
-            script_lines(text)
+            counted_lines(text, has_extension(path, "py"))
         }
     };
     let (old, new) = (lines(before), lines(after));

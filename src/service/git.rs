@@ -63,6 +63,18 @@ impl Repository {
         Ok(listed(&self.run(&["ls-files", "--cached", "--others", "--exclude-standard", "-z"])?))
     }
 
+    /// Untracked files and folders under the project that git ignores; an ignored folder is
+    /// given once, without its content. A project wholly ignored gives nothing.
+    ///
+    /// # Errors
+    ///
+    /// Git refusing the listing.
+    pub fn ignored(&self) -> Result<BTreeSet<String>, String> {
+        let found = self.run(&["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])?;
+        let entries = listed(&found).into_iter().map(|path| path.trim_end_matches('/').to_owned());
+        Ok(entries.filter(|path| path != ".").collect())
+    }
+
     /// Content of `path` in `base`; `None` when it was not there.
     ///
     /// # Errors
@@ -130,14 +142,22 @@ impl Repository {
             .collect())
     }
 
+    /// Bytes of `path`, which `revision` holds.
+    ///
+    /// # Errors
+    ///
+    /// Git failing.
+    pub fn bytes_in(&self, revision: &str, path: &str) -> Result<Vec<u8>, String> {
+        output(&self.root, &["show", "--end-of-options", &format!("{revision}:./{path}")])
+    }
+
     /// Content of `path`, which `revision` holds.
     ///
     /// # Errors
     ///
     /// Git failing, or content that is not UTF-8.
     pub fn text_in(&self, revision: &str, path: &str) -> Result<String, String> {
-        let output = output(&self.root, &["show", "--end-of-options", &format!("{revision}:./{path}")])?;
-        String::from_utf8(output).map_err(|_| format!("`{path}` in `{revision}` is not UTF-8"))
+        String::from_utf8(self.bytes_in(revision, path)?).map_err(|_| format!("`{path}` in `{revision}` is not UTF-8"))
     }
 
     fn run(&self, arguments: &[&str]) -> Result<String, String> {

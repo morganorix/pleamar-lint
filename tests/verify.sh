@@ -1,6 +1,6 @@
 #!/bin/sh
 # Every check of the crate: format, clippy without warning, tests, documentation links, cargo-deny.
-# Low priority and two jobs: the machine has 7.6 GB of memory.
+# Low priority and two jobs: a build must not starve the rest of the session of memory.
 set -e
 cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS=2

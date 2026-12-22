@@ -3,6 +3,7 @@
 use crate::model::error::Error;
 use crate::model::logic::{self, Renamed};
 use crate::model::proof::{Deviation, Proof, admitted_names, same_code, same_names};
+use crate::service::configuration::ignored_by;
 use crate::service::files::read_text_if_present;
 use crate::service::git::Repository;
 use crate::service::tools::Compiler;
@@ -79,16 +80,31 @@ impl Comparison {
 ///
 /// When a reference is unknown, a file cannot be read or the compiler is missing or fails:
 /// nothing is then proven.
-pub fn run(root: &Path, proof: Proof, base: &str, after: Option<&str>) -> Result<Proven, Error> {
+pub fn run(root: &Path, configuration: &Path, proof: Proof, base: &str, after: Option<&str>) -> Result<Proven, Error> {
+    let ignored = ignored_by(configuration)?;
     let repository = Repository::open(root).map_err(Error::Command)?;
     for revision in [Some(base), after].into_iter().flatten() {
         repository.verify(revision).map_err(Error::Command)?;
     }
     let mut comparison = Comparison::new(proof, root)?;
-    let old = Version { root, repository: &repository, revision: Some(base) };
-    let new = Version { root, repository: &repository, revision: after };
+    let old = Version { root, repository: &repository, revision: Some(base), ignored: &ignored };
+    let new = Version { root, repository: &repository, revision: after, ignored: &ignored };
     let (old_files, new_files) = (old.files()?, new.files()?);
-    let paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).filter(|path| proof.reads(path)).collect();
+    let mut paths: BTreeSet<&String> = old_files.keys().chain(new_files.keys()).collect();
+    let mut scripts = BTreeSet::new();
+    if proof == Proof::SameCode {
+        for &path in paths.iter().filter(|path| !proof.reads(path)) {
+            let (before, now) = (old_files.get(path), new_files.get(path));
+            // Two equal references cannot differ: no need to read them.
+            if before.is_some_and(|content| content.is_some() && now == Some(content)) {
+                continue;
+            }
+            if (now.is_some() && new.starts_as_script(path)?) || (before.is_some() && old.starts_as_script(path)?) {
+                scripts.insert(path);
+            }
+        }
+    }
+    paths.retain(|path| proof.reads(path) || scripts.contains(path));
     let mut proven = Proven { deviations: Vec::new(), files: paths.len() };
     for path in paths {
         let (Some(old_content), Some(new_content)) = (old_files.get(path), new_files.get(path)) else {

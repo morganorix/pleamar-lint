@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# début 
+salué() {
+	echo bonjour	
+}
+salué

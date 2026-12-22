@@ -48,9 +48,9 @@ pub fn main(project: &[Kind]) -> ExitCode {
 fn perform(Request { root, configuration, .. }: &Request, action: &Action) -> ExitCode {
     let done = match action {
         Action::Start => starter::run(configuration).map(|()| (vec![started_line(configuration)], true)),
-        Action::Rename { map, dry_run } => rename::run(root, map, *dry_run)
+        Action::Rename { map, dry_run } => rename::run(root, configuration, map, *dry_run)
             .map(|renaming| (rename_lines(&renaming, *dry_run), renaming.refusals.is_empty())),
-        Action::Prove { proof, base, after } => proofs::run(root, *proof, base, after.as_deref())
+        Action::Prove { proof, base, after } => proofs::run(root, configuration, *proof, base, after.as_deref())
             .map(|proven| (proof_lines(*proof, &proven.deviations, proven.files), proven.holds())),
     };
     match done {

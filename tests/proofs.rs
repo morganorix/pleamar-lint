@@ -50,7 +50,8 @@ fn same_logic_compares_the_instructions_of_two_references() {
 
 #[test]
 fn same_code_accepts_comments_only() {
-    let project = Project::new("code", &[("a.luau", "a = 1 -- old\n"), ("bin/tool", "#!/bin/sh\necho a\n")]);
+    let ignore = (".pleamar-lint/config.toml", "[project]\nignore = [\".tache\"]\n");
+    let project = Project::new("code", &[ignore, ("a.luau", "a = 1 -- old\n"), ("bin/tool", "#!/bin/sh\necho a\n")]);
     project.write("a.luau", "-- new\na = 1\n");
     project.write("bin/tool", "#!/bin/sh\n# said\necho a\n");
     project.write(".tache/notes.luau", "b = 2\n");

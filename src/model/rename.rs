@@ -1,7 +1,9 @@
 //! `--rename`: the map of names, and what it changes in the texts of a project.
 
+use crate::model::rules::compiled;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 /// A name, the one that replaces it, and the files concerned.
 #[derive(Debug, Clone)]
@@ -19,6 +21,22 @@ pub struct RenameMap {
 }
 
 impl RenameMap {
+    /// The paths of those of `files`, each a `(path, text)`, that hold a name the map replaces.
+    #[must_use]
+    pub fn holders(&self, files: &[(String, String)]) -> Vec<String> {
+        let held = |(path, text): &&(String, String)| {
+            let everywhere = self.everywhere.iter().map(|(old, new)| (old, new));
+            let local = self.local.iter().filter(|local| local.files.is_match(path));
+            let olds: BTreeSet<&str> = everywhere
+                .chain(local.map(|local| (&local.old, &local.new)))
+                .filter(|(old, new)| old != new)
+                .map(|(old, _)| old.as_str())
+                .collect();
+            spans(text).any(|(is_word, piece)| is_word && olds.contains(piece))
+        };
+        files.iter().filter(held).map(|(path, _)| path.clone()).collect()
+    }
+
     fn chained(&self) -> usize {
         let pairs = || {
             let everywhere = self.everywhere.iter().map(|(old, new)| (old.as_str(), new.as_str()));
@@ -40,6 +58,8 @@ pub struct Renaming {
     pub replacements: usize,
     /// New names of the map that are also old ones: run again, the map would replace them too.
     pub chained: usize,
+    /// Text files that hold an old name but are not of a kind renamed: left as they are.
+    pub unread: Vec<String>,
 }
 
 /// Reads a map, one `old new [glob]` per line, `#` starting a comment. Returns it with one line
@@ -73,7 +93,13 @@ pub fn read_map(shown: &str, text: &str) -> (RenameMap, Vec<String>) {
 /// What `map` does to `files`, each a `(path, text)`.
 #[must_use]
 pub fn rename(map: &RenameMap, files: &[(String, String)]) -> Renaming {
-    let mut renaming = Renaming { refusals: Vec::new(), changed: Vec::new(), replacements: 0, chained: map.chained() };
+    let mut renaming = Renaming {
+        refusals: Vec::new(),
+        changed: Vec::new(),
+        replacements: 0,
+        chained: map.chained(),
+        unread: Vec::new(),
+    };
     for (path, text) in files {
         let mut names: BTreeMap<&str, &str> =
             map.everywhere.iter().map(|(old, new)| (old.as_str(), new.as_str())).collect();
@@ -109,12 +135,15 @@ pub fn rename(map: &RenameMap, files: &[(String, String)]) -> Renaming {
     renaming
 }
 
+/// A character of a word in any alphabet, combining marks included.
+static WORD: LazyLock<Regex> = LazyLock::new(|| compiled(r"\A\w\z"));
+
 fn starts_name(letter: char) -> bool {
     letter.is_alphabetic() || letter == '_'
 }
 
 fn continues_name(letter: char) -> bool {
-    letter.is_alphanumeric() || letter == '_'
+    letter.is_alphanumeric() || letter == '_' || WORD.is_match(letter.encode_utf8(&mut [0; 4]))
 }
 
 fn is_name(word: &str) -> bool {

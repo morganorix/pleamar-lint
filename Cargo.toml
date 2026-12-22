@@ -27,7 +27,7 @@ min_ident_chars = "warn"
 indexing_slicing = "warn"
 string_slice = "warn"
 
-# Line tables only in development and test builds: the machine has 7.6 GB of memory.
+# Line tables only in development and test builds: full debug information takes much memory to build.
 # Backtraces keep their line numbers.
 [profile.dev]
 debug = "line-tables-only"

@@ -300,7 +300,7 @@ mod tests {
         let comparing = rule(Rc::new(Comparing), &[]);
         assert_eq!(files_of_rule(&comparing, &project, Some(&changed("a.plm"))), ["a.plm", "b.plm"]);
         assert_eq!(files_of_rule(&comparing, &project, Some(&changed("x.sh"))), [] as [&str; 0]);
-        let single = rule(Rc::new(crate::model::rules::whitespace::Whitespace), &["list.txt"]);
+        let single = rule(Rc::new(crate::model::rules::whitespace::Whitespace::default()), &["list.txt"]);
         assert_eq!(files_of_rule(&single, &project, Some(&changed("a.plm"))), ["a.plm"]);
         assert_eq!(files_of_rule(&single, &project, Some(&changed("list.txt"))), ["a.plm", "b.plm"]);
     }

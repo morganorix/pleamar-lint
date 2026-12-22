@@ -2,7 +2,7 @@
 //! dependents.
 
 use crate::controller::arguments::{Reach, Request};
-use crate::model::configuration::Link;
+use crate::model::configuration::{Configuration, Link};
 use crate::model::error::Error;
 use crate::model::scope::{Scope, Sought, Summary, linked};
 use crate::service::cache::LastRun;
@@ -34,7 +34,7 @@ pub(super) fn decide(
     repository: Result<&Repository, &String>,
     current: &LastRun,
     last: Option<&LastRun>,
-    links: &[Link],
+    configuration: &Configuration,
     project: &[String],
 ) -> Result<Decision, Error> {
     if request.reach == Reach::All {
@@ -58,14 +58,17 @@ pub(super) fn decide(
             return Ok(all("configuration changed since the last run, cache ignored".to_owned()));
         }
     }
-    let (changed, files) = match repository.changed(base).and_then(|changed| Ok((changed, repository.files()?))) {
+    let (mut changed, mut files) = match repository.changed(base).and_then(|changed| Ok((changed, repository.files()?)))
+    {
         Ok(found) => found,
         Err(reason) => return Ok(all(reason)),
     };
     if changed.iter().any(|path| path.starts_with(CONFIGURATION_FOLDER)) {
         return Ok(all(format!("{CONFIGURATION_FOLDER} changed since {base}")));
     }
-    match targeted(request, repository, &changed, &files, links, project) {
+    changed.retain(|path| !configuration.ignored().contains(path));
+    files.retain(|path| !configuration.ignored().contains(path));
+    match targeted(request, repository, &changed, &files, configuration.links(), project) {
         Ok(found) => found,
         Err(reason) => Ok(all(reason)),
     }

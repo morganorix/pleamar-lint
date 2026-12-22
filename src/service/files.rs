@@ -3,7 +3,7 @@
 use crate::core::path::relative;
 use crate::model::error::Error;
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 
 /// Folder never entered: git internals hold no project file.
@@ -16,6 +16,15 @@ const SKIPPED_FOLDER: &str = ".git";
 ///
 /// [`Error::Read`] when a folder cannot be listed.
 pub fn project_files(root: &Path) -> Result<Vec<String>, Error> {
+    project_files_without(root, |_| false)
+}
+
+/// The [`project_files`] that `skipped` does not accept; a folder it accepts is not entered.
+///
+/// # Errors
+///
+/// Those of [`project_files`].
+pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<String>, Error> {
     let mut found = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -23,10 +32,11 @@ pub fn project_files(root: &Path) -> Result<Vec<String>, Error> {
         for entry in entries {
             let entry = entry.map_err(|error| read_error(&folder, &error))?;
             let kind = entry.file_type().map_err(|error| read_error(&entry.path(), &error))?;
+            let Some(path) = relative(root, &entry.path()).filter(|path| !skipped(path)) else { continue };
             if kind.is_dir() && entry.file_name() != SKIPPED_FOLDER {
                 folders.push(entry.path());
             } else if kind.is_file() {
-                found.extend(relative(root, &entry.path()));
+                found.push(path);
             }
         }
     }
@@ -149,6 +159,19 @@ fn state_if_present(path: &Path) -> Result<Option<fs::Metadata>, Error> {
 /// [`Error::Read`] when the file cannot be read.
 pub fn read_bytes(path: &Path) -> Result<Vec<u8>, Error> {
     fs::read(path).map_err(|error| read_error(path, &error))
+}
+
+/// The first `length` bytes of a file, fewer when it is shorter.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the file cannot be read.
+pub fn read_start(path: &Path, length: u64) -> Result<Vec<u8>, Error> {
+    let mut start = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(length).read_to_end(&mut start))
+        .map_err(|error| read_error(path, &error))?;
+    Ok(start)
 }
 
 /// Whether `path` is a folder.

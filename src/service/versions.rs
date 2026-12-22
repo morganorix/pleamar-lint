@@ -1,19 +1,11 @@
 //! A version of the project: a git reference, or the working copy with its untracked files.
 
+use crate::model::configuration::Ignored;
 use crate::model::error::Error;
-use crate::service::files::{is_plain_file, is_present, read_bytes};
+use crate::service::files::{is_plain_file, is_present, read_bytes, read_start};
 use crate::service::git::Repository;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// Folders of working notes, never read nor written.
-const SKIPPED: [&str; 3] = [".git", ".tache", ".claude"];
-
-/// Whether `path` is out of every folder of working notes.
-#[must_use]
-pub fn is_project_path(path: &str) -> bool {
-    !path.split('/').any(|part| SKIPPED.contains(&part))
-}
 
 /// One version of the project at `root`.
 #[derive(Debug, Clone, Copy)]
@@ -24,6 +16,8 @@ pub struct Version<'run> {
     pub repository: &'run Repository,
     /// Git reference; the working copy when absent.
     pub revision: Option<&'run str>,
+    /// What is never read.
+    pub ignored: &'run Ignored,
 }
 
 impl Version<'_> {
@@ -47,8 +41,24 @@ impl Version<'_> {
             }
             present
         };
-        files.retain(|path, _| is_project_path(path));
+        files.retain(|path, _| !self.ignored.contains(path));
         Ok(files)
+    }
+
+    /// Whether one of its files starts with `#!`, whatever the rest holds.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Read`] or [`Error::Command`] when it cannot be read.
+    pub fn starts_as_script(&self, path: &str) -> Result<bool, Error> {
+        let content = if let Some(revision) = self.revision {
+            self.repository.bytes_in(revision, path).map_err(Error::Command)?
+        } else if is_plain_file(self.root, path)? {
+            read_start(&self.root.join(path), 2)?
+        } else {
+            return Ok(false);
+        };
+        Ok(content.starts_with(b"#!"))
     }
 
     /// The text of one of its files; of a symbolic link, the path it names, as git keeps it.

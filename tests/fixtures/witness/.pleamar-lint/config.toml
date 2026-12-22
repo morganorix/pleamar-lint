@@ -1,0 +1,13 @@
+[project]
+ignore = ["generated", "notes.md"]
+
+[rules.whitespace]
+files = ["**/*.plm", "**/*.luau", "**/*.bash", "**/*.py", "tools/*"]
+options = { tabs = true }
+
+[rules.literal-outside-let]
+files = ["ui/**/*.plm"]
+
+[rules.function-length]
+files = ["**/*.luau"]
+options = { max_lines = 2 }

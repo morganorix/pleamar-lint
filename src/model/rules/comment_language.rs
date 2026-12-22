@@ -14,6 +14,7 @@
 //! betray another language, added to the short list of the program) and `message` (of the sure fault).
 
 use crate::core::luau::without_strings;
+use crate::model::exception::MARKER;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
@@ -32,6 +33,12 @@ const DEFAULT_MESSAGE: &str = "comment is not in English";
 
 /// Fewest words of a block of comment lines for a doubt.
 const MINIMUM_WORDS: usize = 5;
+
+/// Fewest letters outside the Latin script for a sure fault: `Δ` or `2π` alone is a symbol.
+const MINIMUM_FOREIGN_LETTERS: usize = 2;
+
+/// Both apostrophes: the typewriter one and the typographic one.
+const APOSTROPHES: [char; 2] = ['\'', '’'];
 
 /// Function words of French, Spanish and German that are no English word.
 const FOREIGN_WORDS: &[&str] = &[
@@ -160,8 +167,14 @@ impl CommentLanguage {
         if self.judge_lines(first, &prose, findings) {
             return;
         }
-        let words: Vec<String> = words(&prose).map(str::to_lowercase).collect();
-        if words.len() >= MINIMUM_WORDS && !words.iter().any(|word| ENGLISH_WORDS.contains(&word.as_str())) {
+        // The reason of an exception is about a rule: it does not tell the language of the comment.
+        let words: Vec<String> = prose
+            .split('\n')
+            .filter_map(|line| line.split(MARKER).next())
+            .flat_map(words)
+            .map(str::to_lowercase)
+            .collect();
+        if words.len() >= MINIMUM_WORDS && !words.iter().any(|word| is_english(word)) {
             let count = words.len();
             let message = format!("no common English word in {count} words: is this comment in English?");
             findings.push(LineFinding::doubt(first, message));
@@ -171,49 +184,90 @@ impl CommentLanguage {
     /// Whether `line` alone is surely in another language.
     fn betrays_another_language(&self, line: &str) -> bool {
         let lowered = line.to_lowercase();
-        let betrayed: BTreeSet<&str> = words(&lowered).filter(|word| self.words.contains(*word)).collect();
+        let betrayed: BTreeSet<&str> = words(&lowered)
+            .flat_map(|word| word.split(APOSTROPHES))
+            .filter(|part| self.words.contains(*part))
+            .collect();
         let letters = line.chars().filter(|letter| is_letter(*letter)).count();
         let foreign = line.chars().filter(|letter| is_letter(*letter) && !is_latin(*letter)).count();
-        betrayed.len() >= 2 || foreign * 2 > letters
+        betrayed.len() >= 2 || (foreign >= MINIMUM_FOREIGN_LETTERS && foreign * 2 > letters)
     }
 }
 
-/// The words of `text`: its runs of letters.
+/// The words of `text`: its runs of letters. An apostrophe inside a word belongs to it (`l'écran`).
 fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|letter: char| !letter.is_alphabetic()).filter(|word| !word.is_empty())
+    text.split(|letter: char| !letter.is_alphabetic() && !APOSTROPHES.contains(&letter))
+        .map(|word| word.trim_matches(APOSTROPHES))
+        .filter(|word| !word.is_empty())
+}
+
+/// Whether `word`, in lower case, is a common English word, contracted or not (`it's`, `don't`).
+fn is_english(word: &str) -> bool {
+    let start = word.split(APOSTROPHES).next().unwrap_or(word);
+    ENGLISH_WORDS.contains(&start) || word.ends_with("n't") || word.ends_with("n’t")
 }
 
 /// `comment` without what is not prose: quoted texts, paths, identifiers, addresses and code.
 /// Lines keep their numbers.
 fn prose(comment: &str) -> String {
-    let unquoted = QUOTED_TEXT.replace_all(comment, |quoted: &Captures<'_>| {
-        let ends = quoted.get(0).map_or(0, |found| found.as_str().matches('\n').count());
-        format!(" {}", "\n".repeat(ends))
-    });
-    let unquoted = SINGLE_QUOTED_TEXT.replace_all(&unquoted, "$1 $2");
+    // A lone quote (`12" wide`) must not pair with one of another line.
+    let paired = ['"', '`'].iter().all(|quote| comment.matches(*quote).count().is_multiple_of(2));
+    let unquoted = if paired {
+        without_quoted_texts(comment)
+    } else {
+        comment.split('\n').map(without_quoted_texts).collect::<Vec<_>>().join("\n")
+    };
     let lines: Vec<String> = unquoted
         .split('\n')
-        .map(|line| line.split_whitespace().filter(|token| !is_code(token)).collect::<Vec<_>>().join(" "))
+        .map(|line| line.split_whitespace().flat_map(prose_parts).collect::<Vec<_>>().join(" "))
         .collect();
     lines.join("\n")
 }
 
+/// `text` without its quoted texts. Lines keep their numbers.
+fn without_quoted_texts(text: &str) -> String {
+    let unquoted = QUOTED_TEXT.replace_all(text, |quoted: &Captures<'_>| {
+        let ends = quoted.get(0).map_or(0, |found| found.as_str().matches('\n').count());
+        format!(" {}", "\n".repeat(ends))
+    });
+    SINGLE_QUOTED_TEXT.replace_all(&unquoted, "$1 $2").into_owned()
+}
+
+/// The parts of `token` that are not code. It is cut where the script changes, since a language
+/// written without spaces holds its identifiers inside the sentence; an address stays whole.
+fn prose_parts(token: &str) -> Vec<&str> {
+    let is_foreign = |letter: char| is_letter(letter) && !is_latin(letter);
+    let address = token.starts_with(|letter: char| letter.is_ascii_alphabetic()) && token.contains("://");
+    let mut parts = Vec::new();
+    let mut rest = if address { "" } else { token };
+    while let Some(first) = rest.chars().next() {
+        let foreign = is_foreign(first);
+        let end = rest.find(|letter| is_foreign(letter) != foreign).unwrap_or(rest.len());
+        let (part, after) = rest.split_at(end);
+        if foreign || !is_code(part) {
+            parts.push(part);
+        }
+        rest = after;
+    }
+    parts
+}
+
 /// Whether `token` is a path, an identifier, an address or a piece of code.
 fn is_code(token: &str) -> bool {
-    let letters: Vec<char> = token.chars().collect();
+    let characters: Vec<char> = token.chars().collect();
     let marked = token.contains(['_', '/', '\\', '@', '=', '{', '}', '[', ']', '<', '>', '$', '#'])
         || token.contains("::")
         || token.contains("()")
         || token.starts_with("--");
-    // `1er` or `10px`; not `3秒`, whose letters are no Latin ones.
-    let numbered = letters.iter().any(char::is_ascii_digit) && letters.iter().any(char::is_ascii_alphabetic);
+    // `1er` or `10px`.
+    let numbered = characters.iter().any(char::is_ascii_digit) && characters.iter().any(char::is_ascii_alphabetic);
     // `file.luau`, `self:call`, `close(panel`.
-    let joined = letters.windows(3).any(|window| {
+    let joined = characters.windows(3).any(|window| {
         matches!(window, [before, '.' | ':' | '(', after]
             if before.is_ascii_alphanumeric() && after.is_ascii_alphanumeric())
     });
     // `panelHeight`.
-    let humped = letters
+    let humped = characters
         .windows(2)
         .any(|window| matches!(window, [before, after] if before.is_lowercase() && after.is_uppercase()));
     marked || numbered || joined || humped
@@ -299,6 +353,9 @@ mod tests {
             "Кнопка открывает панель после нажатия мыши",
             "ボタンを押すとパネルが開きます",
             "3秒後にパネルを閉じる",
+            "3秒後にUIを閉じる",
+            "パネルをclosePanelで閉じる",
+            "ボタン/パネル",
             "الزر يفتح اللوحة عند النقر",
             "Το κουμπί ανοίγει τον πίνακα",
         ] {
@@ -309,7 +366,7 @@ mod tests {
 
     #[test]
     fn symbols_arrows_and_a_few_foreign_letters_are_not_a_fault() {
-        let text = "-- → ⇒ ✓ × ≤ ℹ Ⓐ\nx = 1 -- µs\ny = 2 -- the angle π of the arc\n";
+        let text = "-- → ⇒ ✓ × ≤ ℹ Ⓐ\nx = 1 -- µs\ny = 2 -- the angle π of the arc\nz = 3 -- 2π\n\n-- Δ\n";
         assert_eq!(degrees("comment = '--'", text), silent());
     }
 
@@ -384,6 +441,42 @@ mod tests {
         }
         assert_eq!(degrees("comment = '--'", "-- \"des pour les\n-- des pour les\"\n"), silent());
         assert_eq!(degrees("comment = '--'", "-- l'écran ferme le panneau d'abord\n"), (vec![], vec![1]));
+        assert_eq!(degrees("comment = '--'", "-- see https://ru.wikipedia.org/wiki/Кнопка_управления\n"), silent());
+    }
+
+    #[test]
+    fn a_word_with_an_apostrophe_counts_once() {
+        assert_eq!(degrees("comment = '--'", "-- l'écran s'ouvre d'abord\n"), silent());
+        assert_eq!(degrees("comment = '--'", "-- L’écran s’ouvre d’abord ici\n"), silent());
+        let found = rule("comment = '--'").check("-- l'écran ferme le panneau d'abord\n");
+        assert!(found.iter().all(|finding| finding.message.contains("in 5 words")), "{found:?}");
+        // The foreign word after the apostrophe is still seen.
+        assert_eq!(degrees("comment = '--'", "x = 1 -- d'une page avec\n"), (vec![1], vec![]));
+    }
+
+    #[test]
+    fn contracted_english_words_are_english() {
+        for comment in [
+            "Don't reopen closed panels twice",
+            "Doesn’t reopen closed panels twice",
+            "Panel closed: it's already hidden",
+        ] {
+            assert_eq!(degrees("comment = '--'", &format!("-- {comment}\n")), silent(), "{comment}");
+        }
+        // The French `a` of `l'a` is no English article.
+        assert_eq!(degrees("comment = '--'", "-- Zoé l'a fermé hier soir\n"), (vec![], vec![1]));
+    }
+
+    #[test]
+    fn a_lone_quote_does_not_hide_the_lines_below() {
+        let text = "-- largeur 12\" environ\n-- ferme le panneau \"principal\"\n-- puis rouvre\n";
+        assert_eq!(degrees("comment = '--'", text), (vec![], vec![1]));
+    }
+
+    #[test]
+    fn the_reason_of_an_exception_does_not_answer_for_the_comment() {
+        let text = "-- Ferme le panneau après le délai\n-- pleamar-lint: allow whitespace -- made by the tool\n";
+        assert_eq!(degrees("comment = '--'", text), (vec![], vec![1]));
     }
 
     #[test]

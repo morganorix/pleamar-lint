@@ -362,18 +362,21 @@ Correct: the block in one shared function. Exception: `-- pleamar-lint: allow si
 **Fault** (sure), line by line, on a comment alone on its line or after code:
 - two different words that only another language uses (function words of French, Spanish and German: `les`, `pour`,
   `der`, `ist`...), or
-- letters mostly outside the Latin script (Cyrillic, Japanese, Arabic, Greek...). A symbol or an arrow is no letter,
-  nor is the micro sign.
+- letters mostly outside the Latin script (Cyrillic, Japanese, Arabic, Greek...), two at least: `2π` alone is a
+  symbol. A symbol or an arrow is no letter, nor is the micro sign.
 
 **Doubt** (to verify, never a fault), block by block: consecutive lines that hold only a comment are read together;
 at least 5 words and no common English word among them. The common words are a short closed list of the program:
 articles, prepositions, auxiliaries, conjunctions, pronouns. One doubt per block, on its first line
 (`no common English word in 6 words: is this comment in English?`), and none when the block already has a fault.
 
+A word with an apostrophe counts once (`l'écran`), a contraction is English (`don't`, `it's`), and the reason of a
+`pleamar-lint: allow` does not count.
+
 In both degrees these are no words: texts between quotes or backquotes, paths, identifiers, addresses and code.
 Accented letters alone are no sign of another language (proper names).
 
-**Options:** `comment` (required: the token that starts a comment: `//`, `--` or `#`; a `#!` first line is not a
+**Options:** `comment` (required: the token that starts a comment, for example `//`, `--` or `#`; a `#!` first line is not a
 comment), `words` (more words that betray another language, added to the short list of the program), `message`
 (of the fault, default `comment is not in English`).
 ```toml

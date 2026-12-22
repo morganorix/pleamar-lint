@@ -399,9 +399,12 @@ fn found_in(name: &str, settings: &str, files: &[(&str, &str)]) -> Vec<(String, 
     findings.into_iter().map(|finding| (finding.path, finding.line)).collect()
 }
 
+/// The setting of the engines before 0.9.0-exp.13.
+const OLDER: &str = "options = { caller_first = true }\n";
+
 /// Lines of the `captured-name` findings of the scene `text`.
 fn captured(text: &str) -> Vec<usize> {
-    found_in("captured-name", "", &[("a.plm", text)]).into_iter().map(|(_, line)| line).collect()
+    found_in("captured-name", OLDER, &[("a.plm", text)]).into_iter().map(|(_, line)| line).collect()
 }
 
 #[test]
@@ -444,7 +447,10 @@ fn captured_name_through_other_components_is_found_once_for_several_callers() {
 
 #[test]
 fn captured_name_across_files_names_the_caller_and_its_declaration() {
-    let rules = active_rules(&Configuration::parse("[rules.captured-name]\nfiles = [\"*.plm\"]\n").unwrap());
+    let rules = active_rules(
+        &Configuration::parse("[rules.captured-name]\nfiles = [\"*.plm\"]\noptions = { caller_first = true }\n")
+            .unwrap(),
+    );
     let files = [
         Source { path: "press.plm", text: "component Press() {\n prop t = 0\n box { w: t }\n}\n" },
         Source { path: "sun.plm", text: "component SunArc(t: number) {\n Press()\n}\n" },
@@ -462,7 +468,7 @@ fn captured_name_across_files_names_the_caller_and_its_declaration() {
 fn captured_name_same_component_name_in_two_scenes_is_not_mixed() {
     let one = "let n = 1\ncomponent C() { box { w: n } }\ncomponent P(m) { C() }\n";
     let other = "component C() { box { w: 1 } }\ncomponent P(n) { C() }\n";
-    assert_eq!(found_in("captured-name", "", &[("one.plm", one), ("other.plm", other)]), []);
+    assert_eq!(found_in("captured-name", OLDER, &[("one.plm", one), ("other.plm", other)]), []);
 }
 
 #[test]
@@ -571,7 +577,10 @@ fn captured_name_repeat_of_the_scene_is_a_caller() {
 
 #[test]
 fn captured_name_repeat_of_the_scene_is_named_as_the_scene() {
-    let rules = active_rules(&Configuration::parse("[rules.captured-name]\nfiles = [\"*.plm\"]\n").unwrap());
+    let rules = active_rules(
+        &Configuration::parse("[rules.captured-name]\nfiles = [\"*.plm\"]\noptions = { caller_first = true }\n")
+            .unwrap(),
+    );
     let files =
         [Source { path: "a.plm", text: "let n = 1\ncomponent C() { box { w: n } }\nrepeat n in 1..2 { C() }\n" }];
     let found = check_together(rules.first().unwrap(), &files, &["captured-name"]);
@@ -627,7 +636,7 @@ fn captured_name_imports_say_which_component_is_called() {
     };
     let found = |import: &str, call: &str| {
         let scene = scene(import, call);
-        found_in("captured-name", "", &[("lib/a.plm", reads), ("lib/b.plm", silent), ("ui/s.plm", &scene)])
+        found_in("captured-name", OLDER, &[("lib/a.plm", reads), ("lib/b.plm", silent), ("ui/s.plm", &scene)])
     };
     let expected = [("lib/a.plm".to_owned(), 1)];
     assert_eq!(found("import \"../lib/a.plm\"", "Row"), expected);
@@ -644,10 +653,10 @@ fn captured_name_names_of_another_scene_are_not_mixed() {
     let one = "import \"k.plm\"\nscene One {\n let n = 1\n C()\n}\n";
     // `n` is only the caller's here: it is what the component asks for.
     let other = "import \"k.plm\"\nscene Other { repeat n in 1..2 { C() } }\n";
-    assert_eq!(found_in("captured-name", "", &[("k.plm", library), ("one.plm", one), ("other.plm", other)]), []);
+    assert_eq!(found_in("captured-name", OLDER, &[("k.plm", library), ("one.plm", one), ("other.plm", other)]), []);
     let faulty = other.replace("{ repeat", "{\n fact n = 1\n repeat").replace("} }", "}\n}");
     let files = [("k.plm", library), ("one.plm", one), ("other.plm", faulty.as_str())];
-    assert_eq!(found_in("captured-name", "", &files), [("k.plm".to_owned(), 1)]);
+    assert_eq!(found_in("captured-name", OLDER, &files), [("k.plm".to_owned(), 1)]);
 }
 
 #[test]
@@ -661,13 +670,13 @@ fn captured_name_library_through_another_and_its_own_fact_are_followed() {
     };
     let found = |parameter: &str| {
         let scene = scene(parameter);
-        found_in("captured-name", "", &[("deep.plm", deep), ("middle.plm", middle), ("s.plm", &scene)])
+        found_in("captured-name", OLDER, &[("deep.plm", deep), ("middle.plm", middle), ("s.plm", &scene)])
     };
     assert_eq!(found("n"), [("deep.plm".to_owned(), 4)]);
     assert_eq!(found("own"), [("deep.plm".to_owned(), 5)]);
     // The fact of a library is `Deep.own` for the other files: they do not read it as `own`.
     let other = "import \"deep.plm\"\nscene S {\n component C() { box { w: own } }\n component P(own) { C() }\n}\n";
-    assert_eq!(found_in("captured-name", "", &[("deep.plm", deep), ("s.plm", other)]), []);
+    assert_eq!(found_in("captured-name", OLDER, &[("deep.plm", deep), ("s.plm", other)]), []);
 }
 
 #[test]
@@ -675,9 +684,9 @@ fn captured_name_installed_library_is_found_when_the_project_carries_it() {
     let library = "library Kit { component C() { box { w: n } } }\n";
     let scene = "import \"lib:kit/parts/c\" version \"1.2\"\nscene S {\n let n = 1\n component P(n) { C() }\n}\n";
     let carried = [("lib/kit/parts/c.plm", library), ("s.plm", scene)];
-    assert_eq!(found_in("captured-name", "", &carried), [("lib/kit/parts/c.plm".to_owned(), 1)]);
+    assert_eq!(found_in("captured-name", OLDER, &carried), [("lib/kit/parts/c.plm".to_owned(), 1)]);
     // Not carried: the component of that name elsewhere is another one.
-    assert_eq!(found_in("captured-name", "", &[("other/c.plm", library), ("s.plm", scene)]), []);
+    assert_eq!(found_in("captured-name", OLDER, &[("other/c.plm", library), ("s.plm", scene)]), []);
 }
 
 #[test]
@@ -687,7 +696,7 @@ fn captured_name_included_part_gets_the_names_of_the_place_that_includes_it() {
         |include: &str| format!("scene S {{\n let n = 1\n component C() {{ box {{ w: n }} }}\n {include}\n}}\n");
     let found = |include: &str| {
         let scene = scene(include);
-        found_in("captured-name", "", &[("pages/page.plm", part), ("s.plm", &scene)])
+        found_in("captured-name", OLDER, &[("pages/page.plm", part), ("s.plm", &scene)])
     };
     let include = "include \"pages/page.plm\"";
     let expected = [("s.plm".to_owned(), 3)];
@@ -701,6 +710,105 @@ fn captured_name_included_part_gets_the_names_of_the_place_that_includes_it() {
 fn captured_name_exception_is_silent() {
     let text = "let n = 1\ncomponent C() {\n box { w: n } // pleamar-lint: allow captured-name -- meant\n}\ncomponent P(n) { C() }\n";
     assert_eq!(captured(text), []);
+}
+
+/// Lines of the findings of `captured-name` in the scene `text`, by default.
+fn captured_now(text: &str) -> Vec<usize> {
+    found_in("captured-name", "", &[("a.plm", text)]).into_iter().map(|(_, line)| line).collect()
+}
+
+/// `captured-name` in the order of 0.9.0-exp.13, the default one.
+#[test]
+fn captured_name_rank_one_parameters_lets_and_turns_of_the_component_come_first() {
+    let caller = "let n = 0\ncomponent P(n) { C() }\n";
+    for own in [
+        "component C(n) { box { w: n } }\n",
+        "component C() {\n let n = 2\n box { w: n }\n}\n",
+        "component C() { repeat n in 0..2 { box { w: n } } }\n",
+        "component C() {\n size: n, 1\n let n = 2\n}\n",
+    ] {
+        assert_eq!(captured_now(&format!("{caller}{own}")), [], "{own}");
+    }
+    // A `let` written below the read hides nothing.
+    assert_eq!(captured_now(&format!("{caller}component C() {{\n box {{ w: n }}\n let n = 2\n}}\n")), [4]);
+}
+
+#[test]
+fn captured_name_rank_two_declarations_of_the_component_come_before_the_caller() {
+    let caller = "let n = 0\ncomponent P(n) { C() }\n";
+    for own in [
+        "component C() {\n prop n = 1\n box { w: n }\n}\n",
+        "component C() {\n fact n = 1\n box { w: n }\n}\n",
+        "component C() {\n zone box n { w: 1 }\n box { w: n }\n}\n",
+        "component C() {\n size: n, 1\n prop n = 2\n}\n",
+    ] {
+        assert_eq!(captured_now(&format!("{caller}{own}")), [], "{own}");
+    }
+    // Declared below the read, the engine does not have it yet.
+    assert_eq!(captured_now(&format!("{caller}component C() {{\n box {{ w: n }}\n prop n = 2\n}}\n")), [4]);
+}
+
+#[test]
+fn captured_name_rank_three_names_of_the_library_come_before_the_caller() {
+    let deepest = "library Deepest { let far = 4 }\n";
+    let base = "import \"deepest.plm\"\nlibrary Base { let deep = 4 }\n";
+    let library = "import \"base.plm\"\nlibrary L {\n let wide = 1\n fact now = 1\n component C() {\n  box { w: wide }\n  box { w: now }\n  box { w: deep }\n  box { w: far }\n  box { w: n }\n }\n}\n";
+    let scene = "import \"l.plm\"\nscene S {\n let n = 1\n component P(wide, now, deep, far, n) { C() }\n}\n";
+    let files = [("deepest.plm", deepest), ("base.plm", base), ("l.plm", library), ("s.plm", scene)];
+    assert_eq!(found_in("captured-name", "", &files), [("l.plm".to_owned(), 10)]);
+}
+
+#[test]
+fn captured_name_rank_four_scene_name_that_the_caller_has_too_is_found() {
+    for global in ["let n = 1\n", "prop n = 1\n", "fact n = 1\n"] {
+        let text = format!("{global}component C() {{ box {{ w: n }} }}\ncomponent P(n) {{ C() }}\n");
+        assert_eq!(captured_now(&text), [2], "{global}");
+    }
+    // No name of the scene: the component asks its caller for it.
+    assert_eq!(captured_now("component C() { box { w: n } }\ncomponent P(n) { C() }\n"), []);
+    // The nearest caller that has the name answers, whatever its kind.
+    let blocked =
+        "let n = 1\ncomponent C() { box { w: n } }\ncomponent Q(n: color) { C() }\ncomponent P(n) { Q(#fff) }\n";
+    assert_eq!(captured_now(blocked), []);
+}
+
+#[test]
+fn captured_name_rank_four_names_of_the_library_of_the_caller_are_found() {
+    let library = "library K {\n fact m = 20\n component Call() { Leaf() }\n}\n";
+    let scene = "import \"k.plm\"\nscene S {\n fact m = 2\n component Leaf() { box { w: m } }\n Call()\n}\n";
+    assert_eq!(found_in("captured-name", "", &[("k.plm", library), ("s.plm", scene)]), [("s.plm".to_owned(), 4)]);
+}
+
+#[test]
+fn captured_name_strict_component_never_reads_its_caller() {
+    let library = "library L strict {\n component C() {\n  box { w: n }\n }\n component D(k = n) { box { w: k } }\n}\n";
+    let scene = "import \"l.plm\"\nscene S {\n let n = 1\n component P(n) { C()\n D() }\n}\n";
+    assert_eq!(found_in("captured-name", "", &[("l.plm", library), ("s.plm", scene)]), []);
+}
+
+#[test]
+fn captured_name_default_value_is_read_from_inside_the_component() {
+    let caller = "component P(n) { C() }\n";
+    assert_eq!(captured_now(&format!("let n = 1\ncomponent C(k = n) {{ box {{ w: k }} }}\n{caller}")), [2]);
+    // An earlier parameter is there; a later one and what the body declares are not yet.
+    assert_eq!(captured_now(&format!("let n = 1\ncomponent C(n = 1, k = n) {{ box {{ w: k }} }}\n{caller}")), []);
+    assert_eq!(captured_now(&format!("let n = 1\ncomponent C(k = n, n = 3) {{ box {{ w: k }} }}\n{caller}")), [2]);
+    let body = "component C(k = n) {\n prop n = 8\n box { w: k }\n}\n";
+    assert_eq!(captured_now(&format!("let n = 1\n{body}{caller}")), [2]);
+}
+
+#[test]
+fn captured_name_property_hides_a_colour_of_the_caller_with_the_same_name() {
+    let text =
+        "let tone = #fff\ncomponent C() {\n prop tone = 1\n box { color: tone }\n}\ncomponent P(tone: color) { C() }\n";
+    assert_eq!(captured_now(text), []);
+}
+
+#[test]
+fn captured_name_caller_first_is_the_order_of_older_engines() {
+    let text = "component C() {\n prop n = 1\n box { w: n }\n}\ncomponent P(n) { C() }\n";
+    assert_eq!(captured_now(text), []);
+    assert_eq!(found_in("captured-name", OLDER, &[("a.plm", text)]), [("a.plm".to_owned(), 3)]);
 }
 
 /// `fault` on a line of code is found; the same inside a long string or a block comment is not, and

@@ -151,6 +151,9 @@ pub(super) struct Own {
     pub local: bool,
     /// A `prop` of the component, already declared, hides the `prop`s of the callers.
     pub property: bool,
+    /// Only for the order of 0.9.0-exp.13: a zone of the component, already declared, or, in a
+    /// default value, a parameter written before this one.
+    pub other: bool,
 }
 
 /// A name read inside a component.
@@ -204,6 +207,8 @@ pub(super) struct Declared {
     pub lets: BTreeSet<String>,
     /// Its `prop`s and its texts.
     pub properties: BTreeMap<String, Holds>,
+    /// It is in a `strict` library: it never reads its caller's names.
+    pub is_strict: bool,
 }
 
 impl Declared {
@@ -218,6 +223,7 @@ impl Declared {
 pub(super) struct Global {
     pub holds: Holds,
     pub file: usize,
+    pub line: usize,
     /// A `prop`, a `fact` or a text of a library: the other files call it by the library's name.
     pub is_private: bool,
 }
@@ -239,6 +245,8 @@ pub(super) struct Scenes {
     pub calls: Vec<Call>,
     /// The libraries each file imports.
     pub imports: BTreeMap<usize, Vec<Import>>,
+    /// The files that are libraries.
+    pub libraries: BTreeSet<usize>,
 }
 
 /// An open block.
@@ -255,6 +263,11 @@ struct Reader<'scenes> {
     scenes: &'scenes mut Scenes,
     file: usize,
     in_library: bool,
+    is_strict: bool,
+    /// The zones of the component being read.
+    zones: BTreeSet<String>,
+    /// The position of the parameter whose default value is being read.
+    default_of: usize,
     blocks: Vec<Block>,
     /// The component being read.
     component: Option<String>,
@@ -394,10 +407,16 @@ impl Reader<'_> {
         }
         let body = self.body();
         let is_parameter = self.declared().is_some_and(|declared| declared.parameter(name).is_some());
+        let position = self.default_of;
+        let is_earlier_parameter = place.in_default
+            && self.declared().is_some_and(|declared| {
+                declared.parameters.iter().take(position).any(|parameter| parameter.name == name)
+            });
+        let other = is_earlier_parameter || self.zones.contains(name);
         let own = |is_property: bool| {
             !is_parameter && self.visible.iter().any(|binder| binder.name == name && binder.is_property == is_property)
         };
-        let own = Own { local: own(false), property: own(true) };
+        let own = Own { local: own(false), property: own(true), other };
         self.scenes.reads.push(Read { body, name: name.to_owned(), line, place, own });
     }
 
@@ -409,7 +428,7 @@ impl Reader<'_> {
                 declared.lets.insert(name.to_owned());
             }
         } else if !self.blocks.iter().any(|block| matches!(block, Block::Turns(_))) {
-            let global = Global { holds, file: self.file, is_private: self.in_library && is_property };
+            let global = Global { holds, file: self.file, line, is_private: self.in_library && is_property };
             self.scenes.globals.entry(name.to_owned()).or_default().push(global);
             return;
         }
@@ -420,6 +439,7 @@ impl Reader<'_> {
     /// `component Name(a, b: number = 2)`: opens it and declares its parameters.
     fn open_component(&mut self, statement: &[Token]) -> Block {
         let around = std::mem::take(&mut self.visible);
+        self.zones.clear();
         let Some(name) = name_of(statement.get(1)) else { return Block::Component(around) };
         self.component = Some(name.to_owned());
         let parameters = between_commas(bracketed(statement.get(2..).unwrap_or_default()));
@@ -451,11 +471,16 @@ impl Reader<'_> {
                 holds: parameter.holds.clone(),
             });
         }
+        let is_strict = self.is_strict;
         if let Some(component) = self.declared() {
             component.parameters = declared;
+            component.is_strict = is_strict;
         }
-        for value in parameters.into_iter().filter_map(default_of) {
-            self.read(value, Place { in_default: true, ..Place::default() });
+        for (position, parameter) in parameters.into_iter().enumerate() {
+            if let Some(value) = default_of(parameter) {
+                self.default_of = position;
+                self.read(value, Place { in_default: true, ..Place::default() });
+            }
         }
         Block::Component(around)
     }
@@ -508,6 +533,12 @@ impl Reader<'_> {
         if let Some(shape) = shape {
             self.read(statement.get(2..shape).unwrap_or_default(), Place::default());
         }
+        if head == "zone"
+            && self.component.is_some()
+            && let Some(name) = shape.and_then(|shape| name_of(statement.get(shape + 1)))
+        {
+            self.zones.insert(name.to_owned());
+        }
         let word = shape.unwrap_or(0);
         let named = name_of(statement.get(word)).is_some_and(|name| NAMING.contains(&name))
             && name_of(statement.get(word + 1)).is_some()
@@ -534,7 +565,11 @@ impl Reader<'_> {
         let mut block = Block::Other;
         match head {
             "component" if !property => block = self.open_component(statement),
-            "library" if !property => self.in_library = true,
+            "library" if !property => {
+                self.in_library = true;
+                self.is_strict = name_of(statement.get(2)) == Some("strict");
+                self.scenes.libraries.insert(self.file);
+            }
             "import" if !property => self.import(statement),
             "scene" | "uses" | "part" if !property => {}
             "let" | "prop" | "fact" if !property => self.declaration(statement),
@@ -624,6 +659,9 @@ pub(super) fn read_scenes(files: &[Source<'_>]) -> Scenes {
             scenes: &mut scenes,
             file,
             in_library: false,
+            is_strict: false,
+            zones: BTreeSet::new(),
+            default_of: 0,
             blocks: Vec::new(),
             component: None,
             visible: Vec::new(),

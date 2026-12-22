@@ -399,19 +399,33 @@ Exception: `// pleamar-lint: allow body-shape-property -- kept for a later engin
 
 ## captured-name
 
-**Purpose:** in `.plm`, a component reads the parameters and the `let`s of those that call it, directly or through
-others, before its own `prop`s and the names of the scene, and `pleamar --check` says nothing. A finding is a read of
-`n` in a component `C` when `n` is a `prop` or a `text` of `C`, or a `let`, `prop`, `fact` or `text` written outside
-every component, and a caller of `C` has a `n` visible at the call: parameter, `let`, `repeat` variable, or `prop`
-(which only hides the names of the scene). The caller is a component, or a `repeat` of the scene itself.
-**Options:** none.
+**Purpose:** in `.plm`, a component that is not `strict` reads the names of those that call it before the names of the
+scene, and `pleamar --check` says nothing. A finding is a read of `n` in a component that gets the `n` of a caller
+while the scene has a `n` too. The caller is a component, or a `repeat` of the scene itself.
+**Options:** `caller_first` (default `false`): the order of the engines before pleamar 0.9.0-exp.13.
 
-The rule follows the engine:
-- a `let` of `C` hides the caller's only below its declaration (and in `size:`, read after the body);
-- the default value of a parameter is read with the names of the caller, even those `C` declares;
+From pleamar 0.9.0-exp.13, a name read in a component is looked up, the first place that has it answering:
+1. its parameters, its `let`s and the variables of its `repeat`s and `for`s;
+2. its `prop`s, `fact`s, texts and zones;
+3. what its library declares, and what that library imports;
+4. only if the library is not `strict`: the callers, in this same order (their library included), then the scene.
+
+So:
+- what the component declares below the read is not there yet, except for `size:`, read after the body;
+- the default value of a parameter is read from inside: it sees the parameters written before it and the library;
+- a `strict` component never reads its caller: no finding;
+- the nearest caller that has the name answers, whatever its kind, and hides those above;
+- a name that the scene does not have is what the component asks its caller for: no finding.
+
+With `caller_first = true`, the rule follows the older engines: a finding is a read of `n` when `n` is a `prop` or a
+`text` of the component, or a `let`, `prop`, `fact` or `text` written outside every component, and a caller has a `n`
+visible at the call: parameter, `let`, `repeat` variable, or `prop` (which only hides the names of the scene). A `let`
+of the component hides it only below its declaration (and in `size:`), a default value is read with the names of the
+caller, and a `library … strict` protects nothing.
+
+In both orders:
 - what is given to `children` is read with the names of who wrote it;
 - a part (`include`) is read with the names of the place that includes it;
-- a `library … strict` protects nothing here: its components are captured too;
 - a number does not capture the read of a colour or of a text, nor the reverse (a text captures a number only when it is
   shown in a text). A parameter without a type is what the calls give it; never called, it can be anything.
 
@@ -424,21 +438,19 @@ name of the caller.
 ```toml
 [rules.captured-name]
 files = ["**/*.plm"]
+# An engine before 0.9.0-exp.13:
+# options = { caller_first = true }
 ```
-Faulty (`box` reads the `t` of `SunArc`, not the `prop` of `Press`):
+Faulty (`box` reads the `t` of `SunArc`, not the `t` of the scene):
 ```
-component Press() {
-    prop t = 0
-    box { w: t }
-}
+let t = 0
+component Press() { box { w: t } }
 component SunArc(t: number) { Press() }
 ```
 Correct:
 ```
-component Press() {
-    prop pressed = 0
-    box { w: pressed }
-}
+let pressed = 0
+component Press() { box { w: pressed } }
 component SunArc(t: number) { Press() }
 ```
 Exception: `// pleamar-lint: allow captured-name -- the caller's value is meant` on the line of the read.

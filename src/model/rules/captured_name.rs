@@ -1,40 +1,57 @@
-//! `captured-name`: in `.plm`, a component reads the parameters and the `let`s of those that call it
-//! before its own `prop`s and the names of the scene. The same name on both sides therefore gives the
-//! value of the caller, and `pleamar --check` says nothing.
+//! `captured-name`: in `.plm`, a component that is not `strict` reads the names of those that call it
+//! before the names of the scene, and `pleamar --check` says nothing.
 //!
-//! A read of `n` in a component `C` is a finding when `n` is a `prop` or a text of `C`, or a name
-//! written outside every component, and a body that calls `C`, directly or through others, has a `n`
-//! visible at the call: a parameter, a `let`, a `repeat` variable, or a `prop` (which only hides the
-//! names of the scene). The caller is a component, or a `repeat` of the scene itself. The default value
-//! of a parameter is read before the names of `C` exist: none of them hides the caller's. A
-//! `library … strict` does not protect its components.
+//! From pleamar 0.9.0-exp.13, a name read in a component is looked up in its parameters, `let`s and
+//! `repeat` and `for` variables; then in its `prop`s, `fact`s and zones; then in what its library
+//! declares and imports; then, unless the library is `strict`, in the callers, in that same order; last
+//! in the scene. A finding is a read that gets a caller's name while the scene has one too. What the
+//! component declares below the read is not there yet (but for `size:`, read after the body), and the
+//! default value of a parameter sees the parameters before it only.
 //!
-//! The files are read as the engine joins them, one scene at a time, through `import` and `include`
-//! (`world`); a name only captures the reads of its kind, which the calls say for a parameter without
-//! a type. No option of its own.
+//! With `caller_first`, the order of the older engines: the parameters and the `let`s of the callers
+//! come before the `prop`s of the component and the names of the scene, a default value is read with
+//! the names of the caller, and a `library … strict` does not protect its components.
+//!
+//! The caller is a component, or a `repeat` of the scene itself. The files are read as the engine
+//! joins them, one scene at a time, through `import` and `include` (`world`); a name only captures the
+//! reads of its kind, which the calls say for a parameter without a type.
+//!
+//! Option: `caller_first`.
 
 mod scenes;
 mod world;
 
-use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::links::Links;
 use scenes::read_scenes;
+use serde::Deserialize;
 use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "captured-name";
 
+/// Options of `captured-name`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapturedNameOptions {
+    /// Whether a component reads its caller's names before its own: true for an engine before
+    /// 0.9.0-exp.13. Default: false.
+    #[serde(default)]
+    pub caller_first: bool,
+}
+
 /// See the module documentation.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct CapturedName;
+pub struct CapturedName {
+    caller_first: bool,
+}
 
 impl Configurable for CapturedName {
-    type Options = NoOptions;
+    type Options = CapturedNameOptions;
 
-    fn configured(_: NoOptions) -> Result<Self, String> {
-        Ok(Self)
+    fn configured(options: CapturedNameOptions) -> Result<Self, String> {
+        Ok(Self { caller_first: options.caller_first })
     }
 }
 
@@ -56,7 +73,7 @@ impl Rule for CapturedName {
         let mut seen = BTreeSet::new();
         let mut findings = Vec::new();
         for world in Links::new(files).worlds(&scenes) {
-            for (read, binder) in world.captures() {
+            for (read, binder) in world.captures(self.caller_first) {
                 if !seen.insert((read.body.file, read.line, &read.name)) {
                     continue;
                 }

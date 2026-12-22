@@ -1,6 +1,6 @@
 //! What one scene is made of: its files, joined by `import` and `include`, and what its calls give.
 
-use super::scenes::{Binder, Body, Call, Holds, Kinds, Parameter, Read, Scenes, Target};
+use super::scenes::{Binder, Body, Call, Declared, Global, Holds, Kinds, Parameter, Place, Read, Scenes, Target};
 use crate::model::rules::links::Links;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const LONGEST_CHAIN: usize = 16;
 
 /// The names a body can get from those that call it, under their name.
-type Inherited<'scenes> = BTreeMap<Body, BTreeMap<&'scenes str, BTreeSet<&'scenes Binder>>>;
+type Inherited = BTreeMap<Body, BTreeMap<String, BTreeSet<Binder>>>;
 
 /// The files of one scene, read together as the engine does.
 pub(super) struct World<'scenes> {
@@ -22,6 +22,8 @@ pub(super) struct World<'scenes> {
     calls: Vec<(&'scenes Call, Vec<Body>)>,
     /// What the calls give to the parameters without a type.
     given: BTreeMap<(Body, &'scenes str), Kinds>,
+    /// What each library file declares and imports: the files it reaches, itself included.
+    reached: BTreeMap<usize, BTreeSet<usize>>,
 }
 
 impl Links<'_> {
@@ -51,6 +53,19 @@ impl Links<'_> {
         worlds
     }
 
+    /// The file `library` and those it imports, directly or not.
+    fn reached(&self, scenes: &Scenes, library: usize) -> BTreeSet<usize> {
+        let mut reached = BTreeSet::new();
+        let mut waiting = vec![library];
+        while let Some(file) = waiting.pop() {
+            if reached.insert(file) {
+                let imports = scenes.imports.get(&file).into_iter().flatten();
+                waiting.extend(imports.flat_map(|import| self.found(file, &import.path)));
+            }
+        }
+        reached
+    }
+
     /// The scene that starts with the file `root`.
     fn world<'scenes>(&self, scenes: &'scenes Scenes, root: usize) -> World<'scenes> {
         let mut world = World {
@@ -60,6 +75,7 @@ impl Links<'_> {
             plain: BTreeSet::from([root]),
             calls: Vec::new(),
             given: BTreeMap::new(),
+            reached: BTreeMap::new(),
         };
         let mut is_whole = true;
         let mut waiting = vec![root];
@@ -107,6 +123,9 @@ impl Links<'_> {
                 }
             })
             .collect();
+        for file in world.files.iter().copied().filter(|file| scenes.libraries.contains(file)) {
+            world.reached.insert(file, self.reached(scenes, file));
+        }
         world.give();
         world
     }
@@ -203,18 +222,45 @@ impl<'scenes> World<'scenes> {
             .reduce(Kinds::or)
     }
 
-    /// The names each body can get from those that call it, directly or not.
-    fn inherited(&self) -> Inherited<'scenes> {
-        let mut found: Inherited<'scenes> = BTreeMap::new();
+    /// The names that the library of `body` gives it: what it declares and imports.
+    fn of_library(&self, body: &Body) -> impl Iterator<Item = (&'scenes String, &'scenes Global)> {
+        let reached = body.component.as_ref().and_then(|_| self.reached.get(&body.file));
+        let file = body.file;
+        self.scenes.globals.iter().flat_map(move |(name, globals)| {
+            globals
+                .iter()
+                .filter(move |global| reached.is_some_and(|reached| reached.contains(&global.file)))
+                .filter(move |global| global.file == file || !global.is_private)
+                .map(move |global| (name, global))
+        })
+    }
+
+    /// The names each body can get from those that call it, directly or not. Unless `caller_first`,
+    /// a caller that has a name, itself or in its library, hides what those above have.
+    fn inherited(&self, caller_first: bool) -> Inherited {
+        let mut found = Inherited::new();
         loop {
             let mut changed = false;
             for (call, targets) in &self.calls {
-                let above = found.get(&call.from).into_iter().flat_map(|names| names.values().flatten().copied());
-                let given: Vec<&Binder> = call.visible.iter().chain(above).collect();
+                let mut given = call.visible.clone();
+                if !caller_first {
+                    given.extend(self.of_library(&call.from).map(|(name, global)| Binder {
+                        name: name.clone(),
+                        is_property: false,
+                        body: Body { component: call.from.component.clone(), file: global.file },
+                        line: global.line,
+                        holds: global.holds.clone(),
+                    }));
+                }
+                let near: BTreeSet<&str> = given.iter().map(|binder| binder.name.as_str()).collect();
+                let above = found.get(&call.from).into_iter().flat_map(|names| names.values().flatten());
+                let above: Vec<Binder> =
+                    above.filter(|binder| caller_first || !near.contains(binder.name.as_str())).cloned().collect();
+                given.extend(above);
                 for target in targets {
                     let names = found.entry(target.clone()).or_default();
                     for binder in &given {
-                        changed |= names.entry(&binder.name).or_default().insert(binder);
+                        changed |= names.entry(binder.name.clone()).or_default().insert(binder.clone());
                     }
                 }
             }
@@ -225,18 +271,65 @@ impl<'scenes> World<'scenes> {
     }
 
     /// Each name read here that gets the value of a caller, with what the caller declares.
-    pub(super) fn captures(&self) -> Vec<(&'scenes Read, &'scenes Binder)> {
-        let inherited = self.inherited();
+    /// `caller_first` is the order of the engines before 0.9.0-exp.13.
+    pub(super) fn captures(&self, caller_first: bool) -> Vec<(&'scenes Read, Binder)> {
+        let inherited = self.inherited(caller_first);
         let captured = |read: &'scenes Read| {
             let names = inherited.get(&read.body)?.get(read.name.as_str())?;
-            Some((read, self.captor(read, names)?))
+            let declared = self.scenes.components.get(read.body.component.as_ref()?)?.get(&read.body.file)?;
+            let binder = if caller_first {
+                self.captor_of_the_old_order(read, declared, names)
+            } else {
+                self.captor(read, declared, names)
+            };
+            Some((read, binder?.clone()))
         };
         self.scenes.reads.iter().filter(|read| self.files.contains(&read.body.file)).filter_map(captured).collect()
     }
 
-    /// The caller's name, among `names`, that `read` gets instead of the one it means.
-    fn captor(&self, read: &Read, names: &BTreeSet<&'scenes Binder>) -> Option<&'scenes Binder> {
-        let declared = self.scenes.components.get(read.body.component.as_ref()?)?.get(&read.body.file)?;
+    /// The kinds of what `binder` holds.
+    fn given_by(&self, binder: &Binder) -> Kinds {
+        self.kinds(&binder.holds, binder.body.file, LONGEST_CHAIN)
+    }
+
+    /// The caller's name that `read` gets instead of the one of the scene: the component, then its
+    /// library, then the caller unless the library is `strict`, then the scene.
+    fn captor<'names>(
+        &self,
+        read: &Read,
+        declared: &Declared,
+        names: &'names BTreeSet<Binder>,
+    ) -> Option<&'names Binder> {
+        let own = read.own;
+        let is_parameter = declared.parameter(&read.name).is_some();
+        let is_hidden = own.local
+            || own.property
+            || own.other
+            || (is_parameter && !read.place.in_default)
+            || (read.place.in_size
+                && (declared.lets.contains(&read.name) || declared.properties.contains_key(&read.name)));
+        if declared.is_strict || is_hidden || self.of_library(&read.body).any(|(name, _)| *name == read.name) {
+            return None;
+        }
+        // The names of the scene that are not the caller's own library one.
+        let globals = self.scenes.globals.get(&read.name)?;
+        let seen = |global: &&Global| {
+            global.file == read.body.file || (!global.is_private && self.files.contains(&global.file))
+        };
+        let meant = self.global(&read.name, read.body.file, LONGEST_CHAIN)?;
+        names.iter().find(|binder| {
+            globals.iter().filter(seen).any(|global| global.file != binder.body.file || global.line != binder.line)
+                && takes(self.given_by(binder), meant, read.place)
+        })
+    }
+
+    /// The same for the engines before 0.9.0-exp.13, which read the caller first.
+    fn captor_of_the_old_order<'names>(
+        &self,
+        read: &Read,
+        declared: &Declared,
+        names: &'names BTreeSet<Binder>,
+    ) -> Option<&'names Binder> {
         let parameter = declared.parameter(&read.name);
         let hidden =
             parameter.is_some() || read.own.local || (read.place.in_size && declared.lets.contains(&read.name));
@@ -252,13 +345,14 @@ impl<'scenes> World<'scenes> {
             .or_else(|| self.global(&read.name, read.body.file, LONGEST_CHAIN))?;
         names
             .iter()
-            .copied()
             .filter(|binder| !(binder.is_property && read.own.property && !read.place.in_default))
-            .find(|binder| {
-                let given = self.kinds(&binder.holds, binder.body.file, LONGEST_CHAIN);
-                (given.value && meant.value)
-                    || (given.colour && meant.colour)
-                    || (given.text && (meant.text || (read.place.in_text && meant.value)))
-            })
+            .find(|binder| takes(self.given_by(binder), meant, read.place))
     }
+}
+
+/// Whether a name that holds `given` answers a read of one that holds `meant`.
+fn takes(given: Kinds, meant: Kinds, place: Place) -> bool {
+    (given.value && meant.value)
+        || (given.colour && meant.colour)
+        || (given.text && (meant.text || (place.in_text && meant.value)))
 }

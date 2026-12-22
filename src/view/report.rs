@@ -7,6 +7,7 @@ use crate::model::rename::Renaming;
 use crate::model::scope::Summary;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
+use std::path::Path;
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise one
 /// `path:line: rule: message` line per finding, then `pleamar-lint: N findings (M rules)`.
@@ -133,6 +134,12 @@ pub fn plan_lines(entries: &[PlanEntry]) -> Vec<String> {
 pub fn written_line(added: usize, removed: usize, total: usize) -> String {
     let entries = if total == 1 { "1 entry".to_owned() } else { format!("{total} entries") };
     format!("pleamar-lint: baseline written ({added} added, {removed} removed, {entries})")
+}
+
+/// The line printed after `--init`.
+#[must_use]
+pub fn started_line(configuration: &Path) -> String {
+    format!("pleamar-lint: {} written: adapt it to the project, then run with --all", configuration.display())
 }
 
 /// The single line printed for `error`.

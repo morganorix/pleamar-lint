@@ -107,6 +107,35 @@ fn utf8_argument_that_is_not_ascii_is_read() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
 }
 
+#[test]
+fn starting_writes_a_configuration_once_and_the_project_is_green() {
+    let project = Project::new("starting", "");
+    let configuration = project.path().join(".pleamar-lint/config.toml");
+    fs::remove_dir_all(project.path().join(".pleamar-lint")).unwrap();
+    project.write(
+        "menu.luau",
+        "--!strict\n-- Says hello.\nlocal function hello(): string\n    return \"hello\"\nend\nprint(hello())\n",
+    );
+    let started = project.run(&["--init"]);
+    assert_eq!(started.status.code(), Some(0), "{}", text(&started.stderr));
+    let checked = project.run(&["--all"]);
+    assert_eq!(checked.status.code(), Some(0), "{}{}", text(&checked.stdout), text(&checked.stderr));
+    fs::write(&configuration, WHITESPACE).unwrap();
+    let again = project.run(&["--init"]);
+    assert_eq!(again.status.code(), Some(2));
+    assert!(text(&again.stderr).contains("already there, nothing written"), "{}", text(&again.stderr));
+    assert_eq!(fs::read_to_string(&configuration).unwrap(), WHITESPACE);
+}
+
+#[test]
+fn starting_in_a_folder_that_does_not_exist_makes_nothing() {
+    let project = Project::new("starting-nowhere", WHITESPACE);
+    let missing = project.path().join("typo");
+    let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint")).arg("--init").arg(&missing).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!missing.exists());
+}
+
 /// Runs the binary with an output nobody reads any more.
 fn run_with_closed_output(project: &Project) -> Output {
     let (reader, writer) = std::io::pipe().unwrap();

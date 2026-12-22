@@ -42,7 +42,7 @@ impl fmt::Display for Error {
             Self::Usage(message) => {
                 write!(
                     formatter,
-                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--rename MAP [--dry-run] | --same-names|--same-logic|--same-code BASE[..AFTER]] [ROOT]",
+                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--init | --rename MAP [--dry-run] | --same-names|--same-logic|--same-code BASE[..AFTER]] [ROOT]",
                     one_line(message)
                 )
             }

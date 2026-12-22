@@ -25,84 +25,14 @@ git grep -lE '^#!.*\b(sh|bash)\b'             # scripts without the .sh extensio
 git branch --show-current                     # main branch not called `main`: LINT_BASE=<its name>
 ```
 
-Write this, keeping only the rules whose files exist, with the real names:
+Write the starting configuration, then adapt it to the project:
 
-```toml
-[rules.whitespace]
-files = ["**/*.plm", "**/*.luau", "**/*.sh"]
-
-[rules.luau-global]
-files = ["**/*.luau"]
-
-# Properties the engine ignores. `pleamar --version` older than 0.9.0-exp.12: add `options = { show_is_ignored = true }`.
-[rules.body-shape-property]
-files = ["**/*.plm"]
-
-# One rule per scene: `files` are the Luau files that scene loads.
-[rules.luau-types]
-files = ["menu.luau", "src/**/*.luau"]
-options = { scene = "menu.plm" }
-
-[rules.shell-check]
-files = ["**/*.sh", "bin/*"]
-options = { severity = "info" }   # `info` includes the unquoted variables (`rm -r $dir`)
-
-# Copied code: shared instead, in one module or one component.
-[rules.duplicate-function]
-kind = "duplicate"
-files = ["**/*.luau"]
-options = { pattern = '^local function ([A-Za-z_][A-Za-z0-9_]*)', comment = "--", message = "local function defined in several files: share it" }
-
-[rules.duplicate-component]
-kind = "duplicate"
-files = ["**/*.plm"]
-options = { pattern = '^\s*component ([A-Za-z_][A-Za-z0-9_]*)', comment = "//", message = "component defined in several files: share it" }
-
-[rules.copied-instruction]
-kind = "duplicate"
-files = ["**/*.luau"]
-options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = true, comment = "--", message = "instruction copied into several files: share it" }
-
-# Quality, in report mode: a fault never fails a run; `pleamar-lint --plan` lists them.
-# One rule per language: `comment` is the token that starts a comment there.
-[rules.similar-code-luau]
-kind = "similar-code"
-report = true
-files = ["**/*.luau"]
-exclude = ["tests/**"]
-options = { comment = "--", message = "block copied: share it" }
-
-[rules.similar-code-plm]
-kind = "similar-code"
-report = true
-files = ["**/*.plm"]
-exclude = ["tests/**"]
-options = { comment = "//", message = "block copied: share it" }
-
-[rules.comment-language-luau]
-kind = "comment-language"
-report = true
-files = ["**/*.luau"]
-options = { comment = "--" }
-
-[rules.comment-language-plm]
-kind = "comment-language"
-report = true
-files = ["**/*.plm"]
-options = { comment = "//" }
-
-[rules.component-header]
-kind = "header-comment"
-report = true
-files = ["**/*.plm"]
-options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(let |$)', message = "component without a comment above it" }
-
-[rules.function-header]
-kind = "header-comment"
-report = true
-files = ["**/*.luau"]
-options = { declaration = '^\s*(?:local\s+)?function\s', comment = '^\s*--', skip = '^\s*$', message = "function without a comment above it" }
+```sh
+<skill folder>/target/release/pleamar-lint --init    # exit code 2, nothing written, if the file is already there
 ```
+
+Its text is [starter.toml](../src/model/starter.toml). Remove the rules whose files do not exist, put the real names, and turn
+`luau-types` on (it is written as a comment, since it needs the name of the scene).
 
 - `luau-types` needs `pleamar`: in `PATH`, else `PLEAMAR=/path/to/pleamar`; in neither, ask the user where it is. Several scenes: one rule each,
   `[rules.types-bar]` with `kind = "luau-types"`.

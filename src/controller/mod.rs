@@ -5,3 +5,4 @@ pub mod proofs;
 pub mod rename;
 pub mod runner;
 mod scope;
+pub mod starter;

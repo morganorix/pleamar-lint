@@ -14,6 +14,7 @@ No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/confi
 
 ```sh
 <skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]
+<skill folder>/target/release/pleamar-lint --init [ROOT]      # writes a starting configuration, once
 ```
 
 `ROOT` is the project folder (default: current folder).

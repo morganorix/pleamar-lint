@@ -26,6 +26,8 @@ The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a scr
 - Global variables, numbers outside `let`, stray spaces ([docs/rules.md](docs/rules.md)).
 - The conventions of your project, described in its configuration ([docs/config.md](docs/config.md)) or written as small
   Rust rules ([docs/project-rules.md](docs/project-rules.md)).
+- A starting configuration for a new project: `--init` ([docs/start.md](docs/start.md)).
+- Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
 - Renaming from a map, all or nothing: `--rename MAP [--dry-run]` ([docs/rename.md](docs/rename.md)).
 - Proof that only names changed: `--same-names BASE[..AFTER]`.
 - Proof that the Luau compiles to the same instructions: `--same-logic BASE[..AFTER]`.

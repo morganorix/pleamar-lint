@@ -4,13 +4,14 @@
 
 use crate::controller::arguments::{self, Action, Request};
 use crate::controller::runner::{self, Outcome};
-use crate::controller::{proofs, rename};
+use crate::controller::{proofs, rename, starter};
 use crate::model::error::Error;
 use crate::model::rules::Kind;
 use crate::service::project_rules::{self, Built};
-use crate::view::report::{error_line, plan_lines, proof_lines, rename_lines, scoped_lines, written_line};
+use crate::view::report::{
+    error_line, plan_lines, proof_lines, rename_lines, scoped_lines, started_line, written_line,
+};
 use std::io::{ErrorKind, Write};
-use std::path::Path;
 use std::process::ExitCode;
 
 /// `pleamar-lint`: runs the binary of the project rules when the project has a crate of rules
@@ -22,7 +23,7 @@ pub fn skill_main() -> ExitCode {
     };
     // Renaming and proofs read no configuration: the rules of the project are not built.
     if let Some(action) = &request.action {
-        return perform(&request.root, action);
+        return perform(&request, action);
     }
     match project_rules::binary(&request.configuration, &request.root) {
         Ok(Some(built)) => delegate(&built),
@@ -35,15 +36,18 @@ pub fn skill_main() -> ExitCode {
 /// command line, output and exit codes of `pleamar-lint`.
 pub fn main(project: &[Kind]) -> ExitCode {
     match request() {
-        Ok(Request { root, action: Some(action), .. }) => perform(&root, &action),
-        Ok(request) => finish(runner::run_with(&request, project)),
+        Ok(request) => match &request.action {
+            Some(action) => perform(&request, action),
+            None => finish(runner::run_with(&request, project)),
+        },
         Err(error) => fail(&error_line(&error)),
     }
 }
 
-/// Renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
-fn perform(root: &Path, action: &Action) -> ExitCode {
+/// Starts a configuration, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
+fn perform(Request { root, configuration, .. }: &Request, action: &Action) -> ExitCode {
     let done = match action {
+        Action::Start => starter::run(configuration).map(|()| (vec![started_line(configuration)], true)),
         Action::Rename { map, dry_run } => rename::run(root, map, *dry_run)
             .map(|renaming| (rename_lines(&renaming, *dry_run), renaming.refusals.is_empty())),
         Action::Prove { proof, base, after } => proofs::run(root, *proof, base, after.as_deref())

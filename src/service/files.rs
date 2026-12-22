@@ -3,7 +3,7 @@
 use crate::core::path::relative;
 use crate::model::error::Error;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 /// Folder never entered: git internals hold no project file.
@@ -79,6 +79,25 @@ pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
         let _ = fs::remove_file(&temporary);
         read_error(path, &error)
     })
+}
+
+/// Writes `text` to `path`, a new file; its folder is made if only that one is missing.
+///
+/// # Errors
+///
+/// [`Error::Read`] when the file is already there (it is left as it is) or cannot be written.
+pub fn write_new_text(path: &Path, text: &str) -> Result<(), Error> {
+    let folder = path.parent().filter(|folder| *folder != Path::new("") && !folder.is_dir());
+    folder
+        .map_or(Ok(()), fs::create_dir)
+        .and_then(|()| fs::File::create_new(path))
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|error| match error.kind() {
+            ErrorKind::AlreadyExists => {
+                Error::Read { path: path.display().to_string(), message: "already there, nothing written".to_owned() }
+            }
+            _ => read_error(path, &error),
+        })
 }
 
 /// Content of the running program; `None` when the system does not give it.

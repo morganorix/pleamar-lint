@@ -1,4 +1,4 @@
-//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [ROOT]`, `--rename MAP [--dry-run]`,
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [ROOT]`, `--init`, `--rename MAP [--dry-run]`,
 //! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
 
 use crate::model::error::Error;
@@ -8,6 +8,8 @@ use std::path::PathBuf;
 /// What is asked instead of checking the rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// `--init`: write the starting configuration.
+    Start,
     /// `--rename MAP [--dry-run]`.
     Rename {
         /// The map file.
@@ -120,6 +122,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             "--write-baseline" => write_baseline = true,
             "--plan" => plan = true,
             "--dry-run" => dry_run = true,
+            "--init" => actions.push(Action::Start),
             "--rename" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--rename` needs a map file".to_owned()))?;
                 actions.push(Action::Rename { map: PathBuf::from(value), dry_run: false });
@@ -144,7 +147,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     }
     if actions.len() > 1 || (!actions.is_empty() && (list_only || write_baseline || plan)) {
         return Err(Error::Usage(
-            "`--rename` and the `--same-*` options exclude each other, `--plan`, `--scope` and `--write-baseline`"
+            "`--init`, `--rename` and the `--same-*` options exclude each other, `--plan`, `--scope` and `--write-baseline`"
                 .to_owned(),
         ));
     }
@@ -243,6 +246,13 @@ mod tests {
         assert_eq!(request.reach, Reach::All);
         assert!(matches!(parsed(&["--plan", "--scope"]), Err(Error::Usage(_))));
         assert!(matches!(parsed(&["--write-baseline", "--plan"]), Err(Error::Usage(_))));
+    }
+
+    #[test]
+    fn starting_excludes_the_other_actions() {
+        assert_eq!(parsed(&["--init", "/project"]).unwrap().action, Some(Action::Start));
+        assert!(matches!(parsed(&["--init", "--plan"]), Err(Error::Usage(_))));
+        assert!(matches!(parsed(&["--init", "--rename", "map"]), Err(Error::Usage(_))));
     }
 
     #[test]

@@ -77,7 +77,7 @@ pub fn pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
             '-' if rest.starts_with("--") => (comment_length(rest), Piece::Comment),
             '[' => long_bracket_length(rest).map_or((1, Piece::Code), |length| (length, Piece::LongText)),
             '"' | '\'' => (quoted_length(rest, first), Piece::QuotedText),
-            '`' => (quoted_length(rest, first), Piece::Code),
+            '`' => (interpolated_length(rest), Piece::Code),
             _ => (rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position), Piece::Code),
         };
         let (piece, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
@@ -104,15 +104,47 @@ fn long_bracket_length(text: &str) -> Option<usize> {
 
 /// Length of the string between two `quote` that starts `text`, which ends with its line when it is not closed.
 fn quoted_length(text: &str, quote: char) -> usize {
-    let mut escaped = false;
+    let (mut escaped, mut skipping) = (false, false);
     for (position, letter) in text.char_indices().skip(1) {
         match letter {
+            // `\z` skips the spaces and line ends that follow it.
+            _ if skipping && letter.is_whitespace() => continue,
+            'z' if escaped => {
+                (escaped, skipping) = (false, true);
+                continue;
+            }
             _ if escaped => escaped = false,
             '\\' => escaped = true,
             '\n' => return position,
             _ if letter == quote => return position + 1,
             _ => {}
         }
+        skipping = false;
+    }
+    text.len()
+}
+
+/// Length of the interpolated string that starts `text`: the texts inside its `{...}` may hold
+/// backquotes too. It ends with its line when it is not closed.
+fn interpolated_length(text: &str) -> usize {
+    let mut depth = 0_usize;
+    let mut position = 1;
+    let mut escaped = false;
+    while let Some(letter) = text.get(position..).and_then(|after| after.chars().next()) {
+        let rest = text.get(position..).unwrap_or_default();
+        let mut length = rest.char_indices().nth(1).map_or(rest.len(), |(next, _)| next);
+        match letter {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '`' if depth == 0 => return position + 1,
+            '"' | '\'' if depth > 0 => length = quoted_length(rest, letter),
+            '`' => length = interpolated_length(rest),
+            '\n' if depth == 0 => return position,
+            _ => {}
+        }
+        position += length;
     }
     text.len()
 }

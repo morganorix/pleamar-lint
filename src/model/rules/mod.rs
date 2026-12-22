@@ -7,11 +7,13 @@ pub mod comment_language;
 pub mod declared_names;
 pub mod duplicate;
 pub mod forbidden_pattern;
+pub mod function_length;
 pub mod header_comment;
 pub mod literal_outside_let;
 pub mod luau_global;
 pub mod luau_types;
 pub mod name_style;
+pub mod nesting_depth;
 pub mod same_value;
 pub mod shell_check;
 pub mod similar_code;
@@ -41,11 +43,13 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
+    (function_length::NAME, ConfiguredRule::load::<function_length::FunctionLength>),
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),
     (literal_outside_let::NAME, ConfiguredRule::load::<literal_outside_let::LiteralOutsideLet>),
     (luau_global::NAME, ConfiguredRule::load::<luau_global::LuauGlobal>),
     (luau_types::NAME, ConfiguredRule::load::<luau_types::LuauTypes>),
     (name_style::NAME, ConfiguredRule::load::<name_style::NameStyle>),
+    (nesting_depth::NAME, ConfiguredRule::load::<nesting_depth::NestingDepth>),
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
@@ -104,6 +108,13 @@ pub(crate) fn required_message(message: String) -> Result<String, String> {
 /// its start and leave the rule silent.
 pub(crate) fn optional_comment(comment: Option<String>, option: &str) -> Result<Option<String>, String> {
     if comment.as_deref() == Some("") { Err(format!("option `{option}` is empty")) } else { Ok(comment) }
+}
+
+/// The limit set by the option `name`, `default` without it: an integer, 1 or more.
+pub(crate) fn limit(value: Option<toml::Value>, name: &str, default: usize) -> Result<usize, String> {
+    let Some(value) = value else { return Ok(default) };
+    let number = value.as_integer().and_then(|number| usize::try_from(number).ok()).filter(|&number| number > 0);
+    number.ok_or_else(|| format!("option `{name}` must be an integer, 1 or more, not `{value}`"))
 }
 
 /// Quoted text of a source line, escapes included.

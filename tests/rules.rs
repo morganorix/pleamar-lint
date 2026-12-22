@@ -785,3 +785,223 @@ fn header_comment_long_texts_are_not_code_and_block_comments_count() {
     assert_eq!(lines("x = 1 --[[\n-- note\n]]\nfunction f()\n"), [4]);
     assert_eq!(lines("--[[\nnote\n]] function f()\n"), []);
 }
+
+/// Lines of the findings of the rule `name`, with its `options`, on the Luau `text`.
+fn lines_of(name: &str, options: &str, text: &str) -> Vec<usize> {
+    findings_of(name, options, text).into_iter().map(|finding| finding.line).collect()
+}
+
+/// Messages of those findings.
+fn messages_of(name: &str, options: &str, text: &str) -> Vec<String> {
+    findings_of(name, options, text).into_iter().map(|finding| finding.message).collect()
+}
+
+fn findings_of(name: &str, options: &str, text: &str) -> Vec<Finding> {
+    let configuration = format!("[rules.{name}]\nfiles = [\"**\"]\noptions = {{ {options} }}\n");
+    let rules = active_rules(&Configuration::parse(&configuration).unwrap());
+    let context = Context { known_rules: &[rules[0].name()], references: &[] };
+    let mut findings = check_file("a.luau", text, &rules, context);
+    findings.sort();
+    findings
+}
+
+fn long_lines(maximum: usize, text: &str) -> Vec<usize> {
+    lines_of("function-length", &format!("max_lines = {maximum}"), text)
+}
+
+fn deep_lines(maximum: usize, text: &str) -> Vec<usize> {
+    lines_of("nesting-depth", &format!("max_depth = {maximum}"), text)
+}
+
+/// `count` lines of body.
+fn body(count: usize) -> String {
+    "    x = 1\n".repeat(count)
+}
+
+#[test]
+fn function_length_41_lines_are_found_and_40_are_silent() {
+    let long = format!("local a = 1\nfunction run()\n{}end\n", body(41));
+    assert_eq!(lines_of("function-length", "", &long), [2]);
+    assert_eq!(messages_of("function-length", "", &long), ["`run` holds 41 lines (40 at most)"]);
+    assert_eq!(lines_of("function-length", "", &format!("function run()\n{}end\n", body(40))), []);
+}
+
+#[test]
+fn function_length_blank_lines_and_comments_count() {
+    assert_eq!(long_lines(2, "function f()\n\n  -- note\n\nend\n"), [1]);
+    assert_eq!(long_lines(3, "function f()\n\n  -- note\n\nend\n"), []);
+    assert_eq!(long_lines(1, "function f() return 1 end\n"), []);
+}
+
+#[test]
+fn function_length_every_named_or_stored_function_is_measured() {
+    for (head, name) in [
+        ("function a.b:c()", "a.b:c"),
+        ("local function f()", "f"),
+        ("function f<T>(value: T): T", "f"),
+        ("@native\nfunction f()", "f"),
+        ("local f = function()", "f"),
+        ("local f: (number) -> string = function(n)", "f"),
+        ("local f: Array<number>? = function(n)", "f"),
+        ("t.f = function()", "t.f"),
+        ("t[\"key\"] = function()", "t[\"key\"]"),
+        ("t = { f = function()", "f"),
+    ] {
+        let close = if head.starts_with("t = {") { "end }" } else { "end" };
+        let text = format!("{head}\n{}{close}\n", body(3));
+        let expected = format!("`{name}` holds 3 lines (2 at most)");
+        assert_eq!(messages_of("function-length", "max_lines = 2", &text), [expected], "{head}");
+    }
+}
+
+#[test]
+fn function_length_arguments_and_returned_functions_are_not_measured_apart() {
+    let argument = format!("on(\"x\", function()\n{}end)\n", body(5));
+    assert_eq!(long_lines(2, &argument), []);
+    let returned = format!("local function make()\n    return function()\n{}    end\nend\n", body(3));
+    assert_eq!(long_lines(2, &returned), [1]);
+}
+
+#[test]
+fn function_length_nested_named_function_is_measured_and_counts_in_the_other() {
+    let text = format!("function outer()\n    local function inner()\n{}    end\nend\n", body(4));
+    assert_eq!(long_lines(3, &text), [1, 2]);
+    assert_eq!(long_lines(4, &text), [1]);
+}
+
+#[test]
+fn function_length_texts_and_comments_open_and_close_nothing() {
+    let text = "function f()\n  a = \"end\" .. 'function' -- end\n  b = [[\nend\n]]\n  --[==[\nend\n]==]\n  \
+                c = `end {`end`} function`\n  d = \"a\\z\n  end\"\nend\n";
+    assert_eq!(messages_of("function-length", "max_lines = 2", text), ["`f` holds 10 lines (2 at most)"]);
+}
+
+#[test]
+fn function_length_exception_is_silent() {
+    let text = format!("-- pleamar-lint: allow function-length -- table\nfunction f()\n{}end\n", body(3));
+    assert_eq!(long_lines(2, &text), []);
+}
+
+#[test]
+fn nesting_depth_4_levels_are_found_and_3_are_silent() {
+    let four = "function f()\n if a then\n  for i = 1, 2 do\n   while b do\n    if c then\n    end\n   end\n  end\n end\nend\n";
+    assert_eq!(lines_of("nesting-depth", "", four), [5]);
+    assert_eq!(messages_of("nesting-depth", "", four), ["`f` nests 4 levels (3 at most)"]);
+    let three = "function f()\n if a then\n  for i = 1, 2 do\n   while b do\n   end\n  end\n end\nend\n";
+    assert_eq!(lines_of("nesting-depth", "", three), []);
+}
+
+#[test]
+fn nesting_depth_every_block_counts_once() {
+    for open in ["if a then", "for k in pairs(t) do", "for i = 1, 2 do", "while a do", "do", "g(function()"] {
+        let close = if open.starts_with("g(") { "end)" } else { "end" };
+        let text = format!("function f()\ndo\n{open}\n{close}\nend\nend\n");
+        assert_eq!(deep_lines(1, &text), [3], "{open}");
+        assert_eq!(deep_lines(2, &text), [], "{open}");
+    }
+    assert_eq!(deep_lines(1, "function f()\ndo\nrepeat\nuntil a\nend\nend\n"), [3]);
+    assert_eq!(deep_lines(1, "function f()\nrepeat\nuntil a\nif b then end\nend\n"), []);
+    assert_eq!(deep_lines(1, "function f()\nlocal function g()\nif a then end\nend\nend\n"), [3]);
+}
+
+#[test]
+fn nesting_depth_elseif_and_else_stay_at_the_level_of_their_if() {
+    let text = "function f()\nif a then\nelseif b then\nif c then end\nelse\nif d then end\nend\nend\n";
+    assert_eq!(deep_lines(2, text), []);
+    assert_eq!(deep_lines(1, text), [4, 6]);
+    // `else if` opens a block of its own.
+    assert_eq!(deep_lines(1, "if a then\nelse if b then\nend end\n"), [2]);
+}
+
+#[test]
+fn nesting_depth_if_expressions_do_not_count() {
+    for text in [
+        "local x = if a then 1 else 2",
+        "local x = if a then\n 1\nelseif b then\n if c then 2 else 3\nelse\n if d then 4 else 5",
+        "g(1, if a then 2 else 3, (if b then 4 else 5))",
+        "return if a then b else c",
+        "x += if a then 1 else 2",
+        "x = 1 + if a then 1 else 2",
+        "x = a == b or not if c then d else e",
+        "t = { if a then 1 else 2, k = if b then 3 else 4 }",
+        "s = `{if a then 1 else 2}`",
+        "if if a then b else c then end",
+        "x = if a then function() if b then end end else nil",
+    ] {
+        let wrapped = format!("function f()\n{text}\nend\n");
+        assert_eq!(deep_lines(2, &wrapped), [], "{text}");
+    }
+    // Statements after an expression or a type are blocks.
+    for before in [
+        "local x = if a then 1 else y",
+        "local x: Array<number>",
+        "local x: module.Map<string, List<number>>",
+        "local x: number?",
+        "x = y :: Array<T>",
+        "call();",
+        "local x = \"text\"",
+    ] {
+        let text = format!("function f()\ndo\n{before}\nif a then end\nend\nend\n");
+        assert_eq!(deep_lines(1, &text), [4], "{before}");
+    }
+}
+
+#[test]
+fn nesting_depth_one_finding_for_each_block_that_crosses() {
+    let text = "function a.b()\nif x then\nif y then\nif z then\nif w then\nend\nend\nif v then\nend\nend\nend\nend\n";
+    assert_eq!(deep_lines(2, text), [4, 8]);
+    assert_eq!(messages_of("nesting-depth", "max_depth = 3", text), ["`a.b` nests 4 levels (3 at most)"]);
+}
+
+#[test]
+fn nesting_depth_code_outside_functions_and_outermost_name() {
+    assert_eq!(deep_lines(1, "if a then\nif b then\nend\nend\n"), [2]);
+    let top = messages_of("nesting-depth", "max_depth = 1", "if a then if b then end end\n");
+    assert_eq!(top, ["top-level code nests 2 levels (1 at most)"]);
+    let nested = "local function outer()\nlocal function inner()\nif b then end\nend\nend\n";
+    let found = messages_of("nesting-depth", "max_depth = 1", nested);
+    assert_eq!(found, ["`outer` nests 2 levels (1 at most)"]);
+    let argument = messages_of("nesting-depth", "max_depth = 1", "on(function()\nif a then if b then end end\nend)\n");
+    assert_eq!(argument, ["anonymous function nests 2 levels (1 at most)"]);
+}
+
+#[test]
+fn nesting_depth_types_continue_and_several_blocks_on_one_line() {
+    let text = "export type T = { run: (number) -> (), name: string? }\nlocal type = type(x)\n\
+                for i = 1, 2 do if i then continue end end\n";
+    assert_eq!(deep_lines(2, text), []);
+    assert_eq!(deep_lines(1, text), [3]);
+}
+
+#[test]
+fn nesting_depth_texts_open_nothing_and_exception_is_silent() {
+    let text = "s = \"if a then\" -- do\ns = [[ do do ]]\n--[[ do do ]]\ns = `do {x} do`\n";
+    assert_eq!(deep_lines(1, &format!("do\n{text}end\n")), []);
+    let allowed = "do\ndo -- pleamar-lint: allow nesting-depth -- meant\nend\nend\n";
+    assert_eq!(deep_lines(1, allowed), []);
+}
+
+#[test]
+fn block_rules_stay_silent_on_malformed_files() {
+    for text in [
+        "end\ndo do end end\n",
+        "function f()\ndo do\nend end\n",
+        "until x\ndo do end end\n",
+        "function f()\n\ndo do s = [[\nend end end\n",
+        "do do until b end end\n",
+    ] {
+        assert_eq!(long_lines(1, text), [], "{text}");
+        assert_eq!(deep_lines(1, text), [], "{text}");
+    }
+}
+
+#[test]
+fn block_rule_options_are_checked() {
+    for (rule, option) in [("function-length", "max_lines"), ("nesting-depth", "max_depth")] {
+        for value in ["0", "\"3\"", "1.5", "-1"] {
+            let text = format!("[rules.{rule}]\nfiles = [\"**\"]\noptions = {{ {option} = {value} }}\n");
+            let error = Configuration::parse(&text).err().unwrap();
+            assert!(error.message.contains(option), "{value}: {}", error.message);
+        }
+    }
+}

@@ -77,6 +77,61 @@ local function run()
 end
 ```
 
+## function-length
+
+A Luau function is too long to be read at once. Faulty (with `max_lines = 2`):
+
+```luau
+function Feature:hold()
+    local first = 1
+    local second = 2
+    return first + second
+end
+```
+
+`a.luau:1: function-length: `Feature:hold` holds 3 lines (2 at most)`. Correct: the same function with two lines.
+
+Option: `max_lines`, 40 by default, an integer of 1 or more.
+
+The length is the number of lines strictly between the line of `function` and the line of its `end`,
+blank lines and comments included. Measured: `function a.b:c()`, `local function`, and a function stored in
+a name, a field or a key (`local f = function`, `t.f = function`, `{ f = function … end }`). A function given
+as an argument or returned by `return` is not measured apart: its lines count in the one around it. A named
+function defined in another is measured apart, and its lines count in the other too. In `a, b = function … end,
+function … end`, only the first is measured. A file whose blocks do not match each other gets no finding.
+
+## nesting-depth
+
+A function opens too many blocks inside one another. Faulty (with `max_depth = 1`):
+
+```luau
+function Feature:hold()
+    for _, item in self.items do
+        if item.shown then
+        end
+    end
+end
+```
+
+`a.luau:3: nesting-depth: `Feature:hold` nests 2 levels (1 at most)`. Correct:
+
+```luau
+function Feature:hold()
+    for _, item in self.items do
+        self:show(if item.shown then item else nil)
+    end
+end
+```
+
+Option: `max_depth`, 3 by default, an integer of 1 or more.
+
+The level is the number of blocks open in the body of a function: `if`, `for`, `while`, `repeat`, a lone
+`do`, a function (with or without a name) defined inside. `elseif` and `else` stay at the level of their `if`;
+the `do` of a `for` or a `while` adds nothing. An `if … then … else …` expression has no `end` and does not
+count. One finding for each block that crosses the limit, on its opening line, not for the blocks inside
+it; it names the outermost function. Code outside any function is counted the same way, from 0. A file whose
+blocks do not match each other gets no finding.
+
 ## shell-check
 
 **Purpose** (shell scripts): runs [ShellCheck](https://www.shellcheck.net) on each file, following the files it sources

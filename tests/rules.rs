@@ -924,6 +924,8 @@ fn nesting_depth_if_expressions_do_not_count() {
         "x = 1 + if a then 1 else 2",
         "x = a == b or not if c then d else e",
         "t = { if a then 1 else 2, k = if b then 3 else 4 }",
+        "t = { a; if b then 1 else 2; if c then 3 else 4 }",
+        "x = a > if b then 1 else 2",
         "s = `{if a then 1 else 2}`",
         "if if a then b else c then end",
         "x = if a then function() if b then end end else nil",
@@ -938,12 +940,36 @@ fn nesting_depth_if_expressions_do_not_count() {
         "local x: module.Map<string, List<number>>",
         "local x: number?",
         "x = y :: Array<T>",
+        "type X = Array<T>",
+        "export type X = module.Array<T>",
+        "type X<K, V = string> = Map<K, List<V>>",
         "call();",
         "local x = \"text\"",
+        "t = { a; b };",
     ] {
         let text = format!("function f()\ndo\n{before}\nif a then end\nend\nend\n");
         assert_eq!(deep_lines(1, &text), [4], "{before}");
     }
+}
+
+#[test]
+fn nesting_depth_semicolon_in_a_function_of_a_table_ends_a_statement() {
+    let text = "t = { a; f = function()\ncall();\nif b then end\nend; if c then 1 else 2 }\n";
+    assert_eq!(messages_of("nesting-depth", "max_depth = 1", &format!("function g()\n{text}end\n")).len(), 1);
+}
+
+#[test]
+fn function_length_annotation_of_the_statement_before_gives_no_name() {
+    for before in ["local x: T", "local x: { a: T }", "local x: T?", "local x: List<T>", "local x, y"] {
+        let text = format!("{before}\nt.f = function()\na()\nb()\nend\n");
+        assert_eq!(
+            messages_of("function-length", "max_lines = 1", &text),
+            ["`t.f` holds 2 lines (1 at most)"],
+            "{before}"
+        );
+    }
+    let typed = "local f: (T, { a: T }) -> List<T> = function()\na()\nb()\nend\n";
+    assert_eq!(messages_of("function-length", "max_lines = 1", typed), ["`f` holds 2 lines (1 at most)"]);
 }
 
 #[test]

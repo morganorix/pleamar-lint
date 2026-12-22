@@ -99,28 +99,44 @@ fn text_at<'text>(tokens: &[Token<'text>], index: usize) -> &'text str {
     tokens.get(index).map_or("", |token| token.text)
 }
 
+/// Position of the `opening` mark that answers the `closing` one at `index`, unless a token of `stops` comes before.
+fn opening_of(tokens: &[Token<'_>], index: usize, (opening, closing): (&str, &str), stops: &[&str]) -> Option<usize> {
+    let mut depth = 0_usize;
+    let position = tokens.get(..=index)?.iter().rposition(|token| {
+        if token.text == closing {
+            depth += 1;
+        } else if token.text == opening {
+            depth = depth.saturating_sub(1);
+        }
+        depth == 0 || stops.contains(&token.text)
+    })?;
+    (text_at(tokens, position) == opening).then_some(position)
+}
+
 /// Whether the `>` at `index` closes the generics of a type (`x: Array<T>`), and compares nothing.
 fn closes_generics(tokens: &[Token<'_>], index: usize) -> bool {
-    let mut depth = 0_usize;
-    let mut position = index + 1;
-    while position > 0 {
-        position -= 1;
-        match text_at(tokens, position) {
-            ">" => depth += 1,
-            "<" => depth = depth.saturating_sub(1),
-            "then" | "do" | "end" | "=" => return false,
-            _ => {}
-        }
-        if depth == 0 {
-            break;
-        }
-    }
+    let Some(opening) = opening_of(tokens, index, ("<", ">"), &["then", "do", "end", "="]) else {
+        return false;
+    };
     // Before the `<`: a name, maybe of a module, where a type is expected.
-    let mut before = position.saturating_sub(2);
+    let mut before = opening.saturating_sub(2);
     while text_at(tokens, before) == "." {
         before = before.saturating_sub(2);
     }
-    depth == 0 && matches!(text_at(tokens, before), ":" | "::" | "type" | "|" | "&" | "->" | "<" | "," | "{")
+    match text_at(tokens, before) {
+        "=" => declares_type(tokens, before),
+        mark => matches!(mark, ":" | "::" | "type" | "|" | "&" | "->" | "<" | "," | "{"),
+    }
+}
+
+/// Whether the `=` at `equals` is the one of `type Name =` or `type Name<K, V = string> =`.
+fn declares_type(tokens: &[Token<'_>], equals: usize) -> bool {
+    let last = equals.saturating_sub(1);
+    let name = match text_at(tokens, last) {
+        ">" => opening_of(tokens, last, ("<", ">"), &["then", "do", "end"]).and_then(|opening| opening.checked_sub(1)),
+        _ => Some(last),
+    };
+    name.and_then(|name| name.checked_sub(1)).is_some_and(|word| text_at(tokens, word) == "type")
 }
 
 /// The name of the `function` at `index`: the one written after it (`function a.b:c`), else the
@@ -152,8 +168,13 @@ fn is_word(text: &str) -> bool {
 fn local_name(tokens: &[Token<'_>], equals: usize) -> Option<String> {
     let before = tokens.get(..equals)?;
     let local = before.iter().rposition(|token| matches!(token.text, "local" | "=" | "end" | "then" | "do"))?;
-    let declares = local + 2 == equals || matches!(text_at(tokens, local + 2), ":" | ",");
-    (text_at(tokens, local) == "local" && declares).then(|| text_at(tokens, local + 1).to_owned())
+    let after_local = before.get(local + 1..)?;
+    // A word right after a name or the end of a type starts another statement.
+    let ended = after_local.windows(2).any(|pair| {
+        matches!(pair, [last, next] if is_word(next.text) && (is_word(last.text) || matches!(last.text, "}" | ")" | "]" | ">" | "?")))
+    });
+    let is_declaration = after_local.len() == 1 || matches!(text_at(after_local, 1), ":" | ",");
+    (text_at(tokens, local) == "local" && is_declaration && !ended).then(|| text_at(after_local, 0).to_owned())
 }
 
 /// The name, field or key written before the `=` at `equals` (`a.b["c"]`).
@@ -161,20 +182,7 @@ fn target_name(tokens: &[Token<'_>], equals: usize) -> String {
     let mut start = equals;
     while let Some(last) = start.checked_sub(1) {
         if text_at(tokens, last) == "]" {
-            let mut depth = 0_usize;
-            let mut position = start;
-            while position > 0 {
-                position -= 1;
-                match text_at(tokens, position) {
-                    "]" => depth += 1,
-                    "[" => depth = depth.saturating_sub(1),
-                    _ => {}
-                }
-                if depth == 0 {
-                    break;
-                }
-            }
-            start = position;
+            start = opening_of(tokens, last, ("[", "]"), &[]).unwrap_or(0);
             continue;
         }
         if !is_word(text_at(tokens, last)) {
@@ -259,11 +267,16 @@ pub fn blocks(text: &str) -> Option<Vec<Block>> {
     let mut reader = Reader::default();
     // Whether the next token starts an expression.
     let mut expects_expression = false;
+    // For each open `{`, the number of blocks open around it: there, `;` separates values.
+    let mut tables = Vec::new();
     for (index, &Token { line, text: word }) in tokens.iter().enumerate() {
         let in_expression = reader.open.last() == Some(&Open::IfExpression);
         let mut next_is_expression =
             BEFORE_EXPRESSION.contains(&word) && !(word == ">" && closes_generics(&tokens, index));
         match word {
+            "{" => tables.push(reader.open.len()),
+            "}" => _ = tables.pop(),
+            ";" => next_is_expression = tables.last() == Some(&reader.open.len()),
             "function" => reader.open_function(line, function_name(&tokens, index)),
             "if" if expects_expression => reader.open.push(Open::IfExpression),
             "if" => reader.open(line, Open::If),

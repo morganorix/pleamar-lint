@@ -1,19 +1,33 @@
 //! Findings and the report of a run.
 
-/// A fault found by a rule on one line of a file, before the file is known.
+/// What a rule found on one line of a file, before the file is known: a sure fault
+/// ([`LineFinding::new`]) or a doubt ([`LineFinding::doubt`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineFinding {
     /// Line number, from 1.
     pub line: usize,
-    /// What is wrong, in a few words.
+    /// What is wrong, in a few words; for a doubt, what is known, then a question.
     pub message: String,
+    is_doubt: bool,
 }
 
 impl LineFinding {
-    /// A finding on `line` (from 1).
+    /// A sure fault on `line` (from 1).
     #[must_use]
     pub fn new(line: usize, message: impl Into<String>) -> Self {
-        Self { line, message: message.into() }
+        Self { line, message: message.into(), is_doubt: false }
+    }
+
+    /// A question on `line` (from 1) about what the rule cannot know: it never fails a run.
+    #[must_use]
+    pub fn doubt(line: usize, message: impl Into<String>) -> Self {
+        Self { line, message: message.into(), is_doubt: true }
+    }
+
+    /// Whether this is a question, not a sure fault.
+    #[must_use]
+    pub fn is_doubt(&self) -> bool {
+        self.is_doubt
     }
 }
 
@@ -30,6 +44,8 @@ pub struct Finding {
     pub message: String,
     /// Text of the faulty line without its edge spaces: what the baseline recognises a fault by.
     pub source: String,
+    /// Whether it is a question to verify, not a sure fault.
+    pub doubt: bool,
 }
 
 /// Result of a run that could check the project.
@@ -45,6 +61,8 @@ pub struct Report {
     pub baselined: usize,
     /// Findings of the rules in report mode, sorted like `findings`: they never fail the run.
     pub reported: Vec<Finding>,
+    /// Doubts of the other rules, sorted like `findings`: they never fail the run.
+    pub doubts: Vec<Finding>,
 }
 
 impl Report {

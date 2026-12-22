@@ -2,9 +2,10 @@
 
 use crate::core::path::extension;
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
+use crate::model::finding::LineFinding;
 use crate::model::rule::Source;
 use crate::model::rules::links::Links;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The statements that give the logic a name it can write: a `prop` is not one, the engine refuses it.
 const DECLARING: &[&str] = &["fact", "hints", "model", "pages"];
@@ -71,6 +72,41 @@ fn made_by_engine(name: &str) -> bool {
         }
 }
 
+/// The events the engine sends to `on` by itself, without any declaration
+/// (`src/logic_luau.rs` of pleamar 0.9.0-exp.12: `Logic::on_event`).
+const ENGINE_EVENTS: &[&str] =
+    &["shown", "key", "key_down", "key_up", "link", "copy", "focus", "blur", "frame", "demo", "microphone"];
+
+/// The starts of those it makes from a zone, a field, a fact, a list, a layer or a live source.
+const ENGINE_EVENT_PREFIXES: &[&str] = &[
+    "enter:", "leave:", "press:", "release:", "scroll:", "text:", "submit:", "paste:", "drop:", "fact:", "model:",
+    "layer:", "stream:",
+];
+
+/// Where a name written by the logic is declared, as far as the files of the rule tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Declaration {
+    /// Declared by a scene file, or made by the engine.
+    Known,
+    /// Not found, but these files, which the rule is not given, may declare it (their numbers).
+    MayBeIn(Vec<usize>),
+    /// Declared nowhere.
+    Unknown,
+}
+
+/// A file that an `import` or an `include` leads to and that the rule is not given.
+#[derive(Debug)]
+struct Unread {
+    /// The file and the line of the first `import` or `include` of it.
+    file: usize,
+    line: usize,
+    path: String,
+    included: bool,
+    /// Imported without a surname: the name of its library is not known.
+    bare: bool,
+    surnames: BTreeSet<String>,
+}
+
 /// Stands for the `$` of a name made by a `repeat`: a letter, so that the tokens keep the name whole.
 const HOLE: char = 'ǂ';
 
@@ -95,22 +131,21 @@ fn can_make(template: &str, name: &str) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct SceneNames {
     has_scene: bool,
-    /// An `include` leads to a file that is not read: any name may be in it.
-    is_incomplete: bool,
-    /// An import without a surname leads to a file that is not read: its library is not known.
-    has_unread_library: bool,
+    unread: Vec<Unread>,
     declared: BTreeSet<String>,
     /// The declared names that hold a `HOLE`.
     templates: BTreeSet<String>,
     /// The first part of the dotted names that can be judged: libraries, surnames, `toast.ago`.
     prefixes: BTreeSet<String>,
-    /// The first part of the names that cannot: their owner is made by the engine or not read.
-    doubtful: BTreeSet<String>,
+    /// The first part of the names that the engine makes: `ui`, a service, a mounted scene.
+    engine_owned: BTreeSet<String>,
     models: BTreeSet<String>,
     /// The surnames of whole scenes: what follows is any name of a scene.
     scenes: BTreeSet<String>,
     events: BTreeSet<String>,
     sent: BTreeSet<String>,
+    /// The events under their library and their surnames.
+    owned_events: BTreeSet<String>,
 }
 
 /// What one file declares, before the surnames of those that import it.
@@ -118,6 +153,7 @@ pub(super) struct SceneNames {
 struct FileNames {
     library: Option<String>,
     names: Vec<String>,
+    events: Vec<String>,
 }
 
 /// Whether a statement can start after `previous`.
@@ -173,13 +209,14 @@ impl SceneNames {
                             surnames.extend(targets.iter().map(|target| (*target, surname.to_owned())));
                         }
                         if targets.is_empty() {
-                            scene.unread(head, path, surname);
+                            scene.note_unread((number, token.line), head, path, &links.named(number, path), surname);
                         }
                     }
                     "library" => file.library = name_of(found.get(position + 1)).map(str::to_owned),
                     "event" => {
                         if let Some(name) = name_of(found.get(position + 1)) {
                             scene.events.insert(name.to_owned());
+                            file.events.push(name.to_owned());
                             if is_sent(&found, position + 1) {
                                 scene.sent.insert(name.to_owned());
                             }
@@ -203,7 +240,7 @@ impl SceneNames {
                     }
                     _ if OWNING.contains(&head) => {
                         let rest = found.iter().skip(position + 1).take_while(|next| next.kind != Kind::Line);
-                        scene.doubtful.extend(rest.filter_map(|next| name_of(Some(next))).map(str::to_owned));
+                        scene.engine_owned.extend(rest.filter_map(|next| name_of(Some(next))).map(str::to_owned));
                     }
                     _ => {}
                 }
@@ -213,18 +250,27 @@ impl SceneNames {
         scene
     }
 
-    /// An `import` or `include` of `path`, which leads to no file of the rule.
-    fn unread(&mut self, head: &str, path: &str, surname: Option<&str>) {
+    /// An `import` or `include` (`head`) of `path`, at `place`, which leads to no file of the rule.
+    fn note_unread(&mut self, place: (usize, usize), head: &str, path: &str, named: &str, surname: Option<&str>) {
         if path == "ui" {
             // The library the engine carries.
-            self.doubtful.extend(["ui", "Ui"].map(str::to_owned));
-            self.doubtful.extend(surname.map(str::to_owned));
-        } else if head == "include" {
-            self.is_incomplete = true;
+            self.engine_owned.extend(["ui", "Ui"].map(str::to_owned));
+            self.engine_owned.extend(surname.map(str::to_owned));
+            return;
+        }
+        let position = self.unread.iter().position(|unread| unread.path == named).unwrap_or_else(|| {
+            let (file, line) = place;
+            let surnames = BTreeSet::new();
+            self.unread.push(Unread { file, line, path: named.to_owned(), included: false, bare: false, surnames });
+            self.unread.len() - 1
+        });
+        let Some(unread) = self.unread.get_mut(position) else { return };
+        if head == "include" {
+            unread.included = true;
         } else if let Some(surname) = surname {
-            self.doubtful.insert(surname.to_owned());
+            unread.surnames.insert(surname.to_owned());
         } else {
-            self.has_unread_library = true;
+            unread.bare = true;
         }
     }
 
@@ -233,6 +279,9 @@ impl SceneNames {
         for (number, file) in read.iter().enumerate() {
             let own = surnames.iter().filter(|(target, _)| *target == number).map(|(_, surname)| surname);
             let owners: Vec<&String> = file.library.iter().chain(own).collect();
+            for name in &file.events {
+                self.owned_events.extend(owners.iter().map(|owner| format!("{owner}.{name}")));
+            }
             for owner in &owners {
                 self.prefixes.insert((*owner).clone());
             }
@@ -247,20 +296,116 @@ impl SceneNames {
         }
     }
 
-    /// Whether `name` is declared, or may be: the engine or a file that is not read may make it.
-    pub(super) fn may_declare(&self, name: &str) -> bool {
-        if !self.has_scene || self.is_incomplete || self.declared.contains(name) || made_by_engine(name) {
-            return true;
+    /// Where `name`, written by the logic, is declared. Without a scene file, nothing can be said.
+    pub(super) fn find(&self, name: &str) -> Declaration {
+        if !self.has_scene
+            || self.declared.contains(name)
+            || made_by_engine(name)
+            || self.templates.iter().any(|template| can_make(template, name))
+        {
+            return Declaration::Known;
         }
-        if self.templates.iter().any(|template| can_make(template, name)) {
-            return true;
+        if let Some((prefix, rest)) = name.split_once('.') {
+            if self.engine_owned.contains(prefix)
+                || (self.models.contains(prefix)
+                    && (matches!(rest, "count" | "total") || rest.starts_with(|letter: char| letter.is_ascii_digit())))
+            {
+                return Declaration::Known;
+            }
+            if self.scenes.contains(prefix) {
+                let inside = self.find(rest);
+                if inside != Declaration::Unknown {
+                    return inside;
+                }
+            }
         }
-        let Some((prefix, rest)) = name.split_once('.') else { return false };
-        self.doubtful.contains(prefix)
-            || (self.scenes.contains(prefix) && self.may_declare(rest))
-            || (self.models.contains(prefix)
-                && (matches!(rest, "count" | "total") || rest.starts_with(|letter: char| letter.is_ascii_digit())))
-            || (self.has_unread_library && !self.prefixes.contains(prefix))
+        self.among_unread(name)
+    }
+
+    /// The files not given to the rule that may declare `name`.
+    fn among_unread(&self, name: &str) -> Declaration {
+        let prefix = name.split_once('.').map(|(prefix, _)| prefix);
+        let may = |unread: &Unread| {
+            unread.included
+                || prefix.is_some_and(|prefix| {
+                    unread.surnames.contains(prefix) || (unread.bare && !self.prefixes.contains(prefix))
+                })
+        };
+        let found: Vec<usize> =
+            self.unread.iter().enumerate().filter(|(_, unread)| may(unread)).map(|(number, _)| number).collect();
+        if found.is_empty() { Declaration::Unknown } else { Declaration::MayBeIn(found) }
+    }
+
+    /// Where the event `name`, listened to by the logic, comes from.
+    pub(super) fn find_event(&self, name: &str) -> Declaration {
+        if !self.has_scene
+            || ENGINE_EVENTS.contains(&name)
+            || ENGINE_EVENT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+            || self.events.contains(name)
+            || self.owned_events.contains(name)
+            || self.events.iter().any(|template| template.contains(HOLE) && can_make(template, name))
+        {
+            return Declaration::Known;
+        }
+        if let Some((prefix, rest)) = name.split_once('.') {
+            if self.engine_owned.contains(prefix) {
+                return Declaration::Known;
+            }
+            if self.scenes.contains(prefix) {
+                let inside = self.find_event(rest);
+                if inside != Declaration::Unknown {
+                    return inside;
+                }
+            }
+        }
+        self.among_unread(name)
+    }
+
+    /// The names of the declared events.
+    pub(super) fn events(&self) -> impl Iterator<Item = &str> {
+        self.events.iter().filter(|name| !name.contains(HOLE)).map(String::as_str)
+    }
+
+    /// Whether the engine may make the name built from `start`, then a part unknown, then `end`.
+    pub(super) fn is_built_by_engine(&self, start: &str, end: &str) -> bool {
+        !(start.is_empty() && end.is_empty())
+            && (made_by_engine(&format!("{start}0{end}"))
+                || start.split_once('.').is_some_and(|(prefix, _)| self.engine_owned.contains(prefix)))
+    }
+
+    /// Whether the scene has files to judge by.
+    pub(super) fn has_scene(&self) -> bool {
+        self.has_scene
+    }
+
+    /// The declared names that start with `start` and end with `end`, a `repeat` one written with its `$`.
+    pub(super) fn matching(&self, start: &str, end: &str) -> Vec<String> {
+        let fits =
+            |name: &&String| name.len() >= start.len() + end.len() && name.starts_with(start) && name.ends_with(end);
+        let made = self.templates.iter().filter(|template| {
+            let head = template.split(HOLE).next().unwrap_or_default();
+            let tail = template.rsplit(HOLE).next().unwrap_or_default();
+            (head.starts_with(start) || start.starts_with(head)) && (tail.ends_with(end) || end.ends_with(tail))
+        });
+        self.declared.iter().filter(fits).chain(made).map(|name| name.replace(HOLE, "$")).collect()
+    }
+
+    /// One doubt for each file not given to the rule, on its `import` or `include`, with the names
+    /// of `explained` (by number of the file) that it may declare.
+    pub(super) fn unread_doubts(&self, explained: &BTreeMap<usize, BTreeSet<&str>>) -> Vec<(usize, LineFinding)> {
+        explained
+            .iter()
+            .filter_map(|(number, names)| {
+                let unread = self.unread.get(*number)?;
+                let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+                let message = format!(
+                    "`{}` is not among the files of the rule: the logic uses {}, which it may declare: does it?",
+                    unread.path.replace(HOLE, "$"),
+                    names.join(", ")
+                );
+                Some((unread.file, LineFinding::doubt(unread.line, message)))
+            })
+            .collect()
     }
 
     /// Whether `name` is declared as an event, and never with `->`.

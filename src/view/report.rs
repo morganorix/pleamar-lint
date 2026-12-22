@@ -18,15 +18,21 @@ pub fn report_lines(report: &Report) -> Vec<String> {
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise, for each level
 /// present, the most serious first, a `critical:` title then one `path:line: rule: message` line
-/// per finding, and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`.
+/// per finding, and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come after
+/// the findings, the most serious first, as `to verify (critical): path:line: rule: message`; the
+/// last line counts them (`M rules, 3 to verify`).
 #[must_use]
 pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
     let mut rules = counted(report.rule_count, "rule");
     if report.baselined > 0 {
         rules = format!("{rules}, {} baselined", report.baselined);
     }
+    if !report.doubts.is_empty() {
+        rules = format!("{rules}, {} to verify", report.doubts.len());
+    }
     let mut lines: Vec<String> = Vec::new();
     if report.is_clean() {
+        lines.extend(doubt_lines(report, levels));
         lines.push(format!("pleamar-lint: ok ({}, {rules})", counted(report.file_count, "file")));
     } else {
         let mut by_level: BTreeMap<Level, Vec<&Finding>> = BTreeMap::new();
@@ -43,11 +49,26 @@ pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
                     .map(|finding| format!("{}:{}: {}: {}", finding.path, finding.line, finding.rule, finding.message)),
             );
         }
+        lines.extend(doubt_lines(report, levels));
         let total = counted(report.findings.len(), "finding");
         lines.push(format!("pleamar-lint: {total} ({}; {rules})", counts.join(", ")));
     }
     lines.extend(reported_line(report));
     lines
+}
+
+/// One line per doubt of `report`, the most serious level first, then by file and line.
+#[must_use]
+pub fn doubt_lines(report: &Report, levels: &Levels) -> Vec<String> {
+    let mut doubts: Vec<&Finding> = report.doubts.iter().collect();
+    doubts.sort_by_key(|doubt| levels.of(doubt.rule));
+    doubts
+        .into_iter()
+        .map(|doubt| {
+            let level = levels.of(doubt.rule).name();
+            format!("to verify ({level}): {}:{}: {}: {}", doubt.path, doubt.line, doubt.rule, doubt.message)
+        })
+        .collect()
 }
 
 /// The one line for every rule in report mode: `pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`;
@@ -179,12 +200,14 @@ pub fn scoped_lines(report: &Report, levels: &Levels, summary: &Summary) -> Vec<
             format!("scope: {total} ({changed} changed, {}{extra})", counted(*dependents, "dependent"))
         }
     };
-    match lines.first_mut() {
-        Some(first) if report.is_clean() => {
-            let open = first.strip_suffix(')').unwrap_or(first).to_owned();
-            *first = format!("{open}; {note})");
+    // The green line comes after the doubts.
+    let green = lines.iter_mut().find(|line| report.is_clean() && line.starts_with("pleamar-lint: ok ("));
+    match green {
+        Some(line) => {
+            let open = line.strip_suffix(')').unwrap_or(line).to_owned();
+            *line = format!("{open}; {note})");
         }
-        _ => lines.insert(0, note),
+        None => lines.insert(0, note),
     }
     lines
 }
@@ -200,13 +223,27 @@ mod tests {
 
     #[test]
     fn clean_report_is_one_line() {
-        let report = Report { findings: Vec::new(), file_count: 12, rule_count: 3, baselined: 0, reported: Vec::new() };
+        let report = Report {
+            findings: Vec::new(),
+            file_count: 12,
+            rule_count: 3,
+            baselined: 0,
+            reported: Vec::new(),
+            doubts: Vec::new(),
+        };
         assert_eq!(report_lines(&report), ["pleamar-lint: ok (12 files, 3 rules)"]);
     }
 
     #[test]
     fn baselined_findings_are_counted_when_there_are_some() {
-        let report = Report { findings: Vec::new(), file_count: 12, rule_count: 3, baselined: 2, reported: Vec::new() };
+        let report = Report {
+            findings: Vec::new(),
+            file_count: 12,
+            rule_count: 3,
+            baselined: 2,
+            reported: Vec::new(),
+            doubts: Vec::new(),
+        };
         assert_eq!(report_lines(&report), ["pleamar-lint: ok (12 files, 3 rules, 2 baselined)"]);
         assert_eq!(written_line(1, 0, 1), "pleamar-lint: baseline written (1 added, 0 removed, 1 entry)");
         assert_eq!(written_line(2, 1, 3), "pleamar-lint: baseline written (2 added, 1 removed, 3 entries)");
@@ -219,6 +256,7 @@ mod tests {
             rule,
             message: "name: `x_y`".to_owned(),
             source: String::new(),
+            doubt: false,
         }
     }
 
@@ -258,9 +296,16 @@ mod tests {
             rule: "whitespace",
             message: "tab character".to_owned(),
             source: "a\tb".to_owned(),
+            doubt: false,
         };
-        let report =
-            Report { findings: vec![finding], file_count: 1, rule_count: 1, baselined: 0, reported: Vec::new() };
+        let report = Report {
+            findings: vec![finding],
+            file_count: 1,
+            rule_count: 1,
+            baselined: 0,
+            reported: Vec::new(),
+            doubts: Vec::new(),
+        };
         assert_eq!(
             report_lines(&report),
             ["medium:", "a.sh:4: whitespace: tab character", "pleamar-lint: 1 finding (1 medium; 1 rule)"]

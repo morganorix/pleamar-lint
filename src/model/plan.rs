@@ -86,7 +86,14 @@ mod tests {
     use super::*;
 
     fn finding(path: &str, line: usize, message: &str) -> Finding {
-        Finding { path: path.to_owned(), line, rule: "naming", message: message.to_owned(), source: String::new() }
+        Finding {
+            path: path.to_owned(),
+            line,
+            rule: "naming",
+            message: message.to_owned(),
+            source: String::new(),
+            doubt: false,
+        }
     }
 
     #[test]

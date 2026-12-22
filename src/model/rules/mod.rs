@@ -291,7 +291,26 @@ fn source_of(lines: &[&str], line: usize) -> String {
 
 /// A finding of the file `path`, whose trimmed `lines` are given.
 fn located<'file>(path: &'file str, lines: &'file [&str]) -> impl Fn(usize, &'static str, String) -> Finding + 'file {
-    move |line, rule, message| Finding { path: path.to_owned(), line, rule, message, source: source_of(lines, line) }
+    move |line, rule, message| Finding {
+        path: path.to_owned(),
+        line,
+        rule,
+        message,
+        source: source_of(lines, line),
+        doubt: false,
+    }
+}
+
+/// The findings of the rule `name` made of `kept`, doubts marked as such.
+fn placed(
+    finding: &impl Fn(usize, &'static str, String) -> Finding,
+    name: &'static str,
+    kept: Vec<LineFinding>,
+) -> impl Iterator<Item = Finding> {
+    kept.into_iter().map(move |one| {
+        let doubt = one.is_doubt();
+        Finding { doubt, ..finding(one.line, name, one.message) }
+    })
 }
 
 /// Findings of the rule `name` that no exception allows; the exceptions that allowed one go to `used`.
@@ -330,7 +349,7 @@ pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context
         let references: Vec<Source<'_>> =
             context.references.iter().filter(|source| active.refers_to(source.path)).copied().collect();
         let found = unsilenced(&exceptions, active.name(), active.rule().check_with(text, &references), &mut used);
-        findings.extend(found.into_iter().map(|one| finding(one.line, active.name(), one.message)));
+        findings.extend(placed(&finding, active.name(), found));
     }
     findings.extend(
         exceptions
@@ -366,7 +385,7 @@ pub fn check_found(
         let mut used = BTreeSet::new();
         let own = found.iter().filter(|(found_index, _)| *found_index == index).map(|(_, one)| one.clone());
         let kept = unsilenced(&exceptions, active.name(), own, &mut used);
-        findings.extend(kept.into_iter().map(|one| finding(one.line, active.name(), one.message)));
+        findings.extend(placed(&finding, active.name(), kept));
         findings.extend(
             exceptions
                 .unused(&used, |name| name == active.name())

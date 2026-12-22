@@ -44,11 +44,18 @@ binary): do not run it on a project you do not trust.
 | `Rule::level()` | optional: the level of the rule (`Level::Critical`, `High`, `Medium`, `Low`), `Medium` by default; the `level` setting of the configuration replaces it ([config.md](config.md)) |
 | `Level` | the levels, for `Rule::level()` |
 | `Source` | one file given to a rule: `path` (from the project root) and `text` |
-| `LineFinding` | `LineFinding::new(line, message)`, line from 1 |
+| `LineFinding` | `LineFinding::new(line, message)`: a sure fault; `LineFinding::doubt(line, message)`: a doubt; line from 1 |
 | `numbered_lines(text)` | lines of a text, numbered from 1 |
 | `NoOptions` | options of a rule that has none |
 | `kind::<R>(name)`, `Kind` | a kind of rule, for `main` |
 | `main(&[Kind])` | the whole program, with these kinds besides its own |
+
+## Faults and doubts
+
+A rule that cannot tell returns `LineFinding::doubt(line, message)` instead of staying silent. The message says what
+is known and ends with a question. A doubt is shown as `to verify (level): …`, does not change the exit code and is
+silenced by `allow` ([config.md](config.md), "Doubts"). Build a `LineFinding` with `new` or `doubt`, never field by
+field: it has private fields.
 
 ## Cache of a rule comparing several files
 

@@ -30,6 +30,14 @@ impl<'files> Links<'files> {
         Self { files, numbers: files.iter().enumerate().map(|(number, source)| (source.path, number)).collect() }
     }
 
+    /// How to name the file that `path`, written in the file `from`, means when it is not given to
+    /// the rule: its path from the root of the project, or `path` itself when there is none.
+    pub(super) fn named(&self, from: usize, path: &str) -> String {
+        let from = self.files.get(from).map_or("", |source| source.path);
+        let written = || path.to_owned();
+        if path.starts_with("lib:") { written() } else { joined(from, path).unwrap_or_else(written) }
+    }
+
     /// The files that `path`, written in the file `from`, means: none when they are not given to
     /// the rule. An installed library (`lib:name/file`) is found when the project carries it.
     pub(super) fn found(&self, from: usize, path: &str) -> Vec<usize> {

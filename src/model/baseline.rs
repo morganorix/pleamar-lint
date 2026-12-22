@@ -128,6 +128,7 @@ impl Baseline {
                     rule: RULE,
                     message: format!("stale entry: rule `{rule}` finds {found} of {count} noted in `{file}`: `{text}`"),
                     source: String::new(),
+                    doubt: false,
                 });
             }
         }
@@ -214,7 +215,14 @@ mod tests {
     use super::*;
 
     fn finding(rule: &'static str, line: usize, source: &str) -> Finding {
-        Finding { path: "a.sh".to_owned(), line, rule, message: "m".to_owned(), source: source.to_owned() }
+        Finding {
+            path: "a.sh".to_owned(),
+            line,
+            rule,
+            message: "m".to_owned(),
+            source: source.to_owned(),
+            doubt: false,
+        }
     }
 
     fn entry(count: usize) -> String {

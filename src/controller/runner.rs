@@ -392,7 +392,10 @@ fn check(
     let (reported, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut report.findings)
         .into_iter()
         .partition(|finding| rules.iter().any(|rule| rule.in_report() && rule.name() == finding.rule));
-    report.findings = kept;
+    // A doubt of a rule in report mode stays counted with its faults.
+    let (doubts, faults): (Vec<Finding>, Vec<Finding>) = kept.into_iter().partition(|finding| finding.doubt);
+    report.findings = faults;
+    report.doubts = doubts;
     report.reported = reported;
     Ok(Checking { report, judged, errors })
 }

@@ -9,7 +9,7 @@ use crate::model::error::Error;
 use crate::model::rules::Kind;
 use crate::service::project_rules::{self, Built};
 use crate::view::report::{
-    error_line, plan_lines, proof_lines, rename_lines, scoped_lines, started_line, written_line,
+    doubt_lines, error_line, plan_lines, proof_lines, rename_lines, scoped_lines, started_line, written_line,
 };
 use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
@@ -106,8 +106,12 @@ fn finish(outcome: Result<Outcome, Error>) -> ExitCode {
             print(&scoped_lines(&report, &levels, &summary), code)
         }
         Ok(Outcome::Incomplete { report, summary, levels, errors }) => {
-            // The findings first, never a green line; then why some rules did not run.
-            let lines = if report.is_clean() { Vec::new() } else { scoped_lines(&report, &levels, &summary) };
+            // The findings and the doubts first, never a green line; then why some rules did not run.
+            let lines = if report.is_clean() {
+                doubt_lines(&report, &levels)
+            } else {
+                scoped_lines(&report, &levels, &summary)
+            };
             let shown = print(&lines, ExitCode::from(2));
             let mut output = std::io::stderr().lock();
             // Nowhere left to report a failure to write the error output.

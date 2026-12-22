@@ -47,6 +47,8 @@ A line `scope: ...` says what was checked. Details: `docs/scope.md`.
 - Findings: one line each, `file:line: rule: message` (path from the root), under one title per level
   (`critical:`, `high:`, `medium:`, `low:`, the most serious first), sorted by file then line, then
   `pleamar-lint: N findings (2 critical, 1 low; M rules)`; exit code 1 whatever the level. Fix each line, run again.
+- Doubts: `to verify (level): file:line: rule: message`, after the findings; the last line counts them and the exit
+  code does not change. Do not ignore one: check it in the code, then fix it, or justify it with `allow` (below).
 - Usage or configuration error: one line `pleamar-lint: error: ...`, exit code 2.
 
 ## Allow one finding

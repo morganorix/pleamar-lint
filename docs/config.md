@@ -32,6 +32,14 @@ also = ["menu.plm"]
   (`exception`, `baseline`) are `medium`. The level changes neither the exit code (any finding gives 1) nor the
   baseline. The default of each rule: [rules.md](rules.md#levels). `level` is not the `severity` option of
   `shell-check`, which chooses what ShellCheck reports.
+- **Doubts.** A rule that cannot tell whether something is wrong does not stay silent: it gives what it knows and
+  asks. Such a line is `to verify (critical): file:line: rule: message`, the level being that of the rule; its start
+  keeps it from being read as a fault (`^[^:]+:[0-9]+: <rule>: `). The doubts come after the faults, the most
+  serious first, and before the last line, which counts them: `pleamar-lint: ok (258 files, 87 rules, 3 to verify)`.
+  Without any doubt, the output is as before. A doubt never changes the exit code, and enters neither the baseline
+  nor `LINT_FAILURES`; it comes back at each run until the code is changed or an `allow` silences it (the `allow`
+  then counts as used). When an outside tool fails, the doubts are still printed, without any green line. The doubts
+  of a rule in report mode are counted with its faults.
 - **Report mode.** With `report = true`, the findings of the rule never change the exit code and are not printed
   one by one: a single last line counts them (`pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`),
   and nothing is printed when there are none. They are left out of the baseline and of `LINT_FAILURES`; `allow`

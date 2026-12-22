@@ -377,6 +377,25 @@ fn comment_language_exception_is_silent() {
 
 /// `(file index, line)` of every finding of the rule `name`, set by `settings`, on `files`.
 fn found_in(name: &str, settings: &str, files: &[(&str, &str)]) -> Vec<(String, usize)> {
+    findings_in(name, settings, files).into_iter().map(|finding| (finding.path, finding.line)).collect()
+}
+
+/// Paths and lines of findings.
+type Places = Vec<(String, usize)>;
+
+/// The path and the line of the sure faults, then of the doubts.
+fn faults_and_doubts(name: &str, files: &[(&str, &str)]) -> (Places, Places) {
+    let (doubts, faults): (Vec<Finding>, Vec<Finding>) =
+        findings_in(name, "", files).into_iter().partition(|finding| finding.doubt);
+    let places = |found: Vec<Finding>| found.into_iter().map(|finding| (finding.path, finding.line)).collect();
+    (places(faults), places(doubts))
+}
+
+fn places(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
+    expected.iter().map(|&(path, line)| (path.to_owned(), line)).collect()
+}
+
+fn findings_in(name: &str, settings: &str, files: &[(&str, &str)]) -> Vec<Finding> {
     let text = format!("[rules.{name}]\nfiles = [\"**\"]\n{settings}");
     let rules = active_rules(&Configuration::parse(&text).unwrap());
     let rule = rules.first().unwrap();
@@ -396,7 +415,7 @@ fn found_in(name: &str, settings: &str, files: &[(&str, &str)]) -> Vec<(String, 
             .collect()
     };
     findings.sort();
-    findings.into_iter().map(|finding| (finding.path, finding.line)).collect()
+    findings
 }
 
 /// The setting of the engines before 0.9.0-exp.13.
@@ -1226,7 +1245,9 @@ fn unsent_event_declared_nowhere_built_or_not_code_is_silent() {
     let scene = "event x\n// event y\ntext note = \"; event y\"\n";
     let logic = "on(\"key_down\", f)\non(\"y\", f)\n-- on(\"x\", f)\ns = 'on(\"x\", f)'\non(\"x\" .. k, f)\n\
                  turn_on(\"x\")\nbind(\"x\", f)\n";
-    assert_eq!(unsent(scene, logic), []);
+    // `y` is declared nowhere: not a fault, a doubt. `key_down` is sent by the engine itself.
+    let files = [("a.plm", scene), ("a.luau", logic)];
+    assert_eq!(faults_and_doubts("unsent-event", &files), (places(&[]), places(&[("a.luau", 2)])));
 }
 
 #[test]
@@ -1291,13 +1312,26 @@ fn undeclared_write_constant_of_the_file_is_read_as_the_name() {
 }
 
 #[test]
-fn undeclared_write_any_doubt_is_silent() {
+fn undeclared_write_any_doubt_is_no_fault() {
+    // A name built at run time: one doubt, on its write.
+    for (logic, line) in [
+        ("local X = \"a\"\nX = \"open\"\nfact[X] = 1\n", 3),
+        ("local X = \"a\"\nlocal function f(X) fact[X] = 1 end\n", 2),
+        ("local X = \"a\"\nX, y = 1, 2\nfact[X] = 1\n", 3),
+        ("local X = \"a\" .. n\nfact[X] = 1\n", 2),
+        ("fact[\"a\" .. n] = 1\n", 1),
+        ("fact[n] = 1\n", 1),
+        ("fact[`a{n}`] = 1\n", 1),
+    ] {
+        let files = [("a.plm", SCENE), ("a.luau", logic)];
+        assert_eq!(
+            faults_and_doubts("undeclared-write", &files),
+            (places(&[]), places(&[("a.luau", line)])),
+            "{logic}"
+        );
+    }
+    // A root that the file binds itself is not the one of the engine.
     for logic in [
-        "local X = \"a\"\nX = \"open\"\nfact[X] = 1\n",
-        "local X = \"a\"\nlocal function f(X) fact[X] = 1 end\n",
-        "local X = \"a\"\nX, y = 1, 2\nfact[X] = 1\n",
-        "local X = \"a\" .. n\nfact[X] = 1\n",
-        "fact[\"a\" .. n] = 1\nfact[n] = 1\nfact[`a{n}`] = 1\n",
         "local fact = {}\nfact.a = 1\n",
         "local b, text = 1, {}\ntext.a = 1\n",
         "local function f(x: number, model) model.a = 1 end\n",
@@ -1308,7 +1342,7 @@ fn undeclared_write_any_doubt_is_silent() {
     }
     assert_eq!(found_in("undeclared-write", "", &[("a.luau", "fact.a = 1\n")]), []);
     let files = [("a.plm", "include \"gone.plm\"\nfact b = 1\n"), ("a.luau", "fact.a = 1\n")];
-    assert_eq!(found_in("undeclared-write", "", &files), []);
+    assert_eq!(faults_and_doubts("undeclared-write", &files), (places(&[]), places(&[("a.plm", 1)])));
 }
 
 #[test]
@@ -1321,7 +1355,8 @@ fn undeclared_write_names_of_libraries() {
     let lines: Vec<usize> = found_in("undeclared-write", "", &files).into_iter().map(|(_, line)| line).collect();
     assert_eq!(lines, [5, 6, 7]);
     for scene in ["import \"gone.plm\"\n", "import \"gone.plm\" as Gone\n"] {
-        assert_eq!(scene_lines("undeclared-write", "", scene, "fact[\"Gone.a\"] = 1\n"), [], "{scene}");
+        let files = [("a.plm", scene), ("a.luau", "fact[\"Gone.a\"] = 1\n")];
+        assert_eq!(faults_and_doubts("undeclared-write", &files), (places(&[]), places(&[("a.plm", 1)])), "{scene}");
     }
 }
 
@@ -1342,7 +1377,11 @@ fn undeclared_write_setters_are_those_of_the_option() {
                  local function setFact(name, value) end\n";
     assert_eq!(writes(logic), []);
     let settings = "options = { setters = [\"setFact\", \"setText\"] }";
-    assert_eq!(scene_lines("undeclared-write", settings, SCENE, logic), [2, 3, 4]);
+    // Lines 6 and 7 write a name built at run time: doubts.
+    assert_eq!(scene_lines("undeclared-write", settings, SCENE, logic), [2, 3, 4, 6, 7]);
+    let files = [("a.plm", SCENE), ("a.luau", logic)];
+    let found = findings_in("undeclared-write", settings, &files);
+    assert_eq!(found.iter().filter(|finding| finding.doubt).map(|finding| finding.line).collect::<Vec<_>>(), [6, 7]);
 }
 
 #[test]
@@ -1387,7 +1426,9 @@ fn undeclared_write_names_of_another_scene() {
         let lines: Vec<usize> = found_in("undeclared-write", "", &files).into_iter().map(|(_, line)| line).collect();
         assert_eq!(lines, [4, 5], "{head}");
         let gone = format!("{head} scene \"gone.plm\" as Bar\nfact b = 1\n");
-        assert_eq!(scene_lines("undeclared-write", "", &gone, logic), [5], "{head}");
+        let files = [("a.plm", gone.as_str()), ("a.luau", logic)];
+        let expected = (places(&[("a.luau", 5)]), places(&[("a.plm", 1)]));
+        assert_eq!(faults_and_doubts("undeclared-write", &files), expected, "{head}");
     }
 }
 

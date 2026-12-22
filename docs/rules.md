@@ -1,7 +1,8 @@
 # Rules
 
 Every rule reads only the files given by its `files` setting ([config.md](config.md)). A finding is one line:
-`file:line: rule: message`.
+`file:line: rule: message`. A rule that cannot tell asks instead: `to verify (level): file:line: rule: message`
+([config.md](config.md), "Doubts").
 
 ## Levels
 
@@ -470,15 +471,25 @@ Exception: `// pleamar-lint: allow captured-name -- the caller's value is meant`
 
 **Purpose:** the logic listens to an event that the scene never sends to it. `on("x", …)` is only called when the
 scene declares `event x ->`; with `event x`, `pleamar --check` says nothing and the function never runs. A finding is
-a listener, on its Luau line, whose name is declared `event x` without `->` in a scene file and with `->` in none. A
-name declared nowhere is left alone: the engine has events of its own (`key_down`, `frame`…).
+a listener, on its Luau line, whose name is declared `event x` without `->` in a scene file and with `->` in none.
+
+**Doubts** (to verify, never a fault):
+- the logic listens to an event that no scene file declares and that the engine does not send by itself: one doubt
+  per listener, with the closest declared name when there is one. The engine sends by itself `shown`, `key`,
+  `key_down`, `key_up`, `link`, `copy`, `focus`, `blur`, `frame`, `demo`, `microphone`, and the names that start with
+  `enter:`, `leave:`, `press:`, `release:`, `scroll:`, `text:`, `submit:`, `paste:`, `drop:`, `fact:`, `model:`,
+  `layer:`, `stream:`;
+- the name may be declared by an included file or a library that the rule is not given: one doubt per such file, on
+  the line of its `include` or `import`, naming it and the events concerned.
+
 **Options:** `listeners`, the names of the functions and methods that listen (default `["on"]`: `on(…)`, `a.on(…)`,
 `a:on(…)`). An empty list or an empty name is an error.
 
 Give the rule all the `.plm` and `.luau` files of the project. The name is a literal (`on("x", f)`, `on "x"`) or a
 constant of the file (`local X = "x"`, never reassigned).
 
-Limits: a name that is built, or that comes from another module, is not read. The events of all the scene files are
+Limits: a name that is built, or that comes from another module, is not read. Without any scene file, nothing is
+asked. The events of all the scene files are
 read together: one `event x ->` anywhere makes every listener of `x` silent.
 ```toml
 [rules.unsent-event]
@@ -506,13 +517,19 @@ Give the rule all the `.plm` and `.luau` files of the project. The name is a lit
 (`import … as Surname`); after the surname of a whole scene (`import scene … as Bar`, `uses scene … as Bar`), any
 name of a scene is accepted. A name made in a `repeat` (`fact ws.$i.there`) stands for every name it can make.
 
-The rule is silent when in doubt:
-- the name is built (`"x" .. n`), or held by anything other than a constant of the file;
+**Doubts** (to verify, never a fault):
+- the name is built (`"x" .. n`, `` `x{n}` ``, or held by anything other than a constant of the file): one doubt per
+  write, with the known part of the name and the declared names that match it, or that none does;
+- the name is joined from texts and constants only (`LIST .. ".first"`) and nothing declares it: one doubt per write;
+- an included file or a library that may declare the name is not given to the rule: one doubt per such file, on the
+  line of its `include` or `import`, naming it and the written names it may declare. No doubt when there is no name
+  to explain.
+
+The rule is silent when:
 - the file defines `text`, `fact` or `model` itself (local, parameter, loop variable): none of its `text.x` count;
-- an `include` leads to a file that is not read; or the name is `Library.x` and the library may be in a file that is
-  not read (`import`, the library `ui` of the engine);
 - the engine makes the name itself: `screen.width`, `pointer.x`, `locale`, `list.pinned`, `items.count`…, and the
-  names under a `service`, `windows` or `mount`.
+  names under `ui`, a `service`, `windows` or `mount`;
+- there is no scene file at all.
 
 Limits: the names of all the scene files are read together, so a name declared by another scene is accepted. A
 `repeat` name that is only a hole (`fact $name`) accepts any name without a dot.

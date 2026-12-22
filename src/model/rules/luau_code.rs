@@ -69,6 +69,17 @@ fn words(text: &str) -> Vec<Word<'_>> {
     found
 }
 
+/// The name that a write gives to the scene.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Written<'text> {
+    /// A text, or a constant of the file.
+    Name(&'text str),
+    /// Texts and constants of the file joined by `..`: the whole name is known.
+    Joined(String),
+    /// A name built at run time: what is known of its start and of its end, maybe nothing.
+    Built { start: String, end: String },
+}
+
 /// A file of Luau.
 #[derive(Debug)]
 pub(super) struct LuauCode<'text> {
@@ -283,21 +294,132 @@ impl<'text> LuauCode<'text> {
             .collect()
     }
 
-    /// The line and the name of each write of `root.name` or `root["name"]`, for the roots that
+    /// The position of the first `,` or closing mark that ends the expression starting at `from`.
+    fn expression_end(&self, from: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        (from..self.words.len()).find(|&index| {
+            match self.text(index) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" | "," if depth == 0 => return true,
+                ")" | "]" | "}" => depth -= 1,
+                _ => {}
+            }
+            false
+        })
+    }
+
+    /// The words from `from` to `to`, split at the `..` that no bracket holds.
+    fn joined_parts(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
+        let (mut parts, mut start, mut depth) = (Vec::new(), from, 0_usize);
+        for index in from..to {
+            match self.text(index) {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                ".." if depth == 0 => {
+                    parts.push((start, index));
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push((start, to));
+        parts
+    }
+
+    /// The name made by the expression from `from` to `to`.
+    fn written_by(&self, from: usize, to: usize) -> Written<'text> {
+        if to == from + 1
+            && let Some(name) = self.name_at(from)
+        {
+            return Written::Name(name);
+        }
+        let parts = self.joined_parts(from, to);
+        // What is known of one part: all of it, or the two ends of a text with holes.
+        let known = |&(first, after): &(usize, usize)| -> (Option<&'text str>, &'text str, &'text str) {
+            if after != first + 1 {
+                return (None, "", "");
+            }
+            if let Some(name) = self.name_at(first) {
+                return (Some(name), "", "");
+            }
+            let Some(inside) = self.text(first).strip_prefix('`').and_then(|rest| rest.strip_suffix('`')) else {
+                return (None, "", "");
+            };
+            match (inside.split_once('{'), inside.rsplit_once('}')) {
+                (Some((head, _)), Some((_, tail))) => (None, head, tail),
+                _ => (Some(inside), "", ""),
+            }
+        };
+        let mut start = String::new();
+        let mut whole = 0;
+        for part in &parts {
+            let (all, head, _) = known(part);
+            start.push_str(all.unwrap_or(head));
+            if all.is_none() {
+                break;
+            }
+            whole += 1;
+        }
+        if whole == parts.len() {
+            return Written::Joined(start);
+        }
+        let mut end = String::new();
+        let mut rest = parts.get(whole..).unwrap_or_default();
+        while let Some((last, before)) = rest.split_last() {
+            let (all, _, tail) = known(last);
+            end = format!("{}{end}", all.unwrap_or(tail));
+            if all.is_none() {
+                break;
+            }
+            rest = before;
+        }
+        Written::Built { start, end }
+    }
+
+    /// Whether the call at `index` is in fact the definition of the function.
+    fn is_definition(&self, index: usize) -> bool {
+        let mut first = index;
+        while self.is_field(first) {
+            let Some(owner) = first.checked_sub(2) else { return false };
+            first = owner;
+        }
+        self.before(first) == "function"
+    }
+
+    /// The line, the function and the name of each call of one of `functions` that writes a name.
+    pub(super) fn setter_calls(&self, functions: &BTreeSet<String>) -> Vec<(usize, &'text str, Written<'text>)> {
+        (0..self.words.len())
+            .filter(|&index| functions.contains(self.text(index)) && !self.is_definition(index))
+            .filter_map(|index| {
+                let written = if self.text(index + 1) == "(" {
+                    let end = self.expression_end(index + 2).filter(|&end| end > index + 2)?;
+                    self.written_by(index + 2, end)
+                } else {
+                    Written::Name(content(self.text(index + 1))?)
+                };
+                Some((self.line(index), self.text(index), written))
+            })
+            .collect()
+    }
+
+    /// The line, the root and the name of each write of `root.name` or `root[…]`, for the roots that
     /// the file does not bind itself.
-    pub(super) fn writes(&self, roots: &[&str]) -> Vec<(usize, &'text str)> {
+    pub(super) fn writes(&self, roots: &[&str]) -> Vec<(usize, &'text str, Written<'text>)> {
         (0..self.words.len())
             .filter(|&index| {
                 let root = self.text(index);
                 roots.contains(&root) && !self.bindings.contains_key(root) && !self.is_field(index)
             })
             .filter_map(|index| {
-                let (name, end) = match self.text(index + 1) {
-                    "." => (Some(self.text(index + 2)).filter(|name| is_name(name))?, index + 3),
-                    "[" if self.text(index + 3) == "]" => (self.name_at(index + 2)?, index + 4),
+                let (written, end) = match self.text(index + 1) {
+                    "." => (Written::Name(Some(self.text(index + 2)).filter(|name| is_name(name))?), index + 3),
+                    "[" => {
+                        let close = self.expression_end(index + 2).filter(|&close| close > index + 2)?;
+                        (self.text(close) == "]").then(|| (self.written_by(index + 2, close), close + 1))?
+                    }
                     _ => return None,
                 };
-                self.is_written(index, end).then(|| (self.line(index), name))
+                self.is_written(index, end).then(|| (self.line(index), self.text(index), written))
             })
             .collect()
     }

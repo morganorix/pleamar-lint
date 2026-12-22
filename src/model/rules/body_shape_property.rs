@@ -5,6 +5,7 @@
 //! Option: `show_is_ignored` (the engine of the project is older than 0.9.0-exp.12). Quoted text and `//` comments are ignored.
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 use crate::model::rules::{QUOTED, code_of, compiled};
 use regex::Regex;
@@ -51,6 +52,10 @@ impl Configurable for BodyShapeProperty {
 }
 
 impl Rule for BodyShapeProperty {
+    fn level(&self) -> Level {
+        Level::High
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let mut findings = Vec::new();
         // The first word of each open block, and that of the statement being read.

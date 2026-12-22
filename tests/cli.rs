@@ -63,8 +63,8 @@ fn findings_are_sorted_one_per_line_with_exit_code_one() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output.stdout),
-        "a/z.sh:2: whitespace: tab character\na/z.sh:3: whitespace: trailing space\n\
-         b.sh:1: whitespace: trailing space\npleamar-lint: 3 findings (1 rule)\n"
+        "low:\na/z.sh:2: whitespace: tab character\na/z.sh:3: whitespace: trailing space\n\
+         b.sh:1: whitespace: trailing space\npleamar-lint: 3 findings (3 low; 1 rule)\n"
     );
 }
 
@@ -163,7 +163,7 @@ fn open_output_receives_the_findings() {
     project.write("a.sh", "x \n");
     let output = project.run(&["--all"]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(text(&output.stdout).lines().count(), 2);
+    assert_eq!(text(&output.stdout).lines().count(), 3);
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn same_rule_without_report_shows_its_faults_and_exits_with_one() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output.stdout),
-        "a.plm:1: naming: fact: camelCase: `page_height` (proposed `pageHeight`)\npleamar-lint: 1 finding (2 rules)\n"
+        "low:\na.plm:1: naming: fact: camelCase: `page_height` (proposed `pageHeight`)\npleamar-lint: 1 finding (1 low; 2 rules)\n"
     );
 }
 

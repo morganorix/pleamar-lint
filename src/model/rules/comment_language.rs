@@ -7,6 +7,7 @@
 
 use crate::core::luau::without_strings;
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 use crate::model::rules::{LUAU_COMMENT, optional_comment, split_comment};
 use serde::Deserialize;
@@ -64,6 +65,10 @@ impl Configurable for CommentLanguage {
 }
 
 impl Rule for CommentLanguage {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let luau = self.comment == LUAU_COMMENT;
         let read = if luau { Cow::Owned(without_strings(text)) } else { Cow::Borrowed(text) };

@@ -9,6 +9,7 @@
 //! conversion is sure (`page_height` → `pageHeight`), never otherwise.
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::ConfiguredPattern;
 use crate::model::rules::identifier::{
@@ -143,6 +144,10 @@ impl Configurable for NameStyle {
 }
 
 impl Rule for NameStyle {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         self.declared.findings(text, |name| self.fault(name))
     }

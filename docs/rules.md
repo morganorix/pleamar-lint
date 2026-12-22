@@ -3,6 +3,17 @@
 Every rule reads only the files given by its `files` setting ([config.md](config.md)). A finding is one line:
 `file:line: rule: message`.
 
+## Levels
+
+The default level of each rule, which its `level` setting replaces ([config.md](config.md)):
+
+| Level | Rules |
+|---|---|
+| `critical` | `undeclared-write`, `unsent-event` |
+| `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check` |
+| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `same-value`, `similar-code`; also the findings of the linter itself (`exception`, `baseline`) |
+| `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
+
 ## Exceptions
 
 `pleamar-lint: allow <rule> -- <reason>` in a comment of the faulty line, or of the line just above

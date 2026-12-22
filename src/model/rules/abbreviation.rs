@@ -8,6 +8,7 @@
 //! ignored), `message` (required). A name is cut into words at `_`, capitals and digits; digits are not words.
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::ConfiguredPattern;
 use crate::model::rules::identifier::{DeclaredNames, Fault, is_identifier, segments, split_underscores, tokens};
@@ -173,6 +174,10 @@ impl Configurable for Abbreviation {
 }
 
 impl Rule for Abbreviation {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         self.declared.findings(text, |name| self.fault(name))
     }

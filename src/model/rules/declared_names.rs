@@ -8,6 +8,7 @@
 //! checked files and in the references).
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
 use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, readable, required_message};
 use regex::Regex;
@@ -92,6 +93,10 @@ impl Configurable for DeclaredNames {
 }
 
 impl Rule for DeclaredNames {
+    fn level(&self) -> Level {
+        Level::High
+    }
+
     fn needs_references(&self) -> bool {
         true
     }

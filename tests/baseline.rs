@@ -101,10 +101,13 @@ fn one_more_identical_fault_or_another_fault_is_reported() {
     project.write("a.sh", "x \nx \n");
     let (code, shown) = project.run(&["--all"]);
     assert_eq!(code, 1);
-    assert_eq!(shown, "a.sh:2: whitespace: trailing space\npleamar-lint: 1 finding (1 rule, 1 baselined)\n");
+    assert_eq!(
+        shown,
+        "low:\na.sh:2: whitespace: trailing space\npleamar-lint: 1 finding (1 low; 1 rule, 1 baselined)\n"
+    );
     project.write("a.sh", "x \ny \n");
     let (code, shown) = project.run(&["--all"]);
-    assert_eq!((code, shown.lines().next()), (1, Some("a.sh:2: whitespace: trailing space")));
+    assert_eq!((code, shown.lines().nth(1)), (1, Some("a.sh:2: whitespace: trailing space")));
 }
 
 #[test]
@@ -114,7 +117,7 @@ fn a_fixed_fault_leaves_a_stale_entry_even_when_its_file_is_cached_clean() {
     for _ in 0..2 {
         let (code, shown) = project.run(&["--all"]);
         assert_eq!(code, 1, "{shown}");
-        assert!(shown.starts_with(".pleamar-lint/baseline.toml:3: baseline: stale entry"), "{shown}");
+        assert!(shown.starts_with("medium:\n.pleamar-lint/baseline.toml:3: baseline: stale entry"), "{shown}");
     }
     assert_eq!(project.cached_results(), 1, "the clean file is remembered, the entry stays stale");
 }
@@ -178,7 +181,10 @@ fn a_changed_baseline_takes_effect_on_the_next_run() {
     assert_eq!(project.run(&["--all"]).0, 0);
     project.write(BASELINE_PATH, "");
     let (code, shown) = project.run(&["--all"]);
-    assert_eq!((code, shown.as_str()), (1, "a.sh:1: whitespace: trailing space\npleamar-lint: 1 finding (1 rule)\n"));
+    assert_eq!(
+        (code, shown.as_str()),
+        (1, "low:\na.sh:1: whitespace: trailing space\npleamar-lint: 1 finding (1 low; 1 rule)\n")
+    );
 }
 
 #[test]
@@ -209,7 +215,7 @@ fn an_exception_that_silences_nothing_is_reported() {
     assert_eq!(code, 1);
     assert_eq!(
         shown,
-        "a.sh:1: exception: exception for `whitespace` silences no fault\npleamar-lint: 1 finding (1 rule)\n"
+        "medium:\na.sh:1: exception: exception for `whitespace` silences no fault\npleamar-lint: 1 finding (1 medium; 1 rule)\n"
     );
 }
 
@@ -240,11 +246,14 @@ fn an_exception_of_a_rule_comparing_several_files_is_judged_after_the_comparison
     let (code, shown) =
         exceptions(&[("a.sh", &format!("{marker}function f\n")), ("b.sh", "function f\n")], configuration);
     assert_eq!(code, 1);
-    assert_eq!(shown, "b.sh:1: duplicate: copied: `f` (in 2 files)\npleamar-lint: 1 finding (1 rule)\n");
+    assert_eq!(
+        shown,
+        "medium:\nb.sh:1: duplicate: copied: `f` (in 2 files)\npleamar-lint: 1 finding (1 medium; 1 rule)\n"
+    );
     let (code, shown) =
         exceptions(&[("a.sh", &format!("{marker}function g\n")), ("b.sh", "function f\n")], configuration);
     assert_eq!(code, 1);
-    assert!(shown.starts_with("a.sh:1: exception: exception for `duplicate` silences no fault"), "{shown}");
+    assert!(shown.starts_with("medium:\na.sh:1: exception: exception for `duplicate` silences no fault"), "{shown}");
 }
 
 #[test]

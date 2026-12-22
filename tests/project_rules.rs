@@ -75,7 +75,7 @@ fn project_rule_finds_is_silent_is_rebuilt_and_breaks_in_one_line() {
     let output = run(&root);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     assert!(
-        text(&output.stdout).starts_with("src/Root.plm:3: no-todo: `TODO` left in the code\n"),
+        text(&output.stdout).starts_with("medium:\nsrc/Root.plm:3: no-todo: `TODO` left in the code\n"),
         "{}",
         text(&output.stdout)
     );
@@ -84,7 +84,7 @@ fn project_rule_finds_is_silent_is_rebuilt_and_breaks_in_one_line() {
     edit(&rules, "left in the code", "still in the code");
     let output = run(&root);
     assert!(
-        text(&output.stdout).starts_with("src/Root.plm:3: no-todo: `TODO` still in the code\n"),
+        text(&output.stdout).starts_with("medium:\nsrc/Root.plm:3: no-todo: `TODO` still in the code\n"),
         "{}",
         text(&output.stdout)
     );

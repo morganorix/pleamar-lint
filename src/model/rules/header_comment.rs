@@ -7,6 +7,7 @@
 
 use crate::core::luau::{Piece, is_block_comment, pieces};
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 use crate::model::rules::{ConfiguredPattern, LUAU_COMMENT, optional_comment, readable, required_message};
 use regex::Regex;
@@ -78,6 +79,10 @@ fn covered_lines(text: &str) -> (BTreeSet<usize>, BTreeSet<usize>) {
 }
 
 impl Rule for HeaderComment {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let comment_token = self.luau.then_some(LUAU_COMMENT);
         let (comments, others) = if self.luau { covered_lines(text) } else { Default::default() };

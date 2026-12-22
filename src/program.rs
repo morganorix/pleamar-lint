@@ -101,13 +101,13 @@ fn finish(outcome: Result<Outcome, Error>) -> ExitCode {
             print(&[written_line(added, removed, total)], ExitCode::SUCCESS)
         }
         Ok(Outcome::Planned { entries }) => print(&plan_lines(&entries), ExitCode::SUCCESS),
-        Ok(Outcome::Checked { report, summary }) => {
+        Ok(Outcome::Checked { report, summary, levels }) => {
             let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };
-            print(&scoped_lines(&report, &summary), code)
+            print(&scoped_lines(&report, &levels, &summary), code)
         }
-        Ok(Outcome::Incomplete { report, summary, errors }) => {
+        Ok(Outcome::Incomplete { report, summary, levels, errors }) => {
             // The findings first, never a green line; then why some rules did not run.
-            let lines = if report.is_clean() { Vec::new() } else { scoped_lines(&report, &summary) };
+            let lines = if report.is_clean() { Vec::new() } else { scoped_lines(&report, &levels, &summary) };
             let shown = print(&lines, ExitCode::from(2));
             let mut output = std::io::stderr().lock();
             // Nowhere left to report a failure to write the error output.

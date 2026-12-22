@@ -211,7 +211,7 @@ fn only_the_failed_rules_run_again_on_the_failed_files() {
     project.run(&[("LINT", "all")]);
     let again = project.run(&[("LINT_FAILURES", "1")]);
     assert!(again.contains("src/Other.plm:1: literal-outside-let"), "{again}");
-    assert!(again.contains("pleamar-lint: 1 finding (1 rule)"), "{again}");
+    assert!(again.contains("pleamar-lint: 1 finding (1 medium; 1 rule)"), "{again}");
     project.write("src/Other.plm", "box { w: 0 }\n");
     let fixed = project.run(&[("LINT_FAILURES", "1")]);
     assert!(fixed.starts_with("pleamar-lint: ok (1 file, 1 rule"), "{fixed}");

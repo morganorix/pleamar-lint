@@ -8,6 +8,7 @@ use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::{Finding, Report};
+use crate::model::level::Levels;
 use crate::model::plan::{Occurrences, PlanEntry, entries_of};
 use crate::model::rule::Source;
 use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_found, check_together};
@@ -31,6 +32,8 @@ pub enum Outcome {
         report: Report,
         /// What was checked.
         summary: Summary,
+        /// Level of each rule, for the output.
+        levels: Levels,
     },
     /// `--write-baseline`: the baseline was written.
     Written {
@@ -48,6 +51,8 @@ pub enum Outcome {
         report: Report,
         /// What was checked.
         summary: Summary,
+        /// Level of each rule, for the output.
+        levels: Levels,
         /// One per rule that could not run.
         errors: Vec<Error>,
     },
@@ -198,14 +203,15 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         report.findings = applied.findings;
         report.baselined = applied.muted;
     }
+    let levels = configuration.levels().clone();
     if let Some(cache) = cache.as_ref().filter(|_| !request.plan) {
         current.failures = failures_of(&report, unjudged);
         cache.record(&current);
     }
     if !errors.is_empty() {
-        return Ok(Outcome::Incomplete { report, summary: decision.summary, errors });
+        return Ok(Outcome::Incomplete { report, summary: decision.summary, levels, errors });
     }
-    Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary }))
+    Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary, levels }))
 }
 
 /// The plan of the findings of the rules in report mode: each file they read is read again, to count

@@ -8,6 +8,7 @@
 //! `.shellcheckrc` files are not read (`--norc`): the result is the same on every machine.
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::compiled;
 use crate::model::tool::{ReadProject, ToolOutput, ToolRule, plain, resolve};
@@ -69,6 +70,10 @@ impl Configurable for ShellCheck {
 }
 
 impl Rule for ShellCheck {
+    fn level(&self) -> Level {
+        Level::High
+    }
+
     fn several_files(&self) -> bool {
         true
     }

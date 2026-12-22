@@ -3,6 +3,7 @@
 //! Every table refuses unknown keys: a typo must stop the run, not silence a rule.
 
 use crate::core::pattern::Pattern;
+use crate::model::level::{Level, Levels};
 use crate::model::rule::{Configurable, Rule};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -18,6 +19,7 @@ pub type Load = fn(&'static str, ValueDeserializer<'_>) -> Result<ConfiguredRule
 pub struct Configuration {
     rules: BTreeMap<&'static str, ConfiguredRule>,
     links: Vec<Link>,
+    levels: Levels,
 }
 
 /// One `[rules.<name>]` table, with its rule built from its options.
@@ -152,7 +154,7 @@ impl Configuration {
             let DeValue::Table(rules) = value.into_inner() else {
                 return Err(ParseError { line: Some(line), message: "`rules` must be a table".to_owned() });
             };
-            for (key, value) in rules {
+            for (key, mut value) in rules {
                 let key_line = line_of(text, key.span().start);
                 let kind = kind_of(&value).unwrap_or(key.get_ref());
                 let Some(&(kind_name, load)) = registry.iter().find(|&&(name, _)| name == kind) else {
@@ -161,8 +163,16 @@ impl Configuration {
                 };
                 let name = rule_name(key.get_ref(), kind_name)
                     .map_err(|message| ParseError { line: Some(key_line), message })?;
+                // `level` belongs to every rule: read here, then left out of the table of the rule.
+                let level = match value.get_mut() {
+                    DeValue::Table(table) => table.remove("level"),
+                    _ => None,
+                };
+                let level = level.map(|level| Level::deserialize(ValueDeserializer::from(level))).transpose();
+                let level = level.map_err(refused)?;
                 let configured = load(name, ValueDeserializer::from(value)).map_err(refused)?;
                 validate(name, &configured)?;
+                configuration.levels.set(name, level.unwrap_or_else(|| configured.rule.level()));
                 configuration.rules.insert(name, configured);
             }
         }
@@ -184,6 +194,12 @@ impl Configuration {
     #[must_use]
     pub fn rule(&self, name: &str) -> Option<&ConfiguredRule> {
         self.rules.get(name)
+    }
+
+    /// The level of each configured rule: its `level` setting, or the one the rule gives.
+    #[must_use]
+    pub fn levels(&self) -> &Levels {
+        &self.levels
     }
 
     /// The links of the `[scope]` table.

@@ -1,6 +1,7 @@
 //! Lines printed for a report or an error.
 
-use crate::model::finding::Report;
+use crate::model::finding::{Finding, Report};
+use crate::model::level::{Level, Levels};
 use crate::model::plan::PlanEntry;
 use crate::model::proof::{Deviation, Proof};
 use crate::model::rename::Renaming;
@@ -9,10 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::path::Path;
 
-/// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise one
-/// `path:line: rule: message` line per finding, then `pleamar-lint: N findings (M rules)`.
+/// [`levelled_lines`] with no level known: every finding is medium.
 #[must_use]
 pub fn report_lines(report: &Report) -> Vec<String> {
+    levelled_lines(report, &Levels::default())
+}
+
+/// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise, for each level
+/// present, the most serious first, a `critical:` title then one `path:line: rule: message` line
+/// per finding, and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`.
+#[must_use]
+pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
     let mut rules = counted(report.rule_count, "rule");
     if report.baselined > 0 {
         rules = format!("{rules}, {} baselined", report.baselined);
@@ -21,13 +29,22 @@ pub fn report_lines(report: &Report) -> Vec<String> {
     if report.is_clean() {
         lines.push(format!("pleamar-lint: ok ({}, {rules})", counted(report.file_count, "file")));
     } else {
-        lines.extend(
-            report
-                .findings
-                .iter()
-                .map(|finding| format!("{}:{}: {}: {}", finding.path, finding.line, finding.rule, finding.message)),
-        );
-        lines.push(format!("pleamar-lint: {} ({rules})", counted(report.findings.len(), "finding")));
+        let mut by_level: BTreeMap<Level, Vec<&Finding>> = BTreeMap::new();
+        for finding in &report.findings {
+            by_level.entry(levels.of(finding.rule)).or_default().push(finding);
+        }
+        let mut counts = Vec::new();
+        for (level, findings) in by_level {
+            counts.push(format!("{} {}", findings.len(), level.name()));
+            lines.push(format!("{}:", level.name()));
+            lines.extend(
+                findings
+                    .iter()
+                    .map(|finding| format!("{}:{}: {}: {}", finding.path, finding.line, finding.rule, finding.message)),
+            );
+        }
+        let total = counted(report.findings.len(), "finding");
+        lines.push(format!("pleamar-lint: {total} ({}; {rules})", counts.join(", ")));
     }
     lines.extend(reported_line(report));
     lines
@@ -151,8 +168,8 @@ pub fn error_line(error: &dyn Display) -> String {
 /// Lines of a run with its scope: a `scope: ...` line before the findings, or between the
 /// parentheses of the single green line; nothing when everything was asked for.
 #[must_use]
-pub fn scoped_lines(report: &Report, summary: &Summary) -> Vec<String> {
-    let mut lines = report_lines(report);
+pub fn scoped_lines(report: &Report, levels: &Levels, summary: &Summary) -> Vec<String> {
+    let mut lines = levelled_lines(report, levels);
     let note = match summary {
         Summary::Asked => return lines,
         Summary::All(reason) => format!("scope: all ({reason})"),
@@ -244,6 +261,9 @@ mod tests {
         };
         let report =
             Report { findings: vec![finding], file_count: 1, rule_count: 1, baselined: 0, reported: Vec::new() };
-        assert_eq!(report_lines(&report), ["a.sh:4: whitespace: tab character", "pleamar-lint: 1 finding (1 rule)"]);
+        assert_eq!(
+            report_lines(&report),
+            ["medium:", "a.sh:4: whitespace: tab character", "pleamar-lint: 1 finding (1 medium; 1 rule)"]
+        );
     }
 }

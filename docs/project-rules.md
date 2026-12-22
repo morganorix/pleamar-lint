@@ -41,6 +41,8 @@ binary): do not run it on a project you do not trust.
 | `Rule` | `check(text)`: findings of one file; or `several_files` and `check_files(files)` to compare files; `needs_references` and `check_with(text, references)` to judge a file against its `references` |
 | `Configurable` | `Options` (its `[rules.<name>.options]` table, read with `serde`) and `configured(options)`: a missing option is an `Err` with a few words |
 | `Rule::cache_inputs()` | optional: what the rule reads besides its files (see below) |
+| `Rule::level()` | optional: the level of the rule (`Level::Critical`, `High`, `Medium`, `Low`), `Medium` by default; the `level` setting of the configuration replaces it ([config.md](config.md)) |
+| `Level` | the levels, for `Rule::level()` |
 | `Source` | one file given to a rule: `path` (from the project root) and `text` |
 | `LineFinding` | `LineFinding::new(line, message)`, line from 1 |
 | `numbered_lines(text)` | lines of a text, numbered from 1 |

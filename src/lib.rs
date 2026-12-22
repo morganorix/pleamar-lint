@@ -15,6 +15,7 @@ pub mod view;
 pub mod project {
     pub use crate::model::configuration::NoOptions;
     pub use crate::model::finding::LineFinding;
+    pub use crate::model::level::Level;
     pub use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
     pub use crate::model::rules::{Kind, kind};
     pub use crate::program::main;

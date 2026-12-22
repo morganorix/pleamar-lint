@@ -124,7 +124,7 @@ fn shell_check_reports_the_line_with_the_code_and_the_text() {
     project.write("bin/a.sh", "echo a\necho BAD\n");
     let (code, shown) = project.run(&["--all"]);
     assert_eq!(code, 1, "{shown}");
-    assert!(shown.starts_with("bin/a.sh:2: shell-check: SC2086 bad word\n"), "{shown}");
+    assert!(shown.starts_with("high:\nbin/a.sh:2: shell-check: SC2086 bad word\n"), "{shown}");
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn luau_types_reports_an_unknown_event_and_keeps_its_output() {
     project.write("src/a.luau", "emit(\"known\")\nemit(\"unknown\")\n");
     let (code, shown) = project.run(&["--all"]);
     assert_eq!(code, 1, "{shown}");
-    assert!(shown.starts_with("src/a.luau:2: luau-types: TypeError: unknown event unknown\n"), "{shown}");
+    assert!(shown.starts_with("high:\nsrc/a.luau:2: luau-types: TypeError: unknown event unknown\n"), "{shown}");
     project.run(&["--all"]);
     assert_eq!((project.tool_runs(), project.pleamar_runs()), (1, 1));
 }
@@ -359,7 +359,7 @@ fn a_tool_that_cannot_run_does_not_hide_the_other_faults() {
     let (code, shown) = project.run(&["--all"]);
     assert_eq!(code, 2, "{shown}");
     let lines: Vec<&str> = shown.lines().collect();
-    assert!(lines.first().is_some_and(|line| line.starts_with("bin/a.sh:1: whitespace:")), "{shown}");
+    assert!(lines.get(1).is_some_and(|line| line.starts_with("bin/a.sh:1: whitespace:")), "{shown}");
     assert!(lines.last().is_some_and(|line| line.starts_with("pleamar-lint: error: rule `luau-types`:")), "{shown}");
     assert!(!shown.contains("ok ("), "a green line: {shown}");
     // Not kept as clean: the next run says it again.
@@ -448,4 +448,16 @@ fn an_archive_with_another_fingerprint_is_refused_and_tools_in_place_are_not_dow
     let (code, shown) = install(&folder, &folder.join("nowhere"));
     assert_eq!((code, shown.matches("already installed").count()), (Some(0), 3), "{shown}");
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn level_and_severity_of_shell_check_each_keep_their_role() {
+    let configuration = format!("{SHELL}level = \"low\"\noptions = {{ severity = \"error\" }}\n");
+    let project = Project::new("shell-level", &configuration);
+    project.write("bin/a.sh", "echo a\necho BAD\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.starts_with("low:\nbin/a.sh:2: shell-check: SC2086 bad word\n"), "{shown}");
+    let log = fs::read_to_string(project.0.join("tool.log")).unwrap();
+    assert!(log.contains("--severity=error"), "{log}");
 }

@@ -8,6 +8,7 @@
 
 use crate::core::path::extension;
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::function_names;
 use crate::model::rules::luau_code::LuauCode;
@@ -45,6 +46,10 @@ impl Configurable for UndeclaredWrite {
 }
 
 impl Rule for UndeclaredWrite {
+    fn level(&self) -> Level {
+        Level::Critical
+    }
+
     fn several_files(&self) -> bool {
         true
     }

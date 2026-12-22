@@ -8,6 +8,7 @@ Nothing specific to a project is written in the program.
 kind = "forbidden-pattern"     # optional, default: the name of the rule (rules.md)
 enabled = true                 # optional, default true
 report = false                 # optional, default false: see "Report mode" below
+level = "high"                 # optional, default given by the rule: see "Levels" below
 files = ["src/**/*.plm"]       # required, not empty: patterns of the files the rule reads
 exclude = ["tests/old.plm"]    # optional: patterns left out among `files`
 references = ["src/list.plm"]  # optional: files the rule reads to judge the others (scope.md)
@@ -23,6 +24,14 @@ also = ["menu.plm"]
   name is free (lower-case letters, digits and `-`, not `exception` or `baseline`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown
   kind, or a missing required option, stops the run with exit code 2.
+- **Levels.** Each rule has a level, which `level` replaces: `critical` (it crashes or does not work when run),
+  `high` (a wrong result, or a likely trap), `medium` (code hard to maintain), `low` (presentation, quick to fix).
+  Any other value stops the run with exit code 2. The findings are printed under one title per level present, the
+  most serious first, then by file and line, and the last line counts them by level
+  (`pleamar-lint: 7 findings (2 critical, 1 high, 4 low; 87 rules)`). The findings of the linter itself
+  (`exception`, `baseline`) are `medium`. The level changes neither the exit code (any finding gives 1) nor the
+  baseline. The default of each rule: [rules.md](rules.md#levels). `level` is not the `severity` option of
+  `shell-check`, which chooses what ShellCheck reports.
 - **Report mode.** With `report = true`, the findings of the rule never change the exit code and are not printed
   one by one: a single last line counts them (`pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`),
   and nothing is printed when there are none. They are left out of the baseline and of `LINT_FAILURES`; `allow`

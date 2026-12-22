@@ -1,6 +1,7 @@
 //! What every rule provides.
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::tool::ToolRule;
 use serde::de::DeserializeOwned;
 
@@ -15,6 +16,11 @@ pub struct Source<'text> {
 
 /// A check applied to the text of one file, or to several files read together.
 pub trait Rule {
+    /// How serious the findings of the rule are, unless its `level` setting says otherwise.
+    fn level(&self) -> Level {
+        Level::Medium
+    }
+
     /// Whether the rule compares several files: it then reads all of them as soon as one is in
     /// the scope, its results come from [`Rule::check_files`] and are cached only if it declares its
     /// inputs ([`Rule::cache_inputs`]).

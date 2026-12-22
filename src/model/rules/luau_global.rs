@@ -6,6 +6,7 @@
 
 use crate::core::luau::code_only;
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 use crate::model::rules::compiled;
 use regex::Regex;
@@ -45,6 +46,10 @@ impl Configurable for LuauGlobal {
 }
 
 impl Rule for LuauGlobal {
+    fn level(&self) -> Level {
+        Level::High
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         let mut locals: BTreeSet<&str> = BTreeSet::new();
         let mut findings = Vec::new();

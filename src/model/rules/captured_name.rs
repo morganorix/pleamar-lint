@@ -22,6 +22,7 @@ mod scenes;
 mod world;
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::links::Links;
 use scenes::read_scenes;
@@ -56,6 +57,10 @@ impl Configurable for CapturedName {
 }
 
 impl Rule for CapturedName {
+    fn level(&self) -> Level {
+        Level::High
+    }
+
     fn several_files(&self) -> bool {
         true
     }

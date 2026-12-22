@@ -10,6 +10,7 @@
 //! their path is written as text.
 
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::compiled;
 use crate::model::tool::{ReadProject, ToolOutput, ToolRule, plain, resolve, short};
@@ -86,6 +87,10 @@ impl LuauTypes {
 }
 
 impl Rule for LuauTypes {
+    fn level(&self) -> Level {
+        Level::High
+    }
+
     fn several_files(&self) -> bool {
         true
     }

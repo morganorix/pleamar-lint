@@ -2,6 +2,7 @@
 
 use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
+use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
@@ -20,6 +21,10 @@ impl Configurable for Whitespace {
 }
 
 impl Rule for Whitespace {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
     fn check(&self, text: &str) -> Vec<LineFinding> {
         numbered_lines(text)
             .filter_map(|(number, line)| {

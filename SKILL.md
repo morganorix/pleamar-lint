@@ -44,8 +44,9 @@ A line `scope: ...` says what was checked. Details: `docs/scope.md`.
 ## Read the output
 
 - All green: one line, `pleamar-lint: ok (N files, M rules; scope: ...)`, exit code 0.
-- Findings: one line each, `file:line: rule: message` (path from the root), sorted by file then line,
-  then `pleamar-lint: N findings (M rules)`; exit code 1. Fix each line, run again.
+- Findings: one line each, `file:line: rule: message` (path from the root), under one title per level
+  (`critical:`, `high:`, `medium:`, `low:`, the most serious first), sorted by file then line, then
+  `pleamar-lint: N findings (2 critical, 1 low; M rules)`; exit code 1 whatever the level. Fix each line, run again.
 - Usage or configuration error: one line `pleamar-lint: error: ...`, exit code 2.
 
 ## Allow one finding

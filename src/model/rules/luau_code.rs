@@ -21,10 +21,14 @@ const ASSIGNING: &[&str] = &["=", "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..
 /// What, after a text, makes it only a part of a value.
 const JOINING: &[&str] = &["..", "==", "~=", "<", ">", "<=", ">=", "and", "or"];
 
-/// One word of code: its line and its text (a string is one word, its quotes included).
+/// The most characters of an expression that a message cites.
+const CITED: usize = 60;
+
+/// One word of code: its line, its place in the file and its text (a string is one word, its quotes included).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Word<'text> {
     pub line: usize,
+    start: usize,
     pub text: &'text str,
 }
 
@@ -41,10 +45,12 @@ fn content(text: &str) -> Option<&str> {
     rest.strip_suffix(']')?.trim_end_matches('=').strip_suffix(']')
 }
 
-/// Adds the words of `code`, which starts on `line`, to `found`.
-fn read_code<'text>(code: &'text str, line: &mut usize, found: &mut Vec<Word<'text>>) {
+/// Adds the words of `code`, which starts on `line` at `start` in the file, to `found`.
+fn read_code<'text>(code: &'text str, mut start: usize, line: &mut usize, found: &mut Vec<Word<'text>>) {
     for part in code.split_inclusive('\n') {
-        found.extend(WORD.find_iter(part).map(|one| Word { line: *line, text: one.as_str() }));
+        let words = WORD.find_iter(part);
+        found.extend(words.map(|one| Word { line: *line, start: start + one.start(), text: one.as_str() }));
+        start += part.len();
         *line += usize::from(part.ends_with('\n'));
     }
 }
@@ -60,14 +66,14 @@ fn words(text: &str) -> Vec<Word<'_>> {
         if kind == Piece::Code && !piece.starts_with('`') {
             continue;
         }
-        read_code(text.get(start..from).unwrap_or_default(), &mut line, &mut found);
+        read_code(text.get(start..from).unwrap_or_default(), start, &mut line, &mut found);
         start = end;
         if kind != Piece::Comment {
-            found.push(Word { line, text: piece });
+            found.push(Word { line, start: from, text: piece });
         }
         line += piece.matches('\n').count();
     }
-    read_code(text.get(start..end).unwrap_or_default(), &mut line, &mut found);
+    read_code(text.get(start..end).unwrap_or_default(), start, &mut line, &mut found);
     found
 }
 
@@ -78,18 +84,22 @@ pub(super) enum Written<'text> {
     Name(&'text str),
     /// Texts and constants of the file joined by `..`: the whole name is known.
     Joined(String),
-    /// A name built at run time: what is known of its start and of its end, maybe nothing.
-    Built { start: String, end: String },
+    /// A name built at run time: the expression, then what is known of the start and of the end of the
+    /// name, maybe nothing.
+    Built { expression: String, start: String, end: String },
 }
 
 /// A file of Luau.
 #[derive(Debug)]
 pub(super) struct LuauCode<'text> {
+    source: &'text str,
     words: Vec<Word<'text>>,
     /// How many times each name is bound or written.
     bindings: BTreeMap<&'text str, usize>,
     /// The names that are a `local` text, never written again.
     constants: BTreeMap<&'text str, &'text str>,
+    /// The fields `Class.NAME` of a `local` of the file that are a text, never written again.
+    fields: BTreeMap<(&'text str, &'text str), &'text str>,
 }
 
 /// The code of each Luau file of `files`, with its index.
@@ -100,8 +110,15 @@ pub(super) fn luau_codes<'text>(files: &[Source<'text>]) -> impl Iterator<Item =
 
 impl<'text> LuauCode<'text> {
     pub(super) fn new(text: &'text str) -> Self {
-        let mut code = Self { words: words(text), bindings: BTreeMap::new(), constants: BTreeMap::new() };
+        let mut code = Self {
+            source: text,
+            words: words(text),
+            bindings: BTreeMap::new(),
+            constants: BTreeMap::new(),
+            fields: BTreeMap::new(),
+        };
         code.bind();
+        code.bind_fields();
         code
     }
 
@@ -126,6 +143,28 @@ impl<'text> LuauCode<'text> {
     fn name_at(&self, index: usize) -> Option<&'text str> {
         let text = self.text(index);
         content(text).or_else(|| self.constants.get(text).copied())
+    }
+
+    /// The name given by the words from `from` to `to`: a text, a constant of the file or `Class.NAME`.
+    fn name_in(&self, from: usize, to: usize) -> Option<&'text str> {
+        if to == from + 1 {
+            return self.name_at(from);
+        }
+        let is_field = to == from + 3 && self.text(from + 1) == ".";
+        is_field.then(|| self.fields.get(&(self.text(from), self.text(from + 2))).copied())?
+    }
+
+    /// The expression from `from` to `to` as the file writes it, on one line and cut when long.
+    fn expression(&self, from: usize, to: usize) -> String {
+        let start = self.words.get(from).map_or(0, |word| word.start);
+        let end =
+            to.checked_sub(1).and_then(|last| self.words.get(last)).map_or(0, |word| word.start + word.text.len());
+        let whole = self.source.get(start..end).unwrap_or_default();
+        let line = whole.split_whitespace().collect::<Vec<_>>().join(" ");
+        match line.char_indices().nth(CITED) {
+            Some((cut, _)) => format!("{}…", line.get(..cut).unwrap_or_default()),
+            None => line,
+        }
     }
 
     /// The position of the `[` that answers the `]` at `index`.
@@ -236,6 +275,43 @@ impl<'text> LuauCode<'text> {
         self.constants = once.collect();
     }
 
+    /// Keeps the fields `Class.NAME = "value"` written once, where `Class` is a `local` bound once and
+    /// none of its fields is written through `Class[…]`.
+    fn bind_fields(&mut self) {
+        let mut locals: Vec<&'text str> = Vec::new();
+        for index in (0..self.words.len()).filter(|&index| self.text(index) == "local") {
+            self.bound_list(index + 1, &mut locals);
+        }
+        let classes: BTreeSet<&str> = locals.into_iter().filter(|name| self.bindings.get(name) == Some(&1)).collect();
+        let mut opened: BTreeSet<&str> = BTreeSet::new();
+        let mut written: BTreeMap<(&'text str, &'text str), Vec<Option<&'text str>>> = BTreeMap::new();
+        for index in 0..self.words.len() {
+            let class = self.text(index);
+            if !classes.contains(class) || self.is_field(index) {
+                continue;
+            }
+            let Some(end) = self.target_end(index) else { continue };
+            let is_function = self.before(index) == "function";
+            if !is_function && !self.is_written(index, end) {
+                continue;
+            }
+            if self.text(index + 1) == "[" {
+                opened.insert(class);
+            } else if matches!(self.text(index + 1), "." | ":") {
+                let value = self.constant_at(index + 2).filter(|_| !is_function && end == index + 3);
+                written.entry((class, self.text(index + 2))).or_default().push(value.map(|(_, value)| value));
+            }
+        }
+        self.fields = written
+            .into_iter()
+            .filter(|((class, _), _)| !opened.contains(class))
+            .filter_map(|(field, values)| match values.as_slice() {
+                [Some(value)] => Some((field, *value)),
+                _ => None,
+            })
+            .collect();
+    }
+
     /// The name and the value of `name = "value"` or `name: Type = "value"` at `index`.
     fn constant_at(&self, index: usize) -> Option<(&'text str, &'text str)> {
         let equals = if self.text(index + 1) == ":" { index + 3 } else { index + 1 };
@@ -293,7 +369,7 @@ impl<'text> LuauCode<'text> {
             .filter(|&index| functions.contains(self.text(index)))
             .filter_map(|index| {
                 let name = if self.text(index + 1) == "(" {
-                    self.name_at(index + 2).filter(|_| matches!(self.text(index + 3), "," | ")"))
+                    self.expression_end(index + 2).and_then(|end| self.name_in(index + 2, end))
                 } else {
                     content(self.text(index + 1))
                 };
@@ -336,9 +412,7 @@ impl<'text> LuauCode<'text> {
 
     /// The name made by the expression from `from` to `to`.
     fn written_by(&self, from: usize, to: usize) -> Written<'text> {
-        if to == from + 1
-            && let Some(name) = self.name_at(from)
-        {
+        if let Some(name) = self.name_in(from, to) {
             return Written::Name(name);
         }
         let parts = self.joined_parts(from, to);
@@ -351,11 +425,11 @@ impl<'text> LuauCode<'text> {
         }
         // What is known of one part: all of it, or the two ends of a text with holes.
         let known = |&(first, after): &(usize, usize)| -> (Option<&'text str>, &'text str, &'text str) {
+            if let Some(name) = self.name_in(first, after) {
+                return (Some(name), "", "");
+            }
             if after != first + 1 {
                 return (None, "", "");
-            }
-            if let Some(name) = self.name_at(first) {
-                return (Some(name), "", "");
             }
             let Some(inside) = self.text(first).strip_prefix('`').and_then(|rest| rest.strip_suffix('`')) else {
                 return (None, "", "");
@@ -388,7 +462,7 @@ impl<'text> LuauCode<'text> {
             }
             rest = before;
         }
-        Written::Built { start, end }
+        Written::Built { expression: self.expression(from, to), start, end }
     }
 
     /// Whether the call at `index` is in fact the definition of the function.

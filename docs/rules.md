@@ -486,7 +486,8 @@ a listener, on its Luau line, whose name is declared `event x` without `->` in a
 `a:on(…)`). An empty list or an empty name is an error.
 
 Give the rule all the `.plm` and `.luau` files of the project. The name is a literal (`on("x", f)`, `on "x"`) or a
-constant of the file (`local X = "x"`, never reassigned).
+constant of the file (`local X = "x"`, never reassigned, or `Class.X = "x"` where `Class` is a `local` of the file and
+the field is written once).
 
 Limits: a name that is built, or that comes from another module, is not read. Without any scene file, nothing is
 asked. The events of all the scene files are
@@ -514,13 +515,15 @@ A `prop` does not count: the engine refuses to write it from the logic. One find
 `setFact` (empty by default). An empty name is an error.
 
 Give the rule all the `.plm` and `.luau` files of the project. The name is a literal or a constant of the file
-(`local X = "x"`, never reassigned). Names of a library are read plain, as `Library.name` and as `Surname.name`
+(`local X = "x"`, never reassigned, or `Class.X = "x"` where `Class` is a `local` of the file and the field is written
+once; a write of that field from another file is not seen). Names of a library are read plain, as `Library.name` and as `Surname.name`
 (`import … as Surname`); after the surname of a whole scene (`import scene … as Bar`, `uses scene … as Bar`), any
 name of a scene is accepted. A name made in a `repeat` (`fact ws.$i.there`) stands for every name it can make.
 
 **Doubts** (to verify, never a fault):
 - the name is built (`"x" .. n`, `` `x{n}` ``, or held by anything other than a constant of the file): one doubt per
-  write, with the known part of the name and the declared names that match it, or that none does;
+  write, citing the expression (`setFact(row.key)`), with the known part of the name and the declared names that match
+  it, or that none does;
 - the name is joined from texts and constants only (`LIST .. ".first"`) and nothing declares it: one doubt per write;
 - an included file or a library that may declare the name is not given to the rule: one doubt per such file, on the
   line of its `include` or `import`, naming it and the written names it may declare. No doubt when there is no name

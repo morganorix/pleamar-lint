@@ -1,7 +1,7 @@
 //! `undeclared-write`: the logic writes `text.x`, `fact["x"]` or `model.x` and no `.plm` declares
 //! `x`: in a required module, the engine only says so when the line runs. A name is read from a text or from a constant
-//! of the file. One finding by name and file, on its first write. A name built at run time is a
-//! doubt at each write; a name that a file not given to the rule may declare is a doubt on its
+//! of the file (`local NAME = "x"`, or `Class.NAME = "x"` written once). One finding by name and file,
+//! on its first write. A name built at run time is a doubt at each write; a name that a file not given to the rule may declare is a doubt on its
 //! `import` or `include`, one by file. A name the engine makes, and a `fact` bound by the file, are
 //! silent.
 //!
@@ -26,9 +26,9 @@ const TABLES: &[&str] = &["text", "fact", "model"];
 /// How many of the names that may be written a doubt lists.
 const LISTED: usize = 8;
 
-/// The question about a name built at run time by `writer`, from `start` then `end`.
-fn built_question(scene: &SceneNames, writer: &str, start: &str, end: &str) -> String {
-    let head = format!("`{writer}` writes a name built at run time:");
+/// The question about the name that `write` builds at run time, from `start` then `end`.
+fn built_question(scene: &SceneNames, write: &str, start: &str, end: &str) -> String {
+    let head = format!("`{write}` writes a name built at run time:");
     if start.is_empty() && end.is_empty() {
         return format!("{head} nothing of the name is known: which name does it write?");
     }
@@ -114,9 +114,14 @@ impl Rule for UndeclaredWrite {
                         }
                         continue;
                     }
-                    Written::Built { start, end } => {
+                    Written::Built { expression, start, end } => {
                         if scene.has_scene() && !scene.is_built_by_engine(&start, &end) {
-                            let message = built_question(&scene, writer, &start, &end);
+                            let write = if TABLES.contains(&writer) {
+                                format!("{writer}[{expression}]")
+                            } else {
+                                format!("{writer}({expression})")
+                            };
+                            let message = built_question(&scene, &write, &start, &end);
                             findings.push((index, LineFinding::doubt(line, message)));
                         }
                         continue;

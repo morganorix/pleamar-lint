@@ -392,6 +392,55 @@ fn a_backquoted_text_without_hole_is_a_plain_name() {
     assert_eq!((doubts.len(), places(&faults)), (0, vec![("a.luau", 1)]), "{doubts:?}");
 }
 
+#[test]
+fn a_built_name_is_asked_about_with_what_the_logic_wrote() {
+    let long = "x".repeat(90);
+    let logic = format!(
+        "fact[row.bad] = 1\nfact[key .. \"Red\"] = 1\nself:setFact(row.key, true)\nfact[if a\n  then b else c] = 1\nfact[{long}] = 1\n"
+    );
+    let settings = "options = { setters = [\"setFact\"] }";
+    let (doubts, faults) = judged("undeclared-write", settings, &[("a.plm", "fact b = 1\n"), ("a.luau", &logic)]);
+    assert_eq!((places(&doubts).len(), faults.len()), (5, 0), "{doubts:?}");
+    let written = ["`fact[row.bad]` ", "`fact[key .. \"Red\"]` ", "`setFact(row.key)` ", "`fact[if a then b else c]` "];
+    for (doubt, start) in doubts.iter().zip(written) {
+        assert!(doubt.2.starts_with(start) && doubt.2.ends_with('?'), "{doubt:?}");
+    }
+    assert!(doubts[4].2.contains("x…]`") && !doubts[4].2.contains(&long), "{doubts:?}");
+}
+
+#[test]
+fn a_constant_of_a_class_of_the_file_is_a_known_name() {
+    let logic = "local Page = {}\nPage.GOOD = \"b\"\nPage.BAD = \"missing\"\nPage.HEAD = \"w\"\n\
+                 fact[Page.GOOD] = 1\nfact[Page.BAD] = 1\nfact[Page.HEAD .. n] = 1\n";
+    let (doubts, faults) = judged("undeclared-write", "", &[("a.plm", "fact b = 1\n"), ("a.luau", logic)]);
+    assert_eq!((places(&doubts), places(&faults)), (vec![("a.luau", 7)], vec![("a.luau", 6)]), "{doubts:?}");
+    assert!(faults[0].2.contains("`missing`") && doubts[0].2.contains("only `w…` is known"), "{doubts:?} {faults:?}");
+    let logic = "local Page = {}\nPage.GO = \"go\"\non(Page.GO, f)\n";
+    let (_, faults) = judged("unsent-event", "", &[("a.plm", "event go\n"), ("a.luau", logic)]);
+    assert_eq!(places(&faults), [("a.luau", 3)]);
+}
+
+#[test]
+fn a_field_that_may_hold_something_else_is_not_a_constant() {
+    let logics = [
+        "local P = {}\nP.K = \"x\"\nP.K = \"y\"\nfact[P.K] = 1\n",
+        "local P = {}\nP.K = \"x\"\nP.K ..= \"y\"\nfact[P.K] = 1\n",
+        "local P = {}\nP.K = \"x\" .. n\nfact[P.K] = 1\n",
+        "local P = {}\nP.K = \"x\"\nP[k] = \"y\"\nfact[P.K] = 1\n",
+        "local P = {}\nP.K = \"x\"\nP.J, P.K = 1, 2\nfact[P.K] = 1\n",
+        "local P = {}\nP.K = \"x\"\nfunction P.K() end\nfact[P.K] = 1\n",
+        "local P = {}\nP.K = \"x\"\nP = other\nfact[P.K] = 1\n",
+        "function A:f()\n self.K = \"x\"\n fact[self.K] = 1\nend\n",
+        "function f(row)\n row.K = \"x\"\n fact[row.K] = 1\nend\n",
+        "local P = {}\nP.K = \"x\"\nfact[a.P.K] = 1\n",
+        "local P = {}\nP.K = \"x\"\nfact[P.K.z] = 1\n",
+    ];
+    for logic in logics {
+        let (doubts, faults) = judged("undeclared-write", "", &[("a.plm", "fact b = 1\n"), ("a.luau", logic)]);
+        assert_eq!((doubts.len(), faults.len()), (1, 0), "{logic}: {doubts:?} {faults:?}");
+    }
+}
+
 const GONE: &str = "fact b = 1\ninclude \"sub/gone.plm\"\n";
 
 #[test]

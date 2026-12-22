@@ -15,7 +15,9 @@ use pleamar_lint::model::scope::Summary;
 use pleamar_lint::view::report::{levelled_lines, scoped_lines};
 use regex::Regex;
 use repository::Project;
-use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The line of a fault, as other programs read it.
 const FAULT_LINE: &str = "^[^:]+:[0-9]+: ([a-z0-9-]+): ";
@@ -134,9 +136,8 @@ fn a_doubt_is_noted_neither_in_the_baseline_nor_in_the_failures() {
     let (code, output) = project.run(&["--write-baseline"]);
     assert_eq!((code, output.as_str()), (0, "pleamar-lint: baseline written (0 added, 0 removed, 0 entries)\n"));
     assert_eq!(project.run(&["--all"]).0, 0);
-    let (code, output) = project.run_with(&[("LINT_FAILURES", std::path::Path::new("1"))], &["--all"]);
-    // Nothing is recorded as failed: every rule runs again.
-    assert!(code == 0 && output.contains("1 to verify"), "{output}");
+    let last = fs::read_to_string(project.0.join(".git/pleamar-lint/last-run")).unwrap();
+    assert!(last.starts_with("binary ") && !last.contains("failed "), "{last}");
 }
 
 #[test]
@@ -221,6 +222,174 @@ fn a_rule_of_one_file_asks_again_at_each_pass_with_the_cache() {
         assert!(report.is_clean());
         assert_eq!(report.doubts.len(), 1);
     }
+}
+
+/// How many times [`Comparing`] and [`Counting`] really ran.
+static COMPARED: AtomicUsize = AtomicUsize::new(0);
+static COUNTED: AtomicUsize = AtomicUsize::new(0);
+
+/// The doubt of each `TODO` of `text`, and the fault of each `BAD`.
+fn asked(text: &str) -> Vec<LineFinding> {
+    numbered_lines(text)
+        .filter_map(|(number, line)| match line {
+            _ if line.contains("TODO") => Some(LineFinding::doubt(number, "still \"to do\"?\n\tor not?")),
+            _ if line.contains("BAD") => Some(LineFinding::new(number, "bad")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A rule of one file that counts its runs.
+struct Counting;
+
+impl Configurable for Counting {
+    type Options = NoOptions;
+
+    fn configured(_: NoOptions) -> Result<Self, String> {
+        Ok(Self)
+    }
+}
+
+impl Rule for Counting {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
+    fn check(&self, text: &str) -> Vec<LineFinding> {
+        COUNTED.fetch_add(1, Ordering::Relaxed);
+        asked(text)
+    }
+}
+
+/// A rule of several files that counts its runs.
+struct Comparing;
+
+impl Configurable for Comparing {
+    type Options = NoOptions;
+
+    fn configured(_: NoOptions) -> Result<Self, String> {
+        Ok(Self)
+    }
+}
+
+impl Rule for Comparing {
+    fn level(&self) -> Level {
+        Level::Low
+    }
+
+    fn several_files(&self) -> bool {
+        true
+    }
+
+    fn cache_inputs(&self) -> Option<Vec<String>> {
+        Some(Vec::new())
+    }
+
+    fn check(&self, _: &str) -> Vec<LineFinding> {
+        Vec::new()
+    }
+
+    fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
+        COMPARED.fetch_add(1, Ordering::Relaxed);
+        let found = files.iter().enumerate();
+        found.flat_map(|(index, source)| asked(source.text).into_iter().map(move |one| (index, one))).collect()
+    }
+}
+
+/// Both rules that count, on `project`: `(faults, doubts)`, then how many times each ran.
+fn counted(project: &Project) -> (Vec<Finding>, Vec<Finding>, [usize; 2]) {
+    let request = parse(["--all".to_owned(), project.0.display().to_string()]).unwrap();
+    let ran = || [COUNTED.load(Ordering::Relaxed), COMPARED.load(Ordering::Relaxed)];
+    let before = ran();
+    let kinds = [kind::<Counting>("counting"), kind::<Comparing>("comparing")];
+    let Outcome::Checked { report, .. } = run_with(&request, &kinds).unwrap() else { panic!("not checked") };
+    let after = ran();
+    (report.findings, report.doubts, [after[0] - before[0], after[1] - before[1]])
+}
+
+/// The files of the cache that hold a doubt.
+fn kept_doubts(project: &Project) -> Vec<PathBuf> {
+    let entries = fs::read_dir(project.0.join(".git/pleamar-lint/clean")).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    paths.filter(|path| fs::read_to_string(path).unwrap().contains("still")).collect()
+}
+
+/// One test, since the counters are shared.
+#[test]
+fn kept_doubts_come_back_whole_without_running_the_rule_until_something_changes() {
+    let settings = "[rules.counting]\nfiles = [\"*.sh\"]\n[rules.comparing]\nfiles = [\"*.sh\"]\n";
+    let files = [(".pleamar-lint/config.toml", settings), ("a.sh", "# TODO\n"), ("b.sh", "true\n")];
+    let project = Project::new("doubt-kept", &files);
+    let (faults, first, ran) = counted(&project);
+    assert_eq!((faults.len(), first.len(), ran), (0, 2, [2, 1]));
+
+    // Nothing changed: the same doubts, and no rule runs.
+    assert_eq!(counted(&project), (Vec::new(), first.clone(), [0, 0]));
+
+    // Damaged entries are not believed: the rules look again.
+    let kept = kept_doubts(&project);
+    assert_eq!(kept.len(), 2);
+    for path in &kept {
+        let text = fs::read_to_string(path).unwrap();
+        fs::write(path, text.replace("still", "never")).unwrap();
+    }
+    assert_eq!(counted(&project), (Vec::new(), first.clone(), [1, 1]));
+    for path in &kept {
+        fs::write(path, "").unwrap();
+    }
+    assert_eq!(counted(&project), (Vec::new(), first, [1, 1]));
+
+    // The doubt is settled in the file: it is gone, and only what read the file runs.
+    project.write("a.sh", "true\n");
+    assert_eq!(counted(&project), (Vec::new(), Vec::new(), [1, 1]));
+    assert_eq!(counted(&project), (Vec::new(), Vec::new(), [0, 0]));
+
+    // With a fault beside it, nothing is kept: a fault is always looked for again.
+    project.write("a.sh", "# TODO\n# BAD\n");
+    for _ in 0..2 {
+        let (faults, doubts, ran) = counted(&project);
+        assert_eq!((faults.len(), doubts.len(), ran), (2, 2, [1, 1]));
+    }
+}
+
+#[test]
+fn the_plan_lists_the_doubts_apart_from_the_renames() {
+    let configuration = format!("{ONE_DOUBT}report = true\n");
+    let files =
+        [(".pleamar-lint/config.toml", configuration.as_str()), ("a.plm", "fact b = 1\n"), ("a.luau", "fact[n] = 1\n")];
+    let (code, output) = Project::new("doubt-plan", &files).run(&["--plan"]);
+    assert_eq!(code, 0, "{output}");
+    let (renames, doubts) = output.split_once("## To verify").unwrap();
+    assert!(renames.contains("No fault.") && !renames.contains("a.luau"), "{output}");
+    assert!(doubts.contains("- a.luau:1: undeclared-write: ") && doubts.ends_with("?\n"), "{output}");
+}
+
+#[test]
+fn a_joined_name_is_grouped_with_the_others_on_the_line_of_the_absent_file() {
+    let logic = "local LIST = \"apps\"\nfact[LIST .. \".first\"] = 1\nfact[LIST .. \".x\"] = 1\nfact.y = 1\n";
+    let (doubts, faults) = judged("undeclared-write", "", &[("a.plm", GONE), ("a.luau", logic)]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("a.plm", 2)], 0), "{doubts:?}");
+    assert!(doubts[0].2.contains("`apps.x`, `y`"), "{doubts:?}");
+}
+
+#[test]
+fn a_built_name_whose_start_is_unknown_is_asked_about_even_if_it_ends_like_one_of_the_engine() {
+    let logic = "fact[x .. \".first\"] = 1\nfact[x .. \".total\"] = 1\n";
+    let (doubts, _) = judged("undeclared-write", "", &[("a.plm", "fact b = 1\n"), ("a.luau", logic)]);
+    assert_eq!(places(&doubts), [("a.luau", 1), ("a.luau", 2)], "{doubts:?}");
+}
+
+#[test]
+fn a_built_name_that_matches_nothing_cites_the_absent_file() {
+    let (doubts, _) = judged("undeclared-write", "", &[("a.plm", GONE), ("a.luau", "fact[\"w\" .. n] = 1\n")]);
+    assert_eq!(places(&doubts), [("a.luau", 1)], "{doubts:?}");
+    assert!(doubts[0].2.contains("`sub/gone.plm` is not among the files of the rule"), "{doubts:?}");
+}
+
+#[test]
+fn a_backquoted_text_without_hole_is_a_plain_name() {
+    let (doubts, faults) = judged("undeclared-write", "", &[("a.plm", "fact b = 1\n"), ("a.luau", "fact[`a`] = 1\n")]);
+    assert_eq!((doubts.len(), places(&faults)), (0, vec![("a.luau", 1)]), "{doubts:?}");
 }
 
 const GONE: &str = "fact b = 1\ninclude \"sub/gone.plm\"\n";
@@ -344,8 +513,6 @@ fn an_unread_surname_is_not_a_name_of_the_engine() {
     let files = [("a.plm", "import \"gone.plm\" as now\n"), ("a.luau", "on(\"now.tick\", f)\n")];
     let (doubts, faults) = judged("unsent-event", "", &files);
     assert_eq!((places(&doubts), faults.len()), (vec![("a.plm", 1)], 0), "{doubts:?}");
-    let absent: BTreeSet<&str> = doubts.iter().map(|doubt| doubt.0.as_str()).collect();
-    assert_eq!(absent.len(), 1);
 }
 
 #[test]

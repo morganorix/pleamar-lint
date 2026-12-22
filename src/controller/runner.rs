@@ -56,10 +56,12 @@ pub enum Outcome {
         /// One per rule that could not run.
         errors: Vec<Error>,
     },
-    /// `--plan`: the faults of the rules in report mode, nothing else checked.
+    /// `--plan`: what the rules in report mode found, nothing else checked.
     Planned {
         /// One per fault, by file, then line.
         entries: Vec<PlanEntry>,
+        /// The doubts, in the same order: nothing to rename there.
+        doubts: Vec<Finding>,
     },
     /// `--scope`: the files of the scope, nothing checked.
     Listed {
@@ -182,7 +184,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         retried.is_none() && !request.write_baseline,
     )?;
     if request.plan && errors.is_empty() {
-        return planned(request, &project, &rules, &report.reported);
+        return planned(request, &project, &rules, report.reported);
     }
     let mut written = None;
     // The files of a rule that could not run were not judged: no baseline entry of theirs is stale.
@@ -220,13 +222,14 @@ fn planned(
     request: &Request,
     project: &[String],
     rules: &[ActiveRule],
-    reported: &[Finding],
+    reported: Vec<Finding>,
 ) -> Result<Outcome, Error> {
     let mut occurrences = Occurrences::default();
     for path in project.iter().filter(|path| rules.iter().any(|rule| rule.reads(path))) {
         occurrences.add(&read_text(&request.root.join(path))?);
     }
-    Ok(Outcome::Planned { entries: entries_of(reported, &occurrences) })
+    let (doubts, faults): (Vec<Finding>, Vec<Finding>) = reported.into_iter().partition(|finding| finding.doubt);
+    Ok(Outcome::Planned { entries: entries_of(&faults, &occurrences), doubts })
 }
 
 /// `(rule, file)` of each finding, then of each file of a rule that could not run: `LINT_FAILURES=1` runs
@@ -284,7 +287,7 @@ struct Remembered<'run> {
 }
 
 /// Checks each file with the rules that read it in this scope. A file whose rules comparing one
-/// file were clean on the same contents is not checked again by them.
+/// file found no fault on the same contents is not checked again by them: their doubts come from the cache.
 fn check(
     request: &Request,
     project: &[String],
@@ -353,8 +356,13 @@ fn check(
             }
             (cache, fingerprint(parts.join("\n").as_bytes()))
         });
-        let known_clean = key.as_ref().is_some_and(|(cache, key)| cache.is_clean(key));
-        if known_clean {
+        let known = key.as_ref().and_then(|(cache, key)| {
+            let names: Vec<&'static str> = file_rules.iter().map(ActiveRule::name).collect();
+            cache.doubts(key, &names)
+        });
+        let is_known = known.is_some();
+        if let Some(doubts) = known {
+            report.findings.extend(doubts);
             file_rules.retain(|rule| rule.rule().several_files());
             if file_rules.is_empty() {
                 continue;
@@ -362,11 +370,9 @@ fn check(
         }
         let findings = check_file(relative_path, &text, &file_rules, context);
         // A run of the failed rules only says nothing of the others.
-        if let Some((cache, key)) = key.filter(|_| every_rule && !known_clean) {
+        if let Some((cache, key)) = key.filter(|_| every_rule && !is_known) {
             // `check_file` leaves the rules comparing several files out: their findings come later.
-            if findings.is_empty() {
-                cache.remember_clean(&key);
-            }
+            cache.remember_faultless(&key, &findings);
         }
         report.findings.extend(findings);
         if file_rules.iter().any(|rule| rule.rule().several_files()) {
@@ -462,14 +468,14 @@ impl Comparison<'_> {
         (findings, errors)
     }
 
-    /// The findings of `rule`, none when its files were clean on the same contents.
+    /// The findings of `rule`: those of the cache, only doubts, when its files had no fault on the same contents.
     fn findings_of(&self, rule: &ActiveRule, definitions: Option<&Definitions>) -> Result<Vec<Finding>, Error> {
         let files = self.files_of(rule);
         let key = self.clean.and_then(|(cache, current)| {
             several_key(rule, &files, current, self.references).map(|key| (cache, fingerprint(key.as_bytes())))
         });
-        if key.as_ref().is_some_and(|(cache, key)| cache.is_clean(key)) {
-            return Ok(Vec::new());
+        if let Some(doubts) = key.as_ref().and_then(|(cache, key)| cache.doubts(key, &[rule.name()])) {
+            return Ok(doubts);
         }
         let findings = if let Some(tool) = rule.rule().tool() {
             let found = tools::run(rule.name(), tool, &self.environment, &files, definitions)?;
@@ -477,8 +483,8 @@ impl Comparison<'_> {
         } else {
             check_together(rule, &files, self.known_rules)
         };
-        if let Some((cache, key)) = key.filter(|_| self.every_rule && findings.is_empty()) {
-            cache.remember_clean(&key);
+        if let Some((cache, key)) = key.filter(|_| self.every_rule) {
+            cache.remember_faultless(&key, &findings);
         }
         Ok(findings)
     }

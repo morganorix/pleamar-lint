@@ -100,7 +100,7 @@ fn finish(outcome: Result<Outcome, Error>) -> ExitCode {
         Ok(Outcome::Written { added, removed, total }) => {
             print(&[written_line(added, removed, total)], ExitCode::SUCCESS)
         }
-        Ok(Outcome::Planned { entries }) => print(&plan_lines(&entries), ExitCode::SUCCESS),
+        Ok(Outcome::Planned { entries, doubts }) => print(&plan_lines(&entries, &doubts), ExitCode::SUCCESS),
         Ok(Outcome::Checked { report, summary, levels }) => {
             let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };
             print(&scoped_lines(&report, &levels, &summary), code)

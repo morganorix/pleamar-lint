@@ -6,15 +6,14 @@
 //!
 //! Options: `listeners` (the names of the functions or methods that listen, `["on"]` by default).
 
-use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::function_names;
-use crate::model::rules::luau_code::LuauCode;
-use crate::model::rules::scene_names::{Declaration, SceneNames};
+use crate::model::rules::luau_code::luau_codes;
+use crate::model::rules::scene_names::{Declaration, SceneNames, UnreadNames};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "unsent-event";
@@ -99,31 +98,21 @@ impl Rule for UnsentEvent {
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
         let scene = SceneNames::read(files);
         let mut findings = Vec::new();
-        let mut unread: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
-        let codes: Vec<(usize, LuauCode<'_>)> = files
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| extension(source.path) == Some("luau"))
-            .map(|(index, source)| (index, LuauCode::new(source.text)))
-            .collect();
-        for (index, code) in &codes {
+        let mut unread = UnreadNames::default();
+        for (index, code) in luau_codes(files) {
             for (line, name) in code.named_calls(&self.listeners) {
                 if scene.is_unsent(name) {
                     let message = format!(
                         "event `{name}` is listened to, but the scene declares `event {name}` without `->`: it is never sent to the logic"
                     );
-                    findings.push((*index, LineFinding::new(line, message)));
+                    findings.push((index, LineFinding::new(line, message)));
                     continue;
                 }
                 match scene.find_event(name) {
                     Declaration::Known => {}
-                    Declaration::MayBeIn(numbers) => {
-                        for number in numbers {
-                            unread.entry(number).or_default().insert(name);
-                        }
-                    }
+                    Declaration::MayBeIn(numbers) => unread.insert(numbers, name),
                     Declaration::Unknown => {
-                        findings.push((*index, LineFinding::doubt(line, unknown_question(&scene, name))));
+                        findings.push((index, LineFinding::doubt(line, unknown_question(&scene, name))));
                     }
                 }
             }

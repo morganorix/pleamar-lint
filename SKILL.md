@@ -36,7 +36,7 @@ By default only the files changed since `main` and their dependents (by name) ar
 - `LINT_BASE=<git reference>`: count the changes from it instead of `main`.
 - `LINT_ADD="f1 f2"`: add files the names do not reach.
 - `LINT=all` (or `--all`): check everything.
-- `LINT_CACHE=0`: do not use the remembered clean results.
+- `LINT_CACHE=0`: do not use the remembered results (doubts included).
 - `LINT_FAILURES=1`: run only the rules that failed last time.
 
 A line `scope: ...` says what was checked. Details: `docs/scope.md`.

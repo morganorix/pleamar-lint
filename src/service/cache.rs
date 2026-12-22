@@ -1,9 +1,12 @@
-//! What is remembered between runs, under git's data folder: clean results and the last run.
+//! What is remembered between runs, under git's data folder: results without a fault, with their
+//! doubts, and the last run.
 //! Every write goes through a temporary file then a rename, so that two runs cannot mix.
 //! The cache only saves time: a failed write is ignored.
 
 use crate::core::fingerprint::fingerprint;
+use crate::model::finding::Finding;
 use crate::model::tool::ToolOutput;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +15,22 @@ const CLEAN_LIMIT: usize = 10_000;
 
 /// Files of definitions kept: each changed scene adds one.
 const DEFINITIONS_LIMIT: usize = 50;
+
+/// The doubts of a result without a fault, as they are written.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct KeptDoubts {
+    doubts: Vec<KeptDoubt>,
+}
+
+/// One doubt, as it is written.
+#[derive(Debug, Serialize, Deserialize)]
+struct KeptDoubt {
+    path: String,
+    line: usize,
+    rule: String,
+    message: String,
+    source: String,
+}
 
 /// The remembered state of one worktree.
 #[derive(Debug, Clone)]
@@ -37,15 +56,49 @@ impl Cache {
         Self { folder: data_folder.join("pleamar-lint") }
     }
 
-    /// Whether the result of `key` was clean.
+    /// The doubts of the result of `key`, which had no fault, made by some of `rules`. `None` when nothing
+    /// was kept or what was kept cannot be read back whole: the rules must look again.
     #[must_use]
-    pub fn is_clean(&self, key: &str) -> bool {
-        self.folder.join("clean").join(key).is_file()
+    pub fn doubts(&self, key: &str, rules: &[&'static str]) -> Option<Vec<Finding>> {
+        let text = fs::read_to_string(self.folder.join("clean").join(key)).ok()?;
+        let (checksum, body) = text.split_once('\n')?;
+        if checksum != fingerprint(body.as_bytes()) {
+            return None;
+        }
+        if body.is_empty() {
+            return Some(Vec::new());
+        }
+        let kept: KeptDoubts = toml::from_str(body).ok()?;
+        let read = |one: KeptDoubt| {
+            let rule = rules.iter().copied().find(|rule| *rule == one.rule)?;
+            let KeptDoubt { path, line, message, source, .. } = one;
+            Some(Finding { path, line, rule, message, source, doubt: true })
+        };
+        kept.doubts.into_iter().map(read).collect()
     }
 
-    /// Remembers that the result of `key` is clean.
-    pub fn remember_clean(&self, key: &str) {
-        write(&self.folder.join("clean"), key, "");
+    /// Remembers the result of `key` when `findings` holds no fault: the doubts are kept to be shown again.
+    pub fn remember_faultless(&self, key: &str, findings: &[Finding]) {
+        if findings.iter().any(|finding| !finding.doubt) {
+            return;
+        }
+        let kept = |finding: &Finding| KeptDoubt {
+            path: finding.path.clone(),
+            line: finding.line,
+            rule: finding.rule.to_owned(),
+            message: finding.message.clone(),
+            source: finding.source.clone(),
+        };
+        let body = if findings.is_empty() {
+            String::new()
+        } else {
+            let Ok(body) = toml::to_string(&KeptDoubts { doubts: findings.iter().map(kept).collect() }) else {
+                // Nothing to do: the next run checks again.
+                return;
+            };
+            body
+        };
+        write(&self.folder.join("clean"), key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
     }
 
     /// What a tool said for `key`, even when it found faults; `None` when nothing was kept or what was

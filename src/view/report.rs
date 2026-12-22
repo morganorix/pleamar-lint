@@ -135,19 +135,29 @@ pub fn proof_lines(proof: Proof, deviations: &[Deviation], files: usize) -> Vec<
 
 /// The plan, in Markdown: a summary by rule, then the faults of each file.
 #[must_use]
-pub fn plan_lines(entries: &[PlanEntry]) -> Vec<String> {
+pub fn plan_lines(entries: &[PlanEntry], doubts: &[Finding]) -> Vec<String> {
     let mut lines = vec!["# Plan of the rules in report mode".to_owned(), String::new()];
     if entries.is_empty() {
         lines.push("No fault.".to_owned());
-        return lines;
+    } else {
+        lines.extend(fault_tables(entries));
     }
+    if !doubts.is_empty() {
+        lines.extend([String::new(), "## To verify".to_owned(), String::new()]);
+        lines.extend(doubts.iter().map(|one| format!("- {}:{}: {}: {}", one.path, one.line, one.rule, one.message)));
+    }
+    lines
+}
+
+/// The summary of `entries` by rule, then a table per file.
+fn fault_tables(entries: &[PlanEntry]) -> Vec<String> {
     let mut by_rule: BTreeMap<&str, (usize, BTreeSet<&str>)> = BTreeMap::new();
     for entry in entries {
         let (faults, files) = by_rule.entry(entry.rule).or_default();
         *faults += 1;
         files.insert(&entry.path);
     }
-    lines.extend(["| Rule | Faults | Files |".to_owned(), "|---|---|---|".to_owned()]);
+    let mut lines = vec!["| Rule | Faults | Files |".to_owned(), "|---|---|---|".to_owned()];
     lines.extend(by_rule.iter().map(|(rule, (faults, files))| format!("| {rule} | {faults} | {} |", files.len())));
     let mut path = "";
     for entry in entries {
@@ -280,12 +290,12 @@ mod tests {
             proposed: proposed.map(str::to_owned),
             files: 2,
         };
-        let lines = plan_lines(&[entry("a.plm", 1, Some("xY")), entry("a.plm", 4, None), entry("b.plm", 2, None)]);
+        let lines = plan_lines(&[entry("a.plm", 1, Some("xY")), entry("a.plm", 4, None), entry("b.plm", 2, None)], &[]);
         assert_eq!(lines[2..5], ["| Rule | Faults | Files |", "|---|---|---|", "| naming | 3 | 2 |"]);
         assert!(lines.contains(&"| 1 | naming | `x_y` | `xY` | 2 |".to_owned()));
         assert!(lines.contains(&"| 4 | naming | `x_y` | - | 2 |".to_owned()));
         assert_eq!(lines.iter().filter(|line| line.starts_with("## ")).count(), 2);
-        assert_eq!(plan_lines(&[]), ["# Plan of the rules in report mode", "", "No fault."]);
+        assert_eq!(plan_lines(&[], &[]), ["# Plan of the rules in report mode", "", "No fault."]);
     }
 
     #[test]

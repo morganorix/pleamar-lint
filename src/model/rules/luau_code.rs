@@ -2,6 +2,8 @@
 //! calls name what, which names are bound, and which are constants.
 
 use crate::core::luau::{Piece, pieces};
+use crate::core::path::extension;
+use crate::model::rule::Source;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -88,6 +90,12 @@ pub(super) struct LuauCode<'text> {
     bindings: BTreeMap<&'text str, usize>,
     /// The names that are a `local` text, never written again.
     constants: BTreeMap<&'text str, &'text str>,
+}
+
+/// The code of each Luau file of `files`, with its index.
+pub(super) fn luau_codes<'text>(files: &[Source<'text>]) -> impl Iterator<Item = (usize, LuauCode<'text>)> {
+    let logic = files.iter().enumerate().filter(|(_, source)| extension(source.path) == Some("luau"));
+    logic.map(|(index, source)| (index, LuauCode::new(source.text)))
 }
 
 impl<'text> LuauCode<'text> {
@@ -334,6 +342,13 @@ impl<'text> LuauCode<'text> {
             return Written::Name(name);
         }
         let parts = self.joined_parts(from, to);
+        // A text between backquotes without a hole is a plain name.
+        if to == from + 1
+            && let Some(inside) = self.text(from).strip_prefix('`').and_then(|rest| rest.strip_suffix('`'))
+            && !inside.contains('{')
+        {
+            return Written::Name(inside);
+        }
         // What is known of one part: all of it, or the two ends of a text with holes.
         let known = |&(first, after): &(usize, usize)| -> (Option<&'text str>, &'text str, &'text str) {
             if after != first + 1 {

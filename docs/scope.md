@@ -43,21 +43,24 @@ Writes only the files of the scope on the standard output, for other tools (targ
 
 ## Cache
 
-A file found clean is remembered under `$(git rev-parse --git-dir)/pleamar-lint/` (never committed, one per
+A file without a fault is remembered under `$(git rev-parse --git-dir)/pleamar-lint/` (never committed, one per
 worktree), keyed by the SHA-256 of its content, path, program, configuration, reference files and the names of the rules that
 judged it. It is then not read again by the rules that check one file. `LINT_CACHE=0` turns it off.
 Without a repository there is no cache. Past 10 000 remembered results, all are forgotten.
 
-Only a clean result is remembered: a file whose faults are all noted by [the baseline](baseline.md) is not clean, so it
+Its doubts are remembered with it: they are shown again at each run without running the rules, until something in the key
+changes. An entry that cannot be read back whole is not believed: the rules look again.
+
+A result with a fault is never remembered: a file whose faults are all noted by [the baseline](baseline.md) is not clean, so it
 is checked again each time, and neither the cache nor the baseline can hide the other (a stale entry is found even when
 its file is cached clean).
 
 ### Rules comparing several files
 
-Their clean result is remembered too, under a key made of the program, the configuration (so the options of the rule),
+Their result without a fault is remembered too, with its doubts, under a key made of the program, the configuration (so the options of the rule),
 the name of the rule, the path and content of **every file it is given** (a reference file included) and what the rule
 declares reading besides (`Rule::cache_inputs`: an external program, a variable). Any change to one of them is another
-key: the rule runs again. A rule that is not clean is never remembered.
+key: the rule runs again. A rule that found a fault is never remembered.
 
 `Rule::cache_inputs` returns `None` by default. For a rule comparing several files that means "undeclared": it is not
 cached, since it might read anything (a program, a variable). The rules of the program (`duplicate`, `same-value`,

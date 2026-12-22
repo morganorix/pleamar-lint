@@ -1241,7 +1241,7 @@ fn unsent_event_declared_with_an_arrow_somewhere_is_silent() {
 }
 
 #[test]
-fn unsent_event_declared_nowhere_built_or_not_code_is_silent() {
+fn unsent_event_declared_nowhere_is_a_doubt_and_built_or_not_code_is_silent() {
     let scene = "event x\n// event y\ntext note = \"; event y\"\n";
     let logic = "on(\"key_down\", f)\non(\"y\", f)\n-- on(\"x\", f)\ns = 'on(\"x\", f)'\non(\"x\" .. k, f)\n\
                  turn_on(\"x\")\nbind(\"x\", f)\n";

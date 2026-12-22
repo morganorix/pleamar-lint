@@ -501,7 +501,8 @@ Faulty (`event toggle` in the scene):
 on("toggle", function() mute() end)
 ```
 Correct: `event toggle ->` in the scene, with the same line.
-Exception: `-- pleamar-lint: allow unsent-event -- emitted by a plugin` on the line of the listener.
+Exception: `-- pleamar-lint: allow unsent-event -- emitted by a plugin` on the line of the listener; for a doubt about an
+absent file, `// pleamar-lint: allow unsent-event -- <reason>` on the line of its `import` or `include`.
 
 ## undeclared-write
 

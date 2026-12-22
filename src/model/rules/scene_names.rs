@@ -107,6 +107,19 @@ struct Unread {
     surnames: BTreeSet<String>,
 }
 
+/// The names that files not given to the rule may declare, by number of the file.
+#[derive(Debug, Default)]
+pub(super) struct UnreadNames(BTreeMap<usize, BTreeSet<String>>);
+
+impl UnreadNames {
+    /// Notes that each file of `numbers` may declare `name`.
+    pub(super) fn insert(&mut self, numbers: Vec<usize>, name: &str) {
+        for number in numbers {
+            self.0.entry(number).or_default().insert(name.to_owned());
+        }
+    }
+}
+
 /// Stands for the `$` of a name made by a `repeat`: a letter, so that the tokens keep the name whole.
 const HOLE: char = 'ǂ';
 
@@ -366,11 +379,17 @@ impl SceneNames {
         self.events.iter().filter(|name| !name.contains(HOLE)).map(String::as_str)
     }
 
-    /// Whether the engine may make the name built from `start`, then a part unknown, then `end`.
+    /// Whether the engine makes the name built from `start`, then a part unknown, then `end`. Without a known
+    /// start it cannot be told: `.first` ends a name of the engine only after a list that exists.
     pub(super) fn is_built_by_engine(&self, start: &str, end: &str) -> bool {
-        !(start.is_empty() && end.is_empty())
+        !start.is_empty()
             && (made_by_engine(&format!("{start}0{end}"))
                 || start.split_once('.').is_some_and(|(prefix, _)| self.engine_owned.contains(prefix)))
+    }
+
+    /// The files not given to the rule, as their `import` or `include` leads to them.
+    pub(super) fn unread_paths(&self) -> impl Iterator<Item = String> {
+        self.unread.iter().map(|unread| unread.path.replace(HOLE, "$"))
     }
 
     /// Whether the scene has files to judge by.
@@ -391,9 +410,10 @@ impl SceneNames {
     }
 
     /// One doubt for each file not given to the rule, on its `import` or `include`, with the names
-    /// of `explained` (by number of the file) that it may declare.
-    pub(super) fn unread_doubts(&self, explained: &BTreeMap<usize, BTreeSet<&str>>) -> Vec<(usize, LineFinding)> {
+    /// of `explained` that it may declare.
+    pub(super) fn unread_doubts(&self, explained: &UnreadNames) -> Vec<(usize, LineFinding)> {
         explained
+            .0
             .iter()
             .filter_map(|(number, names)| {
                 let unread = self.unread.get(*number)?;

@@ -8,15 +8,14 @@
 //! Options: `setters` (functions or methods of the project whose first argument is the name
 //! written; none by default).
 
-use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::function_names;
-use crate::model::rules::luau_code::{LuauCode, Written};
-use crate::model::rules::scene_names::{Declaration, SceneNames};
+use crate::model::rules::luau_code::{Written, luau_codes};
+use crate::model::rules::scene_names::{Declaration, SceneNames, UnreadNames};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "undeclared-write";
@@ -36,7 +35,13 @@ fn built_question(scene: &SceneNames, writer: &str, start: &str, end: &str) -> S
     let known = format!("{head} only `{start}…{end}` is known");
     let names = scene.matching(start, end);
     if names.is_empty() {
-        return format!("{known}; no declared name matches it: which name does it write?");
+        let absent: Vec<String> = scene.unread_paths().map(|path| format!("`{path}`")).collect();
+        let files = match absent.as_slice() {
+            [] => String::new(),
+            [one] => format!(", but {one} is not among the files of the rule"),
+            several => format!(", but {} are not among the files of the rule", several.join(", ")),
+        };
+        return format!("{known}; no declared name matches it{files}: which name does it write?");
     }
     let shown: Vec<String> = names.iter().take(LISTED).map(|name| format!("`{name}`")).collect();
     let others = names.len().saturating_sub(LISTED);
@@ -87,14 +92,8 @@ impl Rule for UndeclaredWrite {
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
         let scene = SceneNames::read(files);
         let mut findings = Vec::new();
-        let mut unread: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
-        let codes: Vec<(usize, LuauCode<'_>)> = files
-            .iter()
-            .enumerate()
-            .filter(|(_, source)| extension(source.path) == Some("luau"))
-            .map(|(index, source)| (index, LuauCode::new(source.text)))
-            .collect();
-        for (index, code) in &codes {
+        let mut unread = UnreadNames::default();
+        for (index, code) in luau_codes(files) {
             let mut writes = code.writes(TABLES);
             writes.extend(code.setter_calls(&self.setters));
             writes.sort_by_key(|&(line, ..)| line);
@@ -103,33 +102,33 @@ impl Rule for UndeclaredWrite {
                 let name = match written {
                     Written::Name(name) => name,
                     Written::Joined(name) => {
-                        if scene.find(&name) != Declaration::Known {
-                            let message = format!(
-                                "`{name}` is joined from constants by the logic, but no scene file given to the rule declares it: is it meant?"
-                            );
-                            findings.push((*index, LineFinding::doubt(line, message)));
+                        match scene.find(&name) {
+                            Declaration::Known => {}
+                            Declaration::MayBeIn(numbers) => unread.insert(numbers, &name),
+                            Declaration::Unknown => {
+                                let message = format!(
+                                    "`{name}` is joined from constants by the logic, but no scene file given to the rule declares it: is it meant?"
+                                );
+                                findings.push((index, LineFinding::doubt(line, message)));
+                            }
                         }
                         continue;
                     }
                     Written::Built { start, end } => {
                         if scene.has_scene() && !scene.is_built_by_engine(&start, &end) {
                             let message = built_question(&scene, writer, &start, &end);
-                            findings.push((*index, LineFinding::doubt(line, message)));
+                            findings.push((index, LineFinding::doubt(line, message)));
                         }
                         continue;
                     }
                 };
                 match scene.find(name) {
-                    Declaration::MayBeIn(numbers) => {
-                        for number in numbers {
-                            unread.entry(number).or_default().insert(name);
-                        }
-                    }
+                    Declaration::MayBeIn(numbers) => unread.insert(numbers, name),
                     Declaration::Unknown if told.insert(name) => {
                         let message = format!(
                             "`{name}` is written by the logic, but no scene file declares it as a fact, a text or a model"
                         );
-                        findings.push((*index, LineFinding::new(line, message)));
+                        findings.push((index, LineFinding::new(line, message)));
                     }
                     Declaration::Known | Declaration::Unknown => {}
                 }

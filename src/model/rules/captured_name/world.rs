@@ -235,6 +235,16 @@ impl<'scenes> World<'scenes> {
         })
     }
 
+    /// Whether a name of the caller itself answers before `global`, called `name` in its library:
+    /// a number hides a fact, a colour does not.
+    fn is_hidden_at(&self, call: &Call, name: &str, global: &Global) -> bool {
+        let holds = self.kinds(&global.holds, global.file, LONGEST_CHAIN);
+        call.visible.iter().filter(|binder| binder.name == name).any(|binder| {
+            let nearer = self.given_by(binder);
+            (nearer.value && holds.value) || (nearer.text && holds.text)
+        })
+    }
+
     /// The names each body can get from those that call it, directly or not. Unless `caller_first`,
     /// a caller that has a name, itself or in its library, hides what those above have.
     fn inherited(&self, caller_first: bool) -> Inherited {
@@ -243,19 +253,25 @@ impl<'scenes> World<'scenes> {
             let mut changed = false;
             for (call, targets) in &self.calls {
                 let mut given = call.visible.clone();
+                let mut near = BTreeSet::new();
                 if !caller_first {
-                    given.extend(self.of_library(&call.from).map(|(name, global)| Binder {
-                        name: name.clone(),
-                        is_property: false,
-                        body: Body { component: call.from.component.clone(), file: global.file },
-                        line: global.line,
-                        holds: global.holds.clone(),
-                    }));
+                    near.extend(call.visible.iter().map(|binder| binder.name.as_str()));
+                    for (name, global) in self.of_library(&call.from) {
+                        near.insert(name);
+                        // A `let` of the library is one of the whole scene: it is not the caller's.
+                        if global.is_private && !self.is_hidden_at(call, name, global) {
+                            given.push(Binder {
+                                name: name.clone(),
+                                is_property: false,
+                                body: Body { component: call.from.component.clone(), file: global.file },
+                                line: global.line,
+                                holds: global.holds.clone(),
+                            });
+                        }
+                    }
                 }
-                let near: BTreeSet<&str> = given.iter().map(|binder| binder.name.as_str()).collect();
                 let above = found.get(&call.from).into_iter().flat_map(|names| names.values().flatten());
-                let above: Vec<Binder> =
-                    above.filter(|binder| caller_first || !near.contains(binder.name.as_str())).cloned().collect();
+                let above: Vec<Binder> = above.filter(|binder| !near.contains(binder.name.as_str())).cloned().collect();
                 given.extend(above);
                 for target in targets {
                     let names = found.entry(target.clone()).or_default();
@@ -304,23 +320,15 @@ impl<'scenes> World<'scenes> {
         let is_parameter = declared.parameter(&read.name).is_some();
         let is_hidden = own.local
             || own.property
-            || own.other
+            || own.nearer
             || (is_parameter && !read.place.in_default)
             || (read.place.in_size
                 && (declared.lets.contains(&read.name) || declared.properties.contains_key(&read.name)));
         if declared.is_strict || is_hidden || self.of_library(&read.body).any(|(name, _)| *name == read.name) {
             return None;
         }
-        // The names of the scene that are not the caller's own library one.
-        let globals = self.scenes.globals.get(&read.name)?;
-        let seen = |global: &&Global| {
-            global.file == read.body.file || (!global.is_private && self.files.contains(&global.file))
-        };
         let meant = self.global(&read.name, read.body.file, LONGEST_CHAIN)?;
-        names.iter().find(|binder| {
-            globals.iter().filter(seen).any(|global| global.file != binder.body.file || global.line != binder.line)
-                && takes(self.given_by(binder), meant, read.place)
-        })
+        names.iter().find(|binder| takes(self.given_by(binder), meant, read.place))
     }
 
     /// The same for the engines before 0.9.0-exp.13, which read the caller first.

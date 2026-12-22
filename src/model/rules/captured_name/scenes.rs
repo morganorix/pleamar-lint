@@ -153,7 +153,7 @@ pub(super) struct Own {
     pub property: bool,
     /// Only for the order of 0.9.0-exp.13: a zone of the component, already declared, or, in a
     /// default value, a parameter written before this one.
-    pub other: bool,
+    pub nearer: bool,
 }
 
 /// A name read inside a component.
@@ -205,7 +205,7 @@ pub(super) struct Parameter {
 pub(super) struct Declared {
     pub parameters: Vec<Parameter>,
     pub lets: BTreeSet<String>,
-    /// Its `prop`s and its texts.
+    /// Its `prop`s, `pose`s, facts and texts.
     pub properties: BTreeMap<String, Holds>,
     /// It is in a `strict` library: it never reads its caller's names.
     pub is_strict: bool,
@@ -224,7 +224,7 @@ pub(super) struct Global {
     pub holds: Holds,
     pub file: usize,
     pub line: usize,
-    /// A `prop`, a `fact` or a text of a library: the other files call it by the library's name.
+    /// A `prop`, a `pose`, a `fact` or a text of a library: the other files call it by the library's name.
     pub is_private: bool,
 }
 
@@ -412,11 +412,11 @@ impl Reader<'_> {
             && self.declared().is_some_and(|declared| {
                 declared.parameters.iter().take(position).any(|parameter| parameter.name == name)
             });
-        let other = is_earlier_parameter || self.zones.contains(name);
+        let nearer = is_earlier_parameter || self.zones.contains(name);
         let own = |is_property: bool| {
             !is_parameter && self.visible.iter().any(|binder| binder.name == name && binder.is_property == is_property)
         };
-        let own = Own { local: own(false), property: own(true), other };
+        let own = Own { local: own(false), property: own(true), nearer };
         self.scenes.reads.push(Read { body, name: name.to_owned(), line, place, own });
     }
 
@@ -572,7 +572,7 @@ impl Reader<'_> {
             }
             "import" if !property => self.import(statement),
             "scene" | "uses" | "part" if !property => {}
-            "let" | "prop" | "fact" if !property => self.declaration(statement),
+            "let" | "prop" | "pose" | "fact" if !property => self.declaration(statement),
             "text" if is_mark(statement.get(2), "=") => self.declaration(statement),
             "include" if written(statement.get(1)).is_some() => {
                 let path = written(statement.get(1)).unwrap_or_default().to_owned();

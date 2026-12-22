@@ -406,9 +406,9 @@ while the scene has a `n` too. The caller is a component, or a `repeat` of the s
 
 From pleamar 0.9.0-exp.13, a name read in a component is looked up, the first place that has it answering:
 1. its parameters, its `let`s and the variables of its `repeat`s and `for`s;
-2. its `prop`s, `fact`s, texts and zones;
+2. its `prop`s, `pose`s, `fact`s, texts and zones;
 3. what its library declares, and what that library imports;
-4. only if the library is not `strict`: the callers, in this same order (their library included), then the scene.
+4. only if the library is not `strict`: the callers, in this same order (the facts of their library included), then the scene.
 
 So:
 - what the component declares below the read is not there yet, except for `size:`, read after the body;

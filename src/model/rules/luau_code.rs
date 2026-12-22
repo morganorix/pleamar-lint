@@ -153,7 +153,7 @@ impl<'text> LuauCode<'text> {
         let is_given = given.is_some_and(|function| {
             self.text(function + 1) == "(" && matches!(self.text(function), "insert" | "remove" | "clear" | "move")
         });
-        is_filled || is_given
+        is_filled || is_given && self.text(index + 1) != "."
     }
 
     /// The name given at `index`: a text, or a constant of the file.
@@ -214,7 +214,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The position after the target that starts at `start`.
-    fn target_end(&self, start: usize) -> Option<usize> {
+    pub(super) fn target_end(&self, start: usize) -> Option<usize> {
         if !is_name(self.text(start)) {
             return None;
         }

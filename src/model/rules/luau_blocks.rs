@@ -16,6 +16,10 @@ pub(super) enum Origin {
     Value(usize),
     /// The second name of `for _, name in list`: the words of the list.
     Element(usize, usize),
+    /// The first name of `for name in list`: the words of the list.
+    Key(usize, usize),
+    /// The name of `for name = 1, 8`: the words of the two bounds.
+    Count(usize, usize),
     /// A parameter of a function, by its number in the file.
     Parameter { function: usize, position: usize },
     /// Anything else.
@@ -42,7 +46,8 @@ pub(super) struct Function<'text> {
     pub is_local: bool,
     /// Whether it is written `Class:name`, without its `self`.
     pub is_method: bool,
-    end: usize,
+    /// The position of its last word, its `end`.
+    pub end: usize,
 }
 
 /// A block, or an `if` that waits for its `then` or its `else`.
@@ -83,10 +88,12 @@ impl<'text> Blocks<'text> {
                 "local" => {
                     let mut names = Vec::new();
                     code.bound_list(index + 1, &mut names);
-                    // The first value of a single name without a type; the others are not followed.
-                    let is_simple = names.len() == 1 && code.text(index + 2) == "=";
-                    let origin = if is_simple { Origin::Value(index + 3) } else { Origin::Other };
-                    for name in names {
+                    // The first value of names without a type; the others are not followed.
+                    let equals = index + 2 * names.len();
+                    let is_simple = !names.is_empty() && code.text(equals) == "=";
+                    for (rank, name) in names.into_iter().enumerate() {
+                        let is_first = is_simple && rank == 0;
+                        let origin = if is_first { Origin::Value(equals + 1) } else { Origin::Other };
                         self.bind(&mut open, name, index, origin)?;
                     }
                 }
@@ -149,10 +156,13 @@ impl<'text> Blocks<'text> {
     fn bind_loop(&mut self, code: &LuauCode<'text>, start: usize, index: usize, open: &mut [Open]) -> Option<()> {
         let mut names = Vec::new();
         code.bound_list(start + 1, &mut names);
-        let list = (start..index).find(|&word| code.text(word) == "in").map(|word| (word + 1, index));
+        let after = |mark: &str| (start..index).find(|&word| code.text(word) == mark).map(|word| word + 1);
+        let (list, bounds) = (after("in"), after("="));
         for (rank, name) in names.into_iter().enumerate() {
-            let origin = match list {
-                Some((from, to)) if rank == 1 => Origin::Element(from, to),
+            let origin = match (rank, list, bounds) {
+                (0, Some(from), _) => Origin::Key(from, index),
+                (1, Some(from), _) => Origin::Element(from, index),
+                (0, None, Some(from)) => Origin::Count(from, index),
                 _ => Origin::Other,
             };
             self.bind(open, name, index, origin)?;
@@ -209,7 +219,11 @@ impl<'text> Blocks<'text> {
 
     /// The binding of the name read at `index`.
     fn binding(&self, code: &LuauCode<'text>, index: usize) -> Option<&Binding<'text>> {
-        let name = code.text(index);
+        self.binding_of(code.text(index), index)
+    }
+
+    /// The binding of `name` where the word at `index` is.
+    fn binding_of(&self, name: &str, index: usize) -> Option<&Binding<'text>> {
         // They are read in the order of the file: the last one hides the others.
         self.bindings.iter().rfind(|one| one.name == name && one.from < index && index < one.to)
     }
@@ -225,7 +239,12 @@ impl<'text> Blocks<'text> {
 
     /// What the name at `index` is bound to; nothing when it is bound elsewhere or written again.
     pub(super) fn origin(&self, code: &LuauCode<'text>, index: usize) -> Option<Origin> {
-        let binding = self.binding(code, index)?;
+        self.origin_of(code, code.text(index), index)
+    }
+
+    /// The same for `name`, read inside the text at `index`.
+    pub(super) fn origin_of(&self, code: &LuauCode<'text>, name: &str, index: usize) -> Option<Origin> {
+        let binding = self.binding_of(name, index)?;
         // The key of a table looks like a write: the name is then left unknown, which is only a doubt more.
         let is_again = |index: usize| code.before(index) != "local" && code.is_written(index, index + 1);
         let is_kept = !self.uses(code, binding).any(is_again);

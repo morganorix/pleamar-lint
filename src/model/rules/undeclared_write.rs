@@ -15,7 +15,7 @@ use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::function_names;
 use crate::model::rules::luau_code::{Written, luau_codes};
-use crate::model::rules::luau_origins::{Place, Project};
+use crate::model::rules::luau_project::{Place, Project};
 use crate::model::rules::scene_names::{Declaration, SceneNames, UnreadNames};
 use serde::Deserialize;
 use std::collections::BTreeSet;

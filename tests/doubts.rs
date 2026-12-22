@@ -443,7 +443,9 @@ fn a_field_that_may_hold_something_else_is_not_a_constant() {
 
 /// The doubts then the faults of `undeclared-write` for `files`, where `good` and `fine` are declared.
 fn written(files: &[(&str, &str)]) -> (Found, Found) {
-    let mut all = vec![("a.plm", "fact good = 1\nfact fine = 1\nfact goodRed = 1\nfact fineRed = 1\n")];
+    let scene = "fact good = 1\nfact fine = 1\nfact goodRed = 1\nfact fineRed = 1\nfact isGoodOn = 1\n\
+                 fact step0 = 1\nfact step1 = 1\nfact step2 = 1\n";
+    let mut all = vec![("a.plm", scene)];
     all.extend(files);
     judged("undeclared-write", "options = { setters = [\"setFact\", \"choose\"] }", &all)
 }
@@ -556,6 +558,143 @@ fn a_setter_that_calls_another_is_judged_on_its_calls_only() {
     let logic = "function F:choose(list, names)\n self:setFact(list, names)\nend\nself:choose(\"typo\", 1)\n";
     let (doubts, faults) = written(&[("p.luau", logic)]);
     assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 4)]), "{doubts:?} {faults:?}");
+}
+
+/// Each of `logics` leaves one doubt, on the line of its write, and no fault.
+fn stays_a_doubt(logics: &[&str]) {
+    for logic in logics {
+        let (doubts, faults) = written(&[("p.luau", logic)]);
+        assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 1)], 0), "{logic}: {doubts:?} {faults:?}");
+        assert!(doubts[0].2.contains("built at run time"), "{logic}: {doubts:?}");
+    }
+}
+
+#[test]
+fn the_ranks_and_the_keys_of_a_loop_are_counted() {
+    let known = [
+        "local LIST = { \"a\", \"b\", \"c\" } for index, one in LIST do self:setFact(\"step\" .. (index - 1), one) end\n",
+        "for index, one in ipairs({ \"a\", \"b\" }) do self:setFact(`step{index}`, one) end\n",
+        "for index = 0, 2 do self:setFact(\"step\" .. index, 1) end\n",
+        "local P = {} P.MOST = 2 for index = 1, P.MOST do self:setFact(`step{index}`, 1) end\n",
+        "for name, one in { good = 1, fine = n } do self:setFact(name, one) end\n",
+        "for name in { good = 1, [\"fine\"] = n } do self:setFact(`{name}Red`, 1) end\n",
+    ];
+    for logic in known {
+        assert_eq!(written(&[("p.luau", logic)]), (Vec::new(), Vec::new()), "{logic}");
+    }
+    let (doubts, faults) = written(&[("p.luau", "for index = 1, 3 do self:setFact(`step{index}`, 1) end\n")]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 1)], 0), "{doubts:?}");
+    assert!(doubts[0].2.contains("`step3`"), "{doubts:?}");
+    stays_a_doubt(&[
+        "for index, one in { 1, f() } do self:setFact(`step{index}`, one) end\n",
+        "for index, one in { 1, ... } do self:setFact(`step{index}`, one) end\n",
+        "for index, one in { 1, [n] = 2 } do self:setFact(`step{index}`, one) end\n",
+        "for index = 1, n do self:setFact(`step{index}`, 1) end\n",
+        "for index = 1, 2, 1 do self:setFact(`step{index}`, 1) end\n",
+        "for index = 1, 100000 do self:setFact(`step{index}`, 1) end\n",
+        "for index = 1, 2 do self:setFact(`step{index + 1}`, 1) end\n",
+        "for index = 1, 2 do self:setFact(index, 1) end\n",
+    ]);
+}
+
+#[test]
+fn a_table_is_followed_through_a_local_and_a_parameter() {
+    // The field is a common one: other files hold it and write it, which does not count here.
+    let other = "local x = { fact = n }\nx.fact = n\n";
+    // A field read just before a key is not written.
+    let read = "\nlocal y = { a = if n then 1 else x.fact, b = 1 }\n";
+    let page = "local P = {}\nP.PAGES = {\n a = { fact = \"good\" },\n b = { fact = \"fine\" },\n}\n\
+                local PAGES = P.PAGES\nfunction P.fill(page)\n local one, tr = PAGES[page], f()\n self:setFact(one.fact, 1)\nend\n";
+    let pair = "local ALL = table.freeze({\n a = table.freeze({ fact = \"good\" }),\n b = table.freeze({ fact = \"fine\" }),\n})\n\
+                function P:show() for key, pair in ALL do self:_show(key, pair) end end\n\
+                function P:_show(key, pair) self:setFact(pair.fact, key) end\n";
+    for (logic, line) in [(format!("{page}{read}"), 4), (format!("{pair}{read}"), 3)] {
+        let logic = logic.as_str();
+        assert_eq!(written(&[("p.luau", logic), ("t.luau", other)]), (Vec::new(), Vec::new()), "{logic}");
+        let wrong = logic.replace("fine", "typo");
+        let (doubts, faults) = written(&[("p.luau", &wrong), ("t.luau", other)]);
+        assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", line)]), "{doubts:?} {faults:?}");
+        // The file itself writes the field: what the table holds is no longer known.
+        let changed = format!("{logic}function P:c(one) one.fact = n end\n");
+        let (doubts, faults) = written(&[("p.luau", &changed), ("t.luau", other)]);
+        assert_eq!((doubts.len(), faults.len()), (1, 0), "{doubts:?} {faults:?}");
+    }
+}
+
+/// A class whose `init` keeps in `self` what its subclasses give.
+const KEEPER: &str = "local Base = Root:extend(\"Base\")\nfunction Base:init(host, prefix: string, saved: string?)\n \
+                      Root.init(self, host)\n self._saved = saved or prefix .. \"Red\"\n \
+                      self._title = string.upper(string.sub(prefix, 1, 1)) .. string.sub(prefix, 2)\n \
+                      self._shown = nil\nend\nfunction Base:show(name) table.clear(self._open) self._shown = { list = 1, fact = name } end\n\
+                      function Base:write()\n local isOn = \"is\" .. self._title .. \"On\"\n self:setFact(isOn, 1)\n \
+                      self:setFact(self._saved, 1)\n local shown = self._shown\n self:setFact(shown.fact, 1)\nend\n";
+
+#[test]
+fn a_field_of_self_is_what_the_subclasses_give() {
+    let root = "local Root = {}\nfunction Root:new(...) object:init(...) end\n";
+    let first = "function A:init(host) Base.init(self, host, \"good\") self:show(\"fine\") end\n";
+    assert_eq!(written(&[("r.luau", root), ("b.luau", KEEPER), ("a.luau", first)]), (Vec::new(), Vec::new()));
+    // Each call is followed by itself: `fine` gives its own model, and nothing writes `fineRed`.
+    let scene = [("b.luau", KEEPER), ("a.luau", first)];
+    let second = "function C:init(host)\n Base.init(self, host, \"other\", \"fine\")\nend\n";
+    let (doubts, faults) = written(&[scene[0], scene[1], ("c.luau", second)]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("c.luau", 2)], 0), "{doubts:?} {faults:?}");
+    assert!(doubts[0].2.contains("`isOtherOn`"), "{doubts:?}");
+    // The class itself is built somewhere, with values that nothing says.
+    let built = "local one = Base:new(n, n)\n";
+    let (doubts, _) = written(&[("r.luau", root), scene[0], scene[1], ("d.luau", built)]);
+    assert_eq!(places(&doubts), vec![("b.luau", 11), ("b.luau", 12)], "{doubts:?}");
+    // One value that cannot be read, in any file, leaves the three writes unknown.
+    let unread = "function C:init(host) Base.init(self, host, n, n) self:show(n) end\n";
+    let (doubts, faults) = written(&[scene[0], scene[1], ("c.luau", unread)]);
+    assert_eq!(
+        (places(&doubts), faults.len()),
+        (vec![("b.luau", 11), ("b.luau", 12), ("b.luau", 14)], 0),
+        "{doubts:?}"
+    );
+    stays_a_doubt(&[
+        "function P:a() self:setFact(self._a, 1) end self._a = \"good\" x._a = n\n",
+        "function P:a() self:setFact(self._a, 1) end self._a, self._b = \"good\", 1\n",
+        "function P:a() self:setFact(self._a, 1) end self._a = nil\n",
+        "function P:a() self:setFact(self._a, 1) end self._a = \"good\" self[n] = n\n",
+        "function P:_a() self:setFact(self._a, 1) end self._a = \"good\"\n",
+        "function P:a() self:setFact(self._a, 1) end self._a = if n then \"good\" else n\n",
+        "function P:a() self:setFact(self._a, 1) end local x = { _a = n } self._a = \"good\"\n",
+        "function P:a() self:setFact(self._a.fact, 1) end self._a = { fact = \"good\" } self._a[n] = n\n",
+    ]);
+}
+
+#[test]
+fn a_function_given_as_an_option_is_judged_on_its_calls() {
+    let logic = "local a = New(self, { mark = function(name, isOk) self:_mark(name, isOk) end })\n\
+                 function P:_mark(name, isOk) self:setFact(name, isOk) end\nself:_mark(\"good\", 1)\n";
+    // A method of the same name, and a field that holds a value, are not that function.
+    let method = ("q.luau", "function Q:mark(rows) return rows end\n");
+    let use_of_it = ("l.luau", "rows = self.list:mark(rows)\n");
+    let value = ("s.luau", "local stroke = { mark = tool == 1 }\nlocal is = stroke.mark\n");
+    let call = "function R:done(mark) self.options.mark(mark, false) end\nself:done(\"fine\")\n";
+    let others = [("p.luau", logic), method, use_of_it, value];
+    assert_eq!(written(&[&others[..], &[("r.luau", call)]].concat()), (Vec::new(), Vec::new()));
+    let wrong = call.replace("fine", "typo");
+    let (doubts, faults) = written(&[&others[..], &[("r.luau", &wrong)]].concat());
+    assert_eq!((places(&doubts), faults.len()), (vec![("r.luau", 2)], 0), "{doubts:?} {faults:?}");
+    let (doubts, faults) = written(&[("p.luau", logic), ("r.luau", "local send = self.options.mark\nsend(n)\n")]);
+    assert_eq!((places(&doubts), faults.len()), (vec![("p.luau", 2)], 0), "{doubts:?} {faults:?}");
+}
+
+#[test]
+fn names_that_go_together_are_not_mixed() {
+    let known = [
+        "function P:put(a, b) self:setFact(a .. b, 1) end self:put(\"good\", \"Red\") self:put(\"ste\", \"p0\")\n",
+        "for _, row in { { a = \"good\", b = \"Red\" }, { a = \"ste\", b = \"p0\" } } do self:setFact(row.a .. row.b, 1) end\n",
+    ];
+    for logic in known {
+        assert_eq!(written(&[("p.luau", logic)]), (Vec::new(), Vec::new()), "{logic}");
+    }
+    stays_a_doubt(&[
+        "function P:put(row) self:setFact(row.a .. row.b, 1) end local x = { { a = \"good\", b = \"Red\" }, { a = \"ste\", b = \"p0\" } }\n",
+        "function P:put(a) local b = a self:setFact(b .. a, 1) end self:put(\"good\") self:put(\"fine\")\n",
+    ]);
 }
 
 const GONE: &str = "fact b = 1\ninclude \"sub/gone.plm\"\n";

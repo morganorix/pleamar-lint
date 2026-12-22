@@ -534,12 +534,20 @@ name of a scene is accepted. A name made in a `repeat` (`fact ws.$i.there`) stan
 **Followed names.** When the write does not say the name, the rule looks for all the names it may give:
 - `for _, name in LIST`, `P.ROWS[n].fact`: the elements of a table written in the file, or once as `Class.NAME = { … }`;
 - `channel.fact`: the field `fact` of the tables of the project that have all the fields read from `channel`;
-- a parameter (`function P:flip(key) self:setFact(key, …)`): what each call gives; for a function of `setters`, its calls
-  are already judged.
+- a parameter (`function P:flip(key) self:setFact(key, …)`): what each call gives, the calls of a function held by a
+  field (`{ mark = function(name) … end }`) included; for a function of `setters`, its calls are already judged;
+- `for index, one in LIST`, `for index = 1, P.MOST`: the ranks, the keys or the numbers, `index - 1` too;
+- `self._name`: all that the project writes in a field of that name, `nil` left out; `a or b` gives `b` when `a` may be
+  absent; `string.upper`, `string.lower` and `string.sub` with written bounds are computed.
+
+A name made of several parts is followed one call, or one turn of the loop, at a time: `init(self, "vpn", "vpns")` and
+`init(self, "wifi")` never give `vpnSaved`.
 
 When all are known, each is judged where the logic holds it: silent if declared, a fault if not (a doubt in the cases
 above). One value that cannot be read, a table changed later (`T[n] = …`, `table.insert`), a field also written as
-`x.fact = …`, a function used without being called: the write stays a doubt.
+`x.fact = …`, a function used without being called, `self[…] = …` in the file that reads the field: the write stays a
+doubt. A name found through `self`, or joined, is never a fault: at worst a doubt. Another file that writes
+`self[name] = …` is not seen.
 
 The rule is silent when:
 - the file defines `text`, `fact` or `model` itself (local, parameter, loop variable): none of its `text.x` count;

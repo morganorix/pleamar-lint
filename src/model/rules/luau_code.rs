@@ -4,6 +4,7 @@
 use crate::core::luau::{Piece, pieces};
 use crate::core::path::extension;
 use crate::model::rule::Source;
+use crate::model::rules::luau_blocks::Blocks;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -94,6 +95,8 @@ pub(super) enum Written<'text> {
 pub(super) struct LuauCode<'text> {
     source: &'text str,
     words: Vec<Word<'text>>,
+    /// Where each function starts and ends.
+    bodies: Vec<(usize, usize)>,
     /// How many times each name is bound or written.
     bindings: BTreeMap<&'text str, usize>,
     /// The names that are a `local` text, never written again.
@@ -113,10 +116,12 @@ impl<'text> LuauCode<'text> {
         let mut code = Self {
             source: text,
             words: words(text),
+            bodies: Vec::new(),
             bindings: BTreeMap::new(),
             constants: BTreeMap::new(),
             fields: BTreeMap::new(),
         };
+        code.bodies = Blocks::read(&code).functions.iter().map(|function| (function.word, function.end)).collect();
         code.bind();
         code.bind_fields();
         code
@@ -214,7 +219,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The position after the target that starts at `start`.
-    pub(super) fn target_end(&self, start: usize) -> Option<usize> {
+    fn target_end(&self, start: usize) -> Option<usize> {
         if !is_name(self.text(start)) {
             return None;
         }
@@ -233,6 +238,24 @@ impl<'text> LuauCode<'text> {
         }
     }
 
+    /// Whether the word at `index` is directly in a table, where `a, b = 1` is a value and a key: in
+    /// `{ f = function() … end }`, the words of the function are not.
+    fn is_in_table(&self, index: usize) -> bool {
+        let mut depth = 0_usize;
+        let open = (0..index).rfind(|&position| {
+            match self.text(position) {
+                "}" | ")" | "]" => depth += 1,
+                "{" | "(" | "[" if depth == 0 => return true,
+                "{" | "(" | "[" => depth -= 1,
+                _ => {}
+            }
+            false
+        });
+        open.is_some_and(|open| {
+            self.text(open) == "{" && !self.bodies.iter().any(|&(from, to)| open < from && from < index && index < to)
+        })
+    }
+
     /// Whether the target from `start` to `end` is written: alone, or among the targets of one
     /// assignment, which a list of a call or of a table is not.
     pub(super) fn is_written(&self, start: usize, end: usize) -> bool {
@@ -240,6 +263,9 @@ impl<'text> LuauCode<'text> {
         while self.text(after) == "," {
             let Some(next) = self.target_end(after + 1) else { return false };
             after = next;
+        }
+        if after > end && self.is_in_table(start) {
+            return false;
         }
         if !ASSIGNING.contains(&self.text(after)) {
             return false;

@@ -840,3 +840,30 @@ fn the_matching_names_of_a_repeat_fit_the_known_end_too() {
     assert_eq!(faults, [], "{faults:?}");
     assert!(doubts[0].2.contains("`ws.$i.there`") && !doubts[0].2.contains("busy"), "{doubts:?}");
 }
+
+#[test]
+fn a_value_read_before_a_key_of_a_table_is_not_written() {
+    let read = [
+        "if x then y else text.gone",
+        "n and text.gone",
+        "n .. text.gone",
+        "not text.gone",
+        "n + text.gone, b.c",
+        "function() end, c = n or text.gone",
+    ];
+    for value in read {
+        let logic = format!("local a = {{ a = {value}, b = 1 }}\n");
+        assert_eq!(written(&[("p.luau", &logic)]), (Vec::new(), Vec::new()), "{logic}");
+    }
+    let kept = [
+        "if x then text.gone, y = 1, 2 end\n",
+        "if x then y = 1 else text.gone, y = 1, 2 end\n",
+        "y, text.gone = 1, 2\n",
+        "local a = { a = function() if x then y = 1 else text.gone, y = 1, 2 end end, b = 1 }\n",
+        "local a = { b = function() text.gone, y = 1, 2 end }\n",
+    ];
+    for logic in kept {
+        let (doubts, faults) = written(&[("p.luau", logic)]);
+        assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 1)]), "{logic}: {doubts:?} {faults:?}");
+    }
+}

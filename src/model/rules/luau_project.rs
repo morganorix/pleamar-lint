@@ -230,21 +230,8 @@ impl<'code, 'text> Project<'code, 'text> {
         (1..count).filter_map(move |index| {
             let code = code.filter(|code| code.text(index) == name && code.before(index) == ".")?;
             let start = code.target_start(index + 1)?;
-            let is_written = code.is_written(start, index + 1) && !self.is_before_key(file, index + 1);
-            (is_written || code.is_changed(index)).then_some((start, index + 1))
+            (code.is_written(start, index + 1) || code.is_changed(index)).then_some((start, index + 1))
         })
-    }
-
-    /// Whether the `=` after the list of names at `end` gives its value to the key of a table:
-    /// `{ a = if b then c else d.e, f = 1 }`.
-    fn is_before_key(&self, file: usize, end: usize) -> bool {
-        let mut after = end;
-        while self.text(file, after) == "," {
-            let next = self.codes.get(file).and_then(|code| code.target_end(after + 1));
-            let Some(next) = next else { return false };
-            after = next;
-        }
-        after > end && self.is_key(file, after - 1)
     }
 
     /// Whether one of `files` writes the field `name` of an object, or changes the table it holds.

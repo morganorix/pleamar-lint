@@ -44,13 +44,14 @@ fn unused_name_in_report_mode_is_listed_by_the_plan_only() {
 #[test]
 fn unused_name_partial_check_reads_all_the_files() {
     let project = project("partial", RULE);
-    project.git(&["checkout", "--quiet", "-b", "topic"]);
-    // The only citation of `gap` is in a file that did not change.
+    // The only citation of `gap` is on `main`, in a file that the branch does not change.
     project.write("b.plm", "box { w: gap }\n");
     project.commit();
+    project.git(&["checkout", "--quiet", "-b", "topic"]);
     project.write("a.plm", "let gap = 8\nlet used = 2\nlet dead = 1\nbox { w: used }\n");
     let (code, shown) = project.run(&["--scope"]);
     assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("a.plm") && !shown.contains("b.plm"), "{shown}");
     let (code, shown) = project.run(&[]);
     assert_eq!(code, 1, "{shown}");
     assert!(shown.contains("a.plm:3: unused-name"), "{shown}");

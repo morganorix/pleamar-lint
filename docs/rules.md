@@ -712,7 +712,8 @@ each other. What the engine reads or sends by itself (`screens.count`, `pointer.
 
 **Doubts** (to verify, never a fault):
 - the logic builds a name whose known part may give this one (`"w" .. n`, `` `w{n}` ``, `"w%d"`): for `fact` and
-  `event` only, the logic cannot reach the others;
+  `event` only, the logic cannot reach the others. Texts, constants of the file and `Class.NAME` are known; a
+  `fact[a .. b]` with nothing known may be any fact;
 - a file cited by `import`, `include`, `uses` or `mount` is not among the files of the rule and may use the name
   (not the libraries of the engine, `pleamar:ui`);
 - the declaration is in a `library` that no file of the rule imports or mounts: another project may; one doubt per

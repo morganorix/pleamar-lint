@@ -1493,6 +1493,7 @@ fn unused_name_cited_in_a_scene_is_silent() {
         ("fact mode: low | high = low", "box { show: mode.high == 1 }"),
         ("let tw[4]", "repeat i in 0..4 { box { w: tw[i] } }"),
         ("fact open.$i = false", "box { show: open.0 }"),
+        ("fact open.0 = false", "repeat i in 0..2 { box { show: open.$i } }"),
         ("let w3 = 1", "repeat i in 0..4 { box { w: w$i } }"),
     ] {
         assert_eq!(unused_lines(&format!("{declaration}\n{citation}\n"), ""), silent(), "{declaration} {citation}");
@@ -1506,6 +1507,8 @@ fn unused_name_cited_through_a_surname_or_a_library_is_silent() {
     assert_eq!(unused(&[("a.plm", scene), ("menu.plm", library)]), (places(&[]), places(&[])));
     // A field of another thing is not the name.
     assert_eq!(unused_lines("let x = 1\nprop orb.x = 2\nbox { w: orb.x }\n", ""), (vec![1], vec![]));
+    // Nor is the bare counter of a `repeat`, which could be any name.
+    assert_eq!(unused_lines("let x = 1\nrepeat i in 0..2 { Row($i) }\n", ""), (vec![1], vec![]));
     // Nor is the key of a property.
     assert_eq!(unused_lines("let size = 1\nbox { size: 4 }\n", ""), (vec![1], vec![]));
 }
@@ -1543,6 +1546,18 @@ fn unused_name_that_the_logic_may_build_is_a_doubt() {
     ] {
         assert_eq!(unused_lines("fact w3 = 0\n", logic), (vec![], vec![1]), "{logic}");
     }
+    // A part held by a constant, a field of a class, or nothing known at all.
+    for logic in [
+        "local P = \"w\"\nfact[P .. n] = 1",
+        "local END = \"3\"\nfact[n .. END] = 1",
+        "local Keys = {}\nKeys.ROW = \"w\"\nfact[Keys.ROW .. n] = 1",
+        "local Keys = {}\nKeys.END = \"3\"\nfact[n .. Keys.END] = 1",
+        "fact[a .. b] = 1",
+        "fact[`{a}{b}`] = 1",
+    ] {
+        assert_eq!(unused_lines("fact w3 = 0\n", logic), (vec![], vec![1]), "{logic}");
+    }
+    assert_eq!(unused_lines("fact w3 = 0\n", "local P = \"z\"\nfact[P .. n] = 1\nx = a .. b\n"), (vec![1], vec![]));
     assert_eq!(unused_lines("fact w3 = 0\n", "fact[\"z\" .. n] = 1\nprint(\"is \" .. n)\n"), (vec![1], vec![]));
     // The logic cannot reach a `let`.
     assert_eq!(unused_lines("let w3 = 0\n", "fact[\"w\" .. n] = 1"), (vec![1], vec![]));

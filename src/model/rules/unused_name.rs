@@ -9,12 +9,14 @@
 //! Options: `kinds` (`let`, `fact`, `component` and `event` by default).
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, is_mark, name_of, tokens};
+use crate::core::plm::{Kind, Token, is_mark, name_of};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::luau_code::luau_codes;
-use crate::model::rules::scene_names::{HOLE, SceneNames, can_make, is_engine_event, is_engine_fact, starts_statement};
+use crate::model::rules::scene_names::{
+    HOLE, SceneNames, can_make, is_engine_event, is_engine_fact, scene_tokens, starts_statement,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -156,6 +158,10 @@ impl Declared {
         for start in starts {
             for end in start + 1..=parts.len() {
                 let candidate = parts.get(start..end).unwrap_or_default().join(".");
+                if candidate.starts_with(HOLE) && !candidate.contains('.') {
+                    // The bare counter of a `repeat` could be any name: it tells nothing.
+                    continue;
+                }
                 let matching: Vec<&String> = if candidate.contains(HOLE) {
                     self.names.iter().filter(|name| can_make(&candidate, name)).collect()
                 } else {
@@ -267,11 +273,7 @@ impl Rule for UnusedName {
             .iter()
             .enumerate()
             .filter(|(_, source)| extension(source.path) == Some("plm"))
-            .map(|(number, source)| Scene {
-                number,
-                tokens: tokens(&source.text.replace('$', &HOLE.to_string())),
-                library: None,
-            })
+            .map(|(number, source)| Scene { number, tokens: scene_tokens(source.text), library: None })
             .collect();
         let declared = Declared::read(&mut scenes);
         let cited = declared.cited(&scenes);

@@ -46,6 +46,17 @@ pub(super) fn content(text: &str) -> Option<&str> {
     rest.strip_suffix(']')?.trim_end_matches('=').strip_suffix(']')
 }
 
+/// What is between the backquotes of `text`.
+fn backquoted(text: &str) -> Option<&str> {
+    text.strip_prefix('`').and_then(|rest| rest.strip_suffix('`'))
+}
+
+/// What is known before and after the holes of `text`, between backquotes.
+fn known_ends(text: &str) -> Option<(&str, &str)> {
+    let inside = backquoted(text)?;
+    Some((inside.split_once('{')?.0, inside.rsplit_once('}')?.1))
+}
+
 /// Adds the words of `code`, which starts on `line` at `start` in the file, to `found`.
 fn read_code<'text>(code: &'text str, mut start: usize, line: &mut usize, found: &mut Vec<Word<'text>>) {
     for part in code.split_inclusive('\n') {
@@ -466,7 +477,7 @@ impl<'text> LuauCode<'text> {
         let parts = self.joined_parts(from, to);
         // A text between backquotes without a hole is a plain name.
         if to == from + 1
-            && let Some(inside) = self.text(from).strip_prefix('`').and_then(|rest| rest.strip_suffix('`'))
+            && let Some(inside) = backquoted(self.text(from))
             && !inside.contains('{')
         {
             return Written::Name(inside);
@@ -479,13 +490,10 @@ impl<'text> LuauCode<'text> {
             if after != first + 1 {
                 return (None, "", "");
             }
-            let Some(inside) = self.text(first).strip_prefix('`').and_then(|rest| rest.strip_suffix('`')) else {
-                return (None, "", "");
-            };
-            match (inside.split_once('{'), inside.rsplit_once('}')) {
-                (Some((head, _)), Some((_, tail))) => (None, head, tail),
-                _ => (Some(inside), "", ""),
+            if let Some((head, tail)) = known_ends(self.text(first)) {
+                return (None, head, tail);
             }
+            (backquoted(self.text(first)), "", "")
         };
         let mut start = String::new();
         let mut whole = 0;
@@ -515,33 +523,55 @@ impl<'text> LuauCode<'text> {
 
     /// What is known of the names the code builds at run time, as `(start, end)`: texts joined by
     /// `..`, texts between backquotes with holes and format texts. A part that no name can hold
-    /// (a space, a `/`) tells that no name is built there.
+    /// (a space, a `/`) tells that no name is built there. Nothing known at all is kept in `fact[…]` only.
     pub(super) fn built_parts(&self) -> Vec<(&'text str, &'text str)> {
         let mut found = Vec::new();
         for (index, word) in self.words.iter().enumerate() {
-            let text = word.text;
-            if let Some(inside) = text.strip_prefix('`').and_then(|rest| rest.strip_suffix('`')) {
-                if let (Some((head, _)), Some((_, tail))) = (inside.split_once('{'), inside.rsplit_once('}')) {
-                    found.push((head, tail));
-                }
-            } else if let Some((head, tail)) = content(text).and_then(|inside| inside.split_once('%')) {
+            if let Some(ends) = known_ends(word.text) {
+                found.push((index, ends));
+            } else if let Some((head, tail)) = content(word.text).and_then(|inside| inside.split_once('%')) {
                 let tail = tail.rsplit('%').next().unwrap_or(tail);
                 let spec = tail.find(|letter: char| letter.is_ascii_alphabetic());
-                found.push((head, spec.and_then(|at| tail.get(at + 1..)).unwrap_or_default()));
+                found.push((index, (head, spec.and_then(|at| tail.get(at + 1..)).unwrap_or_default())));
             }
-            // The first `..` of a chain of single words.
-            if text == ".." && (index < 2 || self.text(index - 2) != "..") {
-                let mut last = index;
-                while self.text(last + 2) == ".." {
-                    last += 2;
+            if word.text != ".." {
+                continue;
+            }
+            let first = self.operand_start(index);
+            // The first `..` of a chain tells for all of it.
+            if self.before(first) != ".." {
+                let (mut last, mut after) = (index + 1, self.operand_end(index + 1));
+                while self.text(after) == ".." {
+                    (last, after) = (after + 1, self.operand_end(after + 1));
                 }
-                let start = content(self.before(index)).unwrap_or_default();
-                found.push((start, content(self.text(last + 1)).unwrap_or_default()));
+                let start = self.name_in(first, index).unwrap_or_default();
+                found.push((first, (start, self.name_in(last, after).unwrap_or_default())));
             }
         }
         let fits = |part: &str| part.chars().all(|letter| letter.is_ascii_alphanumeric() || "_.".contains(letter));
-        found.retain(|&(start, end)| !(start.is_empty() && end.is_empty()) && fits(start) && fits(end));
-        found
+        let is_fact = |first: usize| self.before(first) == "[" && first > 1 && self.text(first - 2) == "fact";
+        found.retain(|&(first, (start, end))| {
+            fits(start) && fits(end) && (is_fact(first) || !(start.is_empty() && end.is_empty()))
+        });
+        found.into_iter().map(|(_, ends)| ends).collect()
+    }
+
+    /// The position of the first word of `name` or `Class.NAME` that ends before `index`.
+    fn operand_start(&self, index: usize) -> usize {
+        let mut first = index.saturating_sub(1);
+        while first > 1 && self.before(first) == "." {
+            first -= 2;
+        }
+        first
+    }
+
+    /// The position after `name` or `Class.NAME` that starts at `first`.
+    fn operand_end(&self, first: usize) -> usize {
+        let mut after = first + 1;
+        while self.text(after) == "." {
+            after += 2;
+        }
+        after
     }
 
     /// Every word and text of the code, one by line, the words joined by dots kept as one.

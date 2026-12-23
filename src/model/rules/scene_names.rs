@@ -84,7 +84,7 @@ const ENGINE_EVENT_PREFIXES: &[&str] = &[
 ];
 
 /// Names the engine reads that only the rules judging declarations need.
-const ENGINE_READ: &[&str] = &["pointer.pressure", "pointer.kind", "locale"];
+const ENGINE_READ: &[&str] = &["pointer.pressure", "pointer.kind"];
 
 /// Whether the engine reads or sends the fact `name` without any file citing it.
 pub(super) fn is_engine_fact(name: &str) -> bool {
@@ -135,6 +135,11 @@ impl UnreadNames {
 
 /// Stands for the `$` of a name made by a `repeat`: a letter, so that the tokens keep the name whole.
 pub(super) const HOLE: char = 'ǂ';
+
+/// The tokens of the scene `text`, each `$` read as a `HOLE`.
+pub(super) fn scene_tokens(text: &str) -> Vec<Token> {
+    tokens(&text.replace('$', &HOLE.to_string()))
+}
 
 /// Whether `template`, such as `ws.$i.there`, can make `name`.
 pub(super) fn can_make(template: &str, name: &str) -> bool {
@@ -214,7 +219,7 @@ impl SceneNames {
                 continue;
             }
             scene.has_scene = true;
-            let found = tokens(&source.text.replace('$', &HOLE.to_string()));
+            let found = scene_tokens(source.text);
             let mut depth = 0_usize;
             for (position, token) in found.iter().enumerate() {
                 match token.kind {

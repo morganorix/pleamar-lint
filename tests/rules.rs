@@ -1762,6 +1762,8 @@ fn whitespace_beside_a_luau_long_text_is_still_found() {
     // inside the text (it is what `--fix` leaves and says).
     let text = "\tlocal a = [[x\ny]]\t\n--[[\n\tnote\n]]\nlocal b = [[z \n]]\n";
     assert_eq!(found("menu.luau", text), [(1, "whitespace"), (2, "whitespace"), (4, "whitespace"), (6, "whitespace")]);
+    // A tab that ends a line of the text, as with `tabs = true`.
+    assert_eq!(found("menu.luau", "return [[\n\ta\t\n]]\n"), [(2, "whitespace")]);
 }
 
 #[test]

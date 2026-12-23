@@ -37,7 +37,8 @@ Its text is [starter.toml](../src/model/starter.toml). Remove the rules whose fi
 - `luau-types` needs `pleamar`: in `PATH`, else `PLEAMAR=/path/to/pleamar`; in neither, ask the user where it is. Several scenes: one rule each,
   `[rules.types-bar]` with `kind = "luau-types"`. It asks when files are not in strict mode: ask the user before adding
   `--!strict` or a `.luaurc` ([rules.md](rules.md#luau-types)).
-- `shell-check`: leave out what is not `sh` or `bash` with `exclude` (Python, fish).
+- `shell-check`: leave out what is not `sh` or `bash` with `exclude` (Python, fish). It fails on the errors and warnings of ShellCheck;
+  `severity = "info"` adds its remarks, such as the unquoted variables: many are on purpose (a list cut into words).
 - Copied code: leave tests out with `exclude` (they repeat on purpose), and folders of independent examples.
 - Structure: when the folders show layers (`src/Core`, `src/Controller`...), read which one requires which
   (`git grep -n 'require(' -- '*.luau'`), then propose one rule per direction that must not exist, such as:

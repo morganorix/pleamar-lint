@@ -22,7 +22,8 @@ files = ["**/*.plm"]
 
 [rules.shell-check]
 files = ["**/*.sh"]               # add the scripts without the extension, such as "bin/*"
-options = { severity = "info" }   # `info` includes the unquoted variables (`rm -r $dir`)
+# What ShellCheck calls an error or a warning. Its remarks too, such as the unquoted variables (`rm -r $dir`):
+# options = { severity = "info" }
 
 # Faults `pleamar --check` lets through: an event listened to but never sent, a name written but not declared.
 # Give both rules all the `.plm` files of the project.
@@ -66,13 +67,13 @@ options = { max_depth = 3 }
 kind = "duplicate"
 report = true
 files = ["**/*.luau"]
-options = { pattern = '^(?:local|const) (?:function )?([A-Za-z_][A-Za-z0-9_]*)(?:\s*[(<]|\s*=\s*function\b)', comment = "--", message = "local function defined in several files: share it" }
+options = { pattern = '^(?:local|const) (?:function )?([A-Za-z_][A-Za-z0-9_]*)(?:\s*[(<]|\s*=\s*function\b)', comment = "--", message = "local function of the same name in several files: share it if it does the same" }
 
 [rules.duplicate-component]
 kind = "duplicate"
 report = true
 files = ["**/*.plm"]
-options = { pattern = '^\s*component ([\p{L}_][\p{L}\p{M}\p{N}_]*)', comment = "//", message = "component defined in several files: share it" }
+options = { pattern = '^\s*component ([\p{L}_][\p{L}\p{M}\p{N}_]*)', comment = "//", message = "component of the same name in several files: share it if it does the same" }
 
 [rules.copied-instruction]
 kind = "duplicate"

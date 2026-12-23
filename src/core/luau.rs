@@ -106,6 +106,12 @@ pub fn without_strings(text: &str) -> String {
     masked(text, |piece| matches!(piece, Piece::LongText | Piece::QuotedText))
 }
 
+/// `text` with its long texts (`[[...]]`) replaced by spaces; the rest stays, the comments too.
+#[must_use]
+pub fn without_long_text_values(text: &str) -> String {
+    masked(text, |piece| piece == Piece::LongText)
+}
+
 /// `text` with the pieces that `hides` accepts replaced by spaces. Lines keep their numbers.
 fn masked(text: &str, hides: impl Fn(Piece) -> bool) -> String {
     let mut code = String::with_capacity(text.len());

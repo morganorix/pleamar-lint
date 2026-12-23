@@ -9,10 +9,10 @@ In the skill folder:
 ```sh
 cargo --version                    # 1.88 or newer; missing: tell the user to install Rust (https://rustup.rs); do not install it unasked
 cargo build --release              # about a minute
-vendor/install.sh                  # luau-lsp and ShellCheck, checked by SHA-256; Linux x86_64 only
+vendor/install.sh                  # luau-lsp, luau-compile and ShellCheck, checked by SHA-256; Linux x86_64 and aarch64
 ```
 
-`vendor/install.sh` downloads two programs: say so before running it. The lint finds them there, without `PATH`. On another platform, put `luau-lsp` and
+`vendor/install.sh` downloads these programs (not luau-compile on aarch64: it says how to build it): say so before running it. The lint finds them there, without `PATH`. On another platform, put `luau-lsp` and
 `shellcheck` in `PATH`, or leave `shell-check` and `luau-types` out of the configuration.
 
 ## 2. The configuration (once per project)

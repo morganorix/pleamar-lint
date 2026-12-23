@@ -2,7 +2,8 @@
 //! project, in the folders above it, or as a configuration file of the user, is among the files that
 //! the cache declares it depends on. A lookup of a configuration file that is not there counts too.
 //! The tools run as the lint runs them, on a small project. Without `strace`, `pleamar` or a tool the
-//! test says so and passes its turn (`tests/verify.sh` requires `strace`).
+//! test says so and passes its turn (`tests/verify.sh` requires `strace`); with
+//! `PLEAMAR_LINT_REQUIRE_TOOLS` set, it fails.
 
 use pleamar_lint::model::rule::{Configurable, Source};
 use pleamar_lint::model::rules::luau_types::LuauTypes;
@@ -35,7 +36,6 @@ struct Run<'run> {
     definitions: Option<&'run str>,
 }
 
-/// Where a program is: the folder given by the variable, else the tools folder of the skill, else `PATH`.
 fn find(name: &str, variable: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(variable).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(path);
@@ -132,10 +132,16 @@ fn undeclared(
     failures.into_iter().collect()
 }
 
+/// The test passes its turn, unless the tools are required (the checks of GitHub): then it fails.
+fn skip(reason: &str) {
+    assert!(std::env::var_os("PLEAMAR_LINT_REQUIRE_TOOLS").is_none(), "declared_reads: {reason}");
+    eprintln!("declared_reads: {reason}: test skipped");
+}
+
 #[test]
 fn every_file_the_tools_read_is_declared_by_the_cache() {
     if Command::new("strace").arg("-V").output().is_err() {
-        eprintln!("declared_reads: `strace` not found: test skipped");
+        skip("`strace` not found");
         return;
     }
     let (Some(shellcheck), Some(luau_lsp), Some(pleamar)) = (
@@ -143,7 +149,7 @@ fn every_file_the_tools_read_is_declared_by_the_cache() {
         find("luau-lsp", "PLEAMAR_LINT_VENDOR"),
         find("pleamar", "PLEAMAR"),
     ) else {
-        eprintln!("declared_reads: `shellcheck`, `luau-lsp` or `pleamar` not found: test skipped");
+        skip("`shellcheck`, `luau-lsp` or `pleamar` not found");
         return;
     };
     let base = std::env::temp_dir().join(format!("pleamar-lint-declared-{}", std::process::id()));

@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are written here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - Unreleased
+
+First version: a linter for [pleamar](https://github.com/k4ditano/pleamar) projects, used as a
+[Claude Code](https://claude.com/claude-code) skill or on its own.
+
+### Added
+
+- Checks of scenes (`.plm`), logic (`.luau`) and shell scripts, one line per fault, by default only on what changed
+  since `main`.
+- Types of the Luau against the names of the scene (luau-lsp) and shell scripts (ShellCheck).
+- Likely mistakes, copied code, function length and nesting, comments, names, and the conventions of a project,
+  written in its configuration or as small Rust rules.
+- A starting configuration (`--init`), accepted faults (`--write-baseline`) and exceptions with a reason.
+- Correction of what can be proven (`--fix`) and renaming from a map (`--rename`).
+- Proofs that only names, only comments, or nothing the Luau does changed (`--same-names`, `--same-code`,
+  `--same-logic`).
+- Output as text, JSON or GitHub Actions annotations (`--format`).
+- Programs for Linux x86_64 and aarch64, and `vendor/install.sh` for the tools the checks run.

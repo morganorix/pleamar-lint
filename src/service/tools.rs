@@ -377,18 +377,23 @@ impl Drop for Compiler {
 
 /// The tool `name`: in the tools folder, else in `PATH`.
 fn find_tool(name: &str) -> Option<PathBuf> {
-    let folder = std::env::var_os(VENDOR_VARIABLE).map_or_else(
-        || {
-            let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor").join(platform)
-        },
-        PathBuf::from,
-    );
-    let own = folder.join(name);
-    if own.is_file() {
-        return Some(own);
-    }
-    in_path(name)
+    let folders = std::env::var_os(VENDOR_VARIABLE).map_or_else(vendor_folders, |folder| vec![PathBuf::from(folder)]);
+    folders.into_iter().map(|folder| folder.join(name)).find(|own| own.is_file()).or_else(|| in_path(name))
+}
+
+/// The `vendor/<platform>/` folders of the skill: next to where this program was built, and, for a
+/// program downloaded into the skill folder, next to where it runs.
+fn vendor_folders() -> Vec<PathBuf> {
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let running = std::env::current_exe().ok().and_then(|program| skill_folder(&program));
+    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    running.into_iter().chain([built]).map(|folder| folder.join("vendor").join(&platform)).collect()
+}
+
+/// The skill folder of a program that is at `<skill>/target/release/`; none for one placed elsewhere.
+fn skill_folder(program: &Path) -> Option<PathBuf> {
+    let release = program.parent().filter(|folder| folder.ends_with("target/release"))?;
+    release.ancestors().nth(2).map(Path::to_path_buf)
 }
 
 fn find_pleamar() -> Option<PathBuf> {
@@ -406,6 +411,13 @@ fn in_path(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_downloaded_program_finds_the_skill_folder_only_from_target_release() {
+        let found = skill_folder(Path::new("/skills/lint/target/release/pleamar-lint"));
+        assert_eq!(found, Some(PathBuf::from("/skills/lint")));
+        assert_eq!(skill_folder(Path::new("/home/someone/.local/bin/pleamar-lint")), None);
+    }
 
     #[test]
     fn parts_of_a_key_cannot_run_into_each_other() {

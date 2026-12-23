@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Fast, low-token linter for pleamar projects (Claude Code skill)"
 license = "MIT"
+repository = "https://github.com/morganorix/pleamar-lint"
+rust-version = "1.88"
 publish = false
 
 [lib]

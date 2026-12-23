@@ -1,0 +1,57 @@
+# Every check of tests/verify.sh, with the real tools: no test may pass its turn for lack of one.
+name: check
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  # The release workflow runs these same checks.
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_DENY_VERSION: 0.22.3
+  CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+  # pleamar publishes no program: it is built from this tag, which must still be this commit.
+  PLEAMAR_TAG: v0.9.0-exp.15
+  PLEAMAR_COMMIT: b178ecae8c7c85f7414c29649a843bbfae289a97
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install strace and the libraries pleamar is built with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y strace pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libpam0g-dev
+
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$name.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/.cargo/bin"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$HOME/.cargo/bin" --strip-components=1 "$name/cargo-deny"
+
+      - name: Install luau-lsp, luau-compile and ShellCheck
+        run: vendor/install.sh
+
+      - name: Build pleamar
+        run: |
+          git clone --depth 1 --branch "$PLEAMAR_TAG" https://github.com/k4ditano/pleamar "$RUNNER_TEMP/pleamar"
+          test "$(git -C "$RUNNER_TEMP/pleamar" rev-parse HEAD)" = "$PLEAMAR_COMMIT"
+          cargo build --release --locked --manifest-path "$RUNNER_TEMP/pleamar/Cargo.toml"
+          echo "PLEAMAR=$RUNNER_TEMP/pleamar/target/release/pleamar" >> "$GITHUB_ENV"
+
+      - name: Run every check
+        env:
+          # A test that lacks a tool fails instead of passing its turn.
+          PLEAMAR_LINT_REQUIRE_TOOLS: "1"
+        run: tests/verify.sh

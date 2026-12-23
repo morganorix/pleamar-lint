@@ -8,7 +8,8 @@ checks its work often without spending many tokens.
 
 ## Install
 
-Needs Linux, git, [Rust](https://rustup.rs) 1.88 or newer and `pleamar`.
+Needs Linux (x86_64 or aarch64), git and `pleamar`, then either [Rust](https://rustup.rs) 1.88 or newer to build the
+program, or a published program.
 
 ```sh
 git clone https://github.com/morganorix/pleamar-lint ~/.claude/skills/pleamar-lint
@@ -17,8 +18,30 @@ git clone https://github.com/morganorix/pleamar-lint ~/.claude/skills/pleamar-li
 Then, in your project, ask Claude: "set up pleamar-lint on this project". It builds the program, writes a starting
 configuration for your files and shows what it finds ([docs/start.md](docs/start.md)).
 
-The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a script for x86_64 only
-([vendor/README.md](vendor/README.md)); elsewhere, install them yourself.
+The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by `vendor/install.sh`, each checked by its
+SHA-256; on aarch64, luau-compile has to be built ([vendor/README.md](vendor/README.md)).
+
+### With a published program
+
+When a version is on the [releases page](https://github.com/morganorix/pleamar-lint/releases), its program can be used
+instead of building. It is static: it needs no particular version of the distribution. In the skill folder, with the
+tag of that version in place of `vX.Y.Z`:
+
+```sh
+tag=vX.Y.Z
+name=pleamar-lint-$tag-linux-$(uname -m)
+git checkout "$tag"
+download=$(mktemp -d)
+for file in "$name.tar.gz" "$name.tar.gz.sha256"; do
+    curl --fail --location --output "$download/$file" \
+        "https://github.com/morganorix/pleamar-lint/releases/download/$tag/$file"
+done
+(cd "$download" && sha256sum --check "$name.tar.gz.sha256") &&
+    mkdir -p target/release &&
+    tar -xzf "$download/$name.tar.gz" -C target/release --strip-components=1 "$name/pleamar-lint"
+```
+
+Rules written for your project in Rust still need Rust.
 
 ## What it checks
 
@@ -37,6 +60,7 @@ The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a scr
 - Proof that only names changed: `--same-names BASE[..AFTER]`.
 - Proof that the Luau compiles to the same instructions: `--same-logic BASE[..AFTER]`.
 - Proof that only comments changed: `--same-code BASE[..AFTER]`.
+- In Neovim and VS Code, without an extension ([docs/editors.md](docs/editors.md)).
 - Output for programs: `--format json`, or `--format github` for annotations in GitHub Actions
   ([docs/output.md](docs/output.md)).
 - Folders and files never read: `[project] ignore` in `config.toml`; what git ignores is left out too.

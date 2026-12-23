@@ -113,6 +113,14 @@ fn ends_value(code: &LuauCode<'_>, index: usize) -> bool {
     matches!(text, "" | "," | ";") || is_name(text) && !JOINING_WORDS.contains(&text)
 }
 
+/// Whether the word at `index` is in the names and types that a `local` or a `for` declares, as `nil`
+/// in `local a: Foo | nil = nil`.
+fn is_declared(code: &LuauCode<'_>, index: usize) -> bool {
+    (0..index)
+        .rfind(|&word| matches!(code.text(word), "local" | "for" | "="))
+        .is_some_and(|word| code.text(word) != "=" && !(word + 2..=index).any(|next| starts_statement(code, next)))
+}
+
 /// The targets of the assignment whose `=` is at `equals`, in order; nothing for a declaration, a
 /// key of a table or the variable of a `for`.
 fn targets(code: &LuauCode<'_>, equals: usize) -> Option<Vec<(usize, usize)>> {
@@ -128,9 +136,8 @@ fn targets(code: &LuauCode<'_>, equals: usize) -> Option<Vec<(usize, usize)>> {
     }
     found.reverse();
     let &(first, _) = found.first()?;
-    // `:` and `<` before a name: a type, as in `local a: number = …`.
-    let is_declaration = matches!(code.before(first), "local" | "for" | "type" | ":" | "<" | "{");
-    (!is_declaration && !code.is_in_table(first)).then_some(found)
+    let is_type = matches!(code.before(first), "type" | "<" | "{");
+    (!is_type && !is_declared(code, first) && !code.is_in_table(first)).then_some(found)
 }
 
 /// Whether a new statement starts at `index`: a word that follows a whole value with no mark.
@@ -142,24 +149,30 @@ fn starts_statement(code: &LuauCode<'_>, index: usize) -> bool {
     text == ";" || is_after_value && is_name(text) && !INSIDE_EXPRESSION.contains(&text)
 }
 
-/// The position of the `,` that ends the value starting at `from`, in the same statement.
-fn next_value(code: &LuauCode<'_>, blocks: &Blocks<'_>, from: usize) -> Option<usize> {
+/// The position that ends the value starting at `from`: a `,`, a closing mark or the next statement.
+fn value_end(code: &LuauCode<'_>, blocks: &Blocks<'_>, from: usize) -> usize {
     let mut depth = 0_usize;
     let mut index = from;
     while index < code.count() {
         if depth == 0 && index > from && starts_statement(code, index) {
-            return None;
+            return index;
         }
         match code.text(index) {
-            "function" => index = blocks.end_of_function(index)?,
+            "function" => index = blocks.end_of_function(index).unwrap_or_else(|| code.count()),
             "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
-            "," if depth == 0 => return Some(index),
+            ")" | "]" | "}" | "," if depth == 0 => return index,
+            ")" | "]" | "}" => depth -= 1,
             _ => {}
         }
         index += 1;
     }
-    None
+    code.count()
+}
+
+/// The position of the value after the one that starts at `from`, in the same statement.
+fn next_value(code: &LuauCode<'_>, blocks: &Blocks<'_>, from: usize) -> Option<usize> {
+    let end = value_end(code, blocks, from);
+    (code.text(end) == ",").then_some(end + 1)
 }
 
 fn self_assignments(code: &LuauCode<'_>, blocks: &Blocks<'_>, equals: usize, found: &mut Vec<LineFinding>) {
@@ -171,8 +184,8 @@ fn self_assignments(code: &LuauCode<'_>, blocks: &Blocks<'_>, equals: usize, fou
             let name = code.expression(from, to);
             found.push(LineFinding::new(code.line(from), format!("`{name}` is assigned to itself")));
         }
-        let Some(comma) = next_value(code, blocks, value) else { return };
-        value = comma + 1;
+        let Some(next) = next_value(code, blocks, value) else { return };
+        value = next;
     }
 }
 
@@ -217,7 +230,19 @@ fn empty_block(code: &LuauCode<'_>, blocks: &Blocks<'_>, opening: usize, found: 
     let next = code.text(opening + 1);
     let kind = match code.text(opening) {
         "then" if matches!(next, "end" | "else" | "elseif") => {
-            let branch = (0..opening).rfind(|&index| matches!(code.text(index), "if" | "elseif"));
+            // The conditions may hold `if … then … else`, whose `then` are passed over.
+            let mut inner = 0_usize;
+            let branch = (0..opening).rfind(|&index| match code.text(index) {
+                "then" => {
+                    inner += 1;
+                    false
+                }
+                "if" | "elseif" if inner > 0 => {
+                    inner -= 1;
+                    false
+                }
+                text => matches!(text, "if" | "elseif"),
+            });
             branch.map_or("if", |index| code.text(index))
         }
         "else" if next == "end" => "else",
@@ -231,59 +256,45 @@ fn empty_block(code: &LuauCode<'_>, blocks: &Blocks<'_>, opening: usize, found: 
     }
 }
 
-/// The names of the parameters of the function whose `function` is at `index`, and the position of
-/// the `)` that closes them.
-fn header<'text>(code: &LuauCode<'text>, index: usize) -> Option<(Vec<&'text str>, usize)> {
-    let mut names = Vec::new();
-    code.parameters(index + 1, &mut names);
-    let opening = (index + 1..code.count()).find(|&word| code.text(word) == "(")?;
-    let mut depth = 0_usize;
-    let closing = (opening..code.count()).find(|&word| {
-        match code.text(word) {
-            "(" => depth += 1,
-            ")" => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        depth == 0
-    })?;
-    Some((names, closing))
-}
-
 /// Whether the word at `index` reads `name`, a parameter of the function at `function`.
 fn reads(code: &LuauCode<'_>, blocks: &Blocks<'_>, function: usize, name: &str, index: usize) -> bool {
     if code.text(index).starts_with('`') {
         return code.names_in_holes(index).contains(&name);
     }
+    if code.text(index) != name || code.is_field(index) {
+        return false;
+    }
     let is_key =
         matches!(code.before(index), "{" | "," | ";") && code.text(index + 1) == "=" && code.is_in_table(index);
     let is_written = matches!(code.text(index + 1), "=" | ",") && code.is_written(index, index + 1);
-    if code.text(index) != name || code.is_field(index) || is_key || is_written {
+    if is_key || is_written {
         return false;
     }
     match blocks.bound_at(code, index) {
         Some(from) if from == function => true,
         // `local x = x or 1`: the value still reads the parameter that the new name hides.
-        Some(from) => code.text(from) == "local" && is_in_value(code, from, index),
+        Some(from) => code.text(from) == "local" && is_in_value(code, blocks, from, index),
         None => false,
     }
 }
 
-/// Whether the word at `index` is in the value of the `local` at `local`: on its line, or inside a
-/// bracket that its value opens.
-fn is_in_value(code: &LuauCode<'_>, local: usize, index: usize) -> bool {
+/// Whether the word at `index` is in one of the values of the `local` at `local`.
+fn is_in_value(code: &LuauCode<'_>, blocks: &Blocks<'_>, local: usize, index: usize) -> bool {
     let Some(equals) = (local..index).find(|&word| code.text(word) == "=") else { return false };
-    let open = (equals..index).fold(0_usize, |depth, word| match code.text(word) {
-        "(" | "[" | "{" => depth + 1,
-        ")" | "]" | "}" => depth.saturating_sub(1),
-        _ => depth,
-    });
-    open > 0 || code.line(local) == code.line(index)
+    let mut value = Some(equals + 1);
+    while let Some(from) = value.filter(|&from| from <= index) {
+        if index < value_end(code, blocks, from) {
+            return true;
+        }
+        value = next_value(code, blocks, from);
+    }
+    false
 }
 
 fn unused_parameters(code: &LuauCode<'_>, blocks: &Blocks<'_>, function: usize, found: &mut Vec<LineFinding>) {
-    let (Some(end), Some((names, closing))) = (blocks.end_of_function(function), header(code, function)) else {
-        return;
-    };
+    let mut names = Vec::new();
+    let closing = code.parameters(function + 1, &mut names);
+    let (Some(end), Some(closing)) = (blocks.end_of_function(function), closing) else { return };
     let is_read: Vec<bool> =
         names.iter().map(|&name| (closing + 1..end).any(|index| reads(code, blocks, function, name, index))).collect();
     let after_used = is_read.iter().rposition(|&used| used).map_or(0, |last| last + 1);

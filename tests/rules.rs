@@ -1648,6 +1648,24 @@ fn suspicious_code_other_assignments_are_silent() {
 }
 
 #[test]
+fn suspicious_code_typed_declaration_is_silent() {
+    let text = "local x: Foo | nil = nil\nlocal f: () -> nil = nil\nlocal v: A & B = B\nlocal y: M.T, z: A | nil = 1, nil\n\
+                local g: (a: number) -> (A | nil) = nil\nlocal u: { k: A } | B = B\n";
+    assert_eq!(suspicious("", text), []);
+    // The statement after a declaration is judged.
+    let after = "local a: number\na = a\nlocal b\nb = b\nlocal c: A | nil c = c\n";
+    assert_eq!(suspicious("", after), faults(&[2, 4, 5]));
+}
+
+#[test]
+fn suspicious_code_empty_block_names_its_own_word() {
+    let text = "if a then b() elseif if c then d else e then end\nif if c then d elseif g then h else e then end\n";
+    let found = findings_in("suspicious-code", "", &[("a.luau", text)]);
+    let told: Vec<bool> = found.iter().map(|one| one.message.starts_with("empty `elseif`")).collect();
+    assert_eq!(told, [true, false]);
+}
+
+#[test]
 fn suspicious_code_empty_block_is_a_fault() {
     let text = "if a then\nend\nif a then b() elseif c then\nelse b() end\nif a then b() else\nend\n\
                 for i = 1, 3 do\nend\nwhile a do end\nrepeat\nuntil a\nfor k in pairs(t) do end\n";
@@ -1711,7 +1729,8 @@ fn suspicious_code_used_or_marked_parameter_is_silent() {
                 local function j(z) return function() return z end end\nlocal function k(t) t.a = 1 end\n\
                 local function l(n)\n  for i = 1, n do print(i) end\nend\nlocal function m(o) o += 1 end\n\
                 local function p(q)\n  local q = math.max(\n    q, 0)\n  return q\nend\n\
-                type F = (a: number) -> ()\n";
+                type F = (a: number) -> ()\nlocal function r(s)\n  local s = ready and\n    s or 1\n  return s\nend\n\
+                local function t(u)\n  local u = function() v() return u end\n  return u\nend\n";
     assert_eq!(suspicious(PARAMETERS, text), []);
 }
 

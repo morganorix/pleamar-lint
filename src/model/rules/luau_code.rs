@@ -347,7 +347,9 @@ impl<'text> LuauCode<'text> {
                     texts.extend(self.constant_at(index + 1));
                 }
                 "for" => self.bound_list(index + 1, &mut bound),
-                "function" => self.parameters(index + 1, &mut bound),
+                "function" => {
+                    self.parameters(index + 1, &mut bound);
+                }
                 _ if is_name(text) && !self.is_field(index) && self.before(index) != "local" => {
                     let is_key = brackets.last() == Some(&"{")
                         && matches!(self.before(index), "{" | "," | ";")
@@ -437,9 +439,10 @@ impl<'text> LuauCode<'text> {
         }
     }
 
-    /// The parameters of the function whose name, if any, starts at `from`.
-    pub(super) fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) {
-        let Some(opening) = (from..self.words.len()).find(|&index| self.text(index) == "(") else { return };
+    /// Adds to `bound` the parameters of the function whose name, if any, starts at `from`; gives the
+    /// position of the `)` that closes them.
+    pub(super) fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) -> Option<usize> {
+        let opening = (from..self.words.len()).find(|&index| self.text(index) == "(")?;
         let mut depth = 0_usize;
         for index in opening..self.words.len() {
             match self.text(index) {
@@ -449,9 +452,10 @@ impl<'text> LuauCode<'text> {
                 _ => {}
             }
             if depth == 0 {
-                return;
+                return Some(index);
             }
         }
+        None
     }
 
     /// The line and the name of each call of one of `functions` whose first argument is a name.

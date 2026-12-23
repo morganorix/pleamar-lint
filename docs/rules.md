@@ -11,7 +11,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 | Level | Rules |
 |---|---|
 | `critical` | `undeclared-write`, `unsent-event` |
-| `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check` |
+| `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
 | `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
@@ -145,6 +145,58 @@ the `do` of a `for` or a `while` adds nothing. An `if … then … else …` exp
 count. One finding for each block that crosses the limit, on its opening line, not for the blocks inside
 it; it names the outermost function. Code outside any function is counted the same way, from 0. A file whose
 blocks do not match each other gets no finding.
+
+## suspicious-code
+
+**Purpose** (`.luau`): Luau statements that do nothing or are most likely wrong.
+
+What the linter of luau-lsp says outside strict mode is left to `luau-types`, so that nothing is said twice. Of the
+cases below, and of their neighbours, it only says `not a == b` (`ComparisonPrecedence`): this rule does not.
+
+Fault: a value assigned to itself, also as one value of a list. A declaration (`local x = x`), a key of a table and
+anything that holds a call (`t[f()] = t[f()]`) are not.
+```luau
+self.x = self.x     -- faulty
+self.x = other.x    -- correct
+```
+```luau
+a, b = a, c         -- faulty: `a`
+a, b = b, a         -- correct
+```
+Fault: a block of `if`, `elseif`, `else`, `for`, `while` or `repeat` with no code and no comment. An empty function
+and an empty `do … end` are not. A loop whose condition does all the work needs its comment.
+```luau
+if ready then end                    -- faulty
+if ready then start() end            -- correct
+```
+```luau
+while editor:undo() do end           -- faulty
+while editor:undo() do --[[ all ]] end  -- correct
+```
+Doubt: a value compared with itself by `==` or `~=`. The priorities of the operators are read: `a + b == b` and
+`x.a == a` are not doubts.
+```luau
+if a == a then stop() end            -- doubt
+if a == b then stop() end            -- correct
+if v ~= v then v = 0 end -- pleamar-lint: allow suspicious-code -- test of "not a number"
+```
+Doubt: `/`, `//` or `%` (and `/=`, `//=`, `%=`) by the number zero.
+```luau
+local ratio = width / 0              -- doubt
+local ratio = width / height         -- correct
+local infinity = 1 / 0 -- pleamar-lint: allow suspicious-code -- meant
+```
+Fault, only with `unused_parameters = true`: a parameter that its function never reads and whose name does not
+start with `_`. As `args: after-used` of ESLint, only the parameters after the last one that is read; the implicit
+`self` and `...` never. A parameter that is only written is not read.
+```luau
+on("drop", function(data, mime) use(data) end)    -- faulty: `mime`
+on("drop", function(data, _mime) use(data) end)   -- correct
+on("drop", function(data, mime) use(mime) end)    -- correct: `data` comes before a read one
+```
+**Options:** `unused_parameters` (default `false`).
+
+Exception: `-- pleamar-lint: allow suspicious-code -- reason` on the line or the line above.
 
 ## shell-check
 

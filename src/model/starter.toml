@@ -37,6 +37,11 @@ exclude = ["tests/**"]
 files = ["**/*.plm", "**/*.luau"]
 # options = { kinds = ["let", "component"] }   # all of `let`, `fact`, `component`, `event` by default
 
+# Luau statements that do nothing or are most likely wrong: self-assignment, empty block, `a == a`, `/ 0`.
+[rules.suspicious-code]
+files = ["**/*.luau"]
+# options = { unused_parameters = true }   # also the parameters never read after the last one that is
+
 # Short functions, few blocks inside one another. Tests are left out: they lay out their cases.
 [rules.function-length]
 files = ["**/*.luau"]

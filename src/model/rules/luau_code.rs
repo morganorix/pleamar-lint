@@ -160,6 +160,38 @@ impl<'text> LuauCode<'text> {
         matches!(self.before(index), "." | ":")
     }
 
+    /// Whether a comment is between the word at `index` and the next one.
+    pub(super) fn is_commented_after(&self, index: usize) -> bool {
+        let start = self.words.get(index).map_or(0, |word| word.start + word.text.len());
+        let end = self.words.get(index + 1).map_or(self.source.len(), |word| word.start);
+        self.source.get(start..end).is_some_and(|gap| gap.contains("--"))
+    }
+
+    /// The names that the text between backquotes at `index` reads in its holes.
+    pub(super) fn names_in_holes(&self, index: usize) -> Vec<&'text str> {
+        let Some(inside) = backquoted(self.text(index)) else { return Vec::new() };
+        let (mut found, mut depth, mut start) = (Vec::new(), 0_usize, 0);
+        for (position, letter) in inside.char_indices() {
+            match letter {
+                '{' => {
+                    if depth == 0 {
+                        start = position + 1;
+                    }
+                    depth += 1;
+                }
+                '}' if depth == 1 => {
+                    depth = 0;
+                    // A text inside a hole may itself have holes: every word of the hole is taken.
+                    let hole = inside.get(start..position).unwrap_or_default();
+                    found.extend(WORD.find_iter(hole).map(|one| one.as_str()).filter(|word| is_name(word)));
+                }
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        found
+    }
+
     /// How many words the file has.
     pub(super) fn count(&self) -> usize {
         self.words.len()
@@ -256,7 +288,7 @@ impl<'text> LuauCode<'text> {
 
     /// Whether the word at `index` is directly in a table, where `a, b = 1` is a value and a key: in
     /// `{ f = function() … end }`, the words of the function are not.
-    fn is_in_table(&self, index: usize) -> bool {
+    pub(super) fn is_in_table(&self, index: usize) -> bool {
         let mut depth = 0_usize;
         let open = (0..index).rfind(|&position| {
             match self.text(position) {

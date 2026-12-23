@@ -27,6 +27,8 @@ The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a scr
 - The conventions of your project, described in its configuration ([docs/config.md](docs/config.md)) or written as small
   Rust rules ([docs/project-rules.md](docs/project-rules.md)).
 - A starting configuration for a new project: `--init` ([docs/start.md](docs/start.md)).
+- Luau that does nothing or is most likely wrong: `a = a`, empty blocks, `x / 0`, and on request unused
+  parameters ([docs/rules.md](docs/rules.md)).
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
 - Renaming from a map, all or nothing: `--rename MAP [--dry-run]` ([docs/rename.md](docs/rename.md)).
 - Proof that only names changed: `--same-names BASE[..AFTER]`.

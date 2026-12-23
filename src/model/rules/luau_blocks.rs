@@ -64,6 +64,8 @@ pub(super) struct Blocks<'text> {
     pub is_whole: bool,
     pub functions: Vec<Function<'text>>,
     bindings: Vec<Binding<'text>>,
+    /// The positions of the `do` of the `for` and `while`.
+    pub loop_words: BTreeSet<usize>,
     /// The number of each function, by the position of its `function`.
     numbers: BTreeMap<usize, usize>,
 }
@@ -77,7 +79,7 @@ impl<'text> Blocks<'text> {
 
     fn fill(&mut self, code: &LuauCode<'text>) -> Option<()> {
         let mut open = vec![Open::Block { bindings: Vec::new(), function: None }];
-        // The `for` that wait for their `do`: how many blocks were open, and their position.
+        // The `for` and `while` that wait for their `do`: how many blocks were open, and their position.
         let mut loops: Vec<(usize, usize)> = Vec::new();
         let mut is_value = false;
         for index in 0..code.count() {
@@ -98,12 +100,15 @@ impl<'text> Blocks<'text> {
                     }
                 }
                 "function" => self.open_function(code, index, &mut open)?,
-                "for" => loops.push((open.len(), index)),
+                "for" | "while" => loops.push((open.len(), index)),
                 "do" => {
                     let start = loops.pop_if(|(count, _)| *count == open.len()).map(|(_, start)| start);
                     open.push(Open::Block { bindings: Vec::new(), function: None });
                     if let Some(start) = start {
-                        self.bind_loop(code, start, index, &mut open)?;
+                        self.loop_words.insert(index);
+                        if code.text(start) == "for" {
+                            self.bind_loop(code, start, index, &mut open)?;
+                        }
                     }
                 }
                 "repeat" => open.push(Open::Block { bindings: Vec::new(), function: None }),
@@ -215,6 +220,11 @@ impl<'text> Blocks<'text> {
     /// The position of the `end` of the function whose `function` is at `index`.
     pub(super) fn end_of_function(&self, index: usize) -> Option<usize> {
         Some(self.functions.get(*self.numbers.get(&index)?)?.end)
+    }
+
+    /// The word from which the name read at `index` is bound: its `function` for a parameter.
+    pub(super) fn bound_at(&self, code: &LuauCode<'text>, index: usize) -> Option<usize> {
+        Some(self.binding(code, index)?.from)
     }
 
     /// The binding of the name read at `index`.

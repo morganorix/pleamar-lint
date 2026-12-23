@@ -1609,3 +1609,124 @@ fn unused_name_exception_is_silent() {
     let scene = "// pleamar-lint: allow unused-name -- set from outside\nfact open = false\n";
     assert_eq!(unused_lines(scene, ""), silent());
 }
+
+/// `(line, doubt)` of the findings of `suspicious-code` in `text`, with the `settings` of the rule.
+fn suspicious(settings: &str, text: &str) -> Vec<(usize, bool)> {
+    let toml = format!("[rules.suspicious-code]\nfiles = [\"*.luau\"]\n{settings}\n");
+    let configuration = Configuration::parse(&toml).unwrap();
+    let context = Context { known_rules: &["suspicious-code"], references: &[] };
+    let mut findings = check_file("a.luau", text, &active_rules(&configuration), context);
+    findings.sort();
+    findings.into_iter().map(|one| (one.line, one.doubt)).collect()
+}
+
+const PARAMETERS: &str = "options = { unused_parameters = true }";
+
+fn faults(lines: &[usize]) -> Vec<(usize, bool)> {
+    lines.iter().map(|&line| (line, false)).collect()
+}
+
+fn questions(lines: &[usize]) -> Vec<(usize, bool)> {
+    lines.iter().map(|&line| (line, true)).collect()
+}
+
+#[test]
+fn suspicious_code_self_assignment_is_a_fault() {
+    let text = "a = a\nself.x = self.x\na, b = a, c\nb, c = d, c\nt[i + 1].y = t[i + 1].y\n\
+                function f() a = a end\nlocal t = { g = function() x.y = x.y end }\ny = 1 z = z\n";
+    assert_eq!(suspicious("", text), faults(&[1, 2, 3, 4, 5, 6, 7, 8]));
+}
+
+#[test]
+fn suspicious_code_other_assignments_are_silent() {
+    let text = "local x = x\nlocal a, b = a, b\nlocal c: number = c\nconst d = d\nt[f()] = t[f()]\n\
+                t[o:key()] = t[o:key()]\nt[f\"k\"] = t[f\"k\"]\nlocal u = { a = a, b = b }\na = a + 1\n\
+                a = a.b\na = a(1)\na = a\n  .. \"x\"\na, b = b, a\na += a\nfor i = i, 10 do print(i) end\n\
+                self.x = other.x\nt[1] = t[2]\nlocal s = \"a = a\" -- a = a\nlocal w = [[\na = a\n]]\n\
+                call({ n = 1, a = a }, a)\na, b = c\nlocal e, a = 1, 2\ntype P<a = a> = a\n";
+    assert_eq!(suspicious("", text), []);
+}
+
+#[test]
+fn suspicious_code_empty_block_is_a_fault() {
+    let text = "if a then\nend\nif a then b() elseif c then\nelse b() end\nif a then b() else\nend\n\
+                for i = 1, 3 do\nend\nwhile a do end\nrepeat\nuntil a\nfor k in pairs(t) do end\n";
+    assert_eq!(suspicious("", text), faults(&[1, 3, 5, 7, 9, 10, 12]));
+}
+
+#[test]
+fn suspicious_code_block_with_a_comment_or_that_is_not_a_fault() {
+    let text = "if a then\n  -- nothing to do\nend\nfor i = 1, 3 do --[[ wait ]] end\nwhile f() do -- spin\nend\n\
+                repeat\n  -- poll\nuntil a\nlocal function f() end\ndo end\nlocal v = if a then b else c\n\
+                local s = \"if a then end\"\n-- while a do end\nlocal w = `{a} do end`\nif a then b() end\n";
+    assert_eq!(suspicious("", text), []);
+}
+
+#[test]
+fn suspicious_code_self_comparison_is_a_doubt() {
+    let text = "if a == a then b() end\nlocal n = x.y ~= x.y\nlocal m = t[i] == t[i] and 1\nf(a == a, 2)\n\
+                local o = not b or a == a\n";
+    assert_eq!(suspicious("", text), questions(&[1, 2, 3, 4, 5]));
+}
+
+#[test]
+fn suspicious_code_priorities_are_respected() {
+    let text = "local p = a + b == b\nlocal q = x.a == a\nlocal r = a == a + 1\nlocal s = -a == a\n\
+                local t = not a == a\nlocal u = a == a.b\nlocal v = f() == f()\nlocal w = a == a()\n\
+                local x = #a == a\nlocal y = c .. a == a\nlocal z = a == a ^ 2\nlocal k = \"a == a\" -- a == a\n\
+                local l = true == true\nlocal m = x:a == a\n";
+    assert_eq!(suspicious("", text), []);
+}
+
+#[test]
+fn suspicious_code_division_by_zero_is_a_doubt() {
+    let text = "local a = x / 0\nlocal b = x // 0.0\nlocal c = x % 0x0\nx /= 0\nlocal d = x / -0\n";
+    assert_eq!(suspicious("", text), questions(&[1, 2, 3, 4, 5]));
+}
+
+#[test]
+fn suspicious_code_division_by_another_number_is_silent() {
+    let text = "local a = x / 10\nlocal b = x % 0.5\nlocal c = 0 / x\nlocal d = x / 0 ^ 2\n\
+                local e = \"x / 0\" -- x / 0\nlocal f = x / 0x10\n";
+    assert_eq!(suspicious("", text), []);
+}
+
+#[test]
+fn suspicious_code_parameters_are_not_read_by_default() {
+    assert_eq!(suspicious("", "local function f(a) end\n"), []);
+}
+
+#[test]
+fn suspicious_code_unused_parameter_after_the_last_used_is_a_fault() {
+    let text = "local function f(a, b, c) return b end\nlocal g = function(x) end\nfunction C:m(y: number)\n\
+                return `y {self}`\nend\nfunction h(v)\n  v = 1\nend\nfunction i(w)\n  local t = { w = 1 }\n\
+                \x20 return t.w\nend\n";
+    assert_eq!(suspicious(PARAMETERS, text), faults(&[1, 2, 3, 6, 9]));
+}
+
+#[test]
+fn suspicious_code_used_or_marked_parameter_is_silent() {
+    let text = "local function f(a, b) return b end\nlocal function g(_x, ...) end\nfunction C:m() end\n\
+                local function h(x) local x = x or 1 return x end\nlocal function i(y) return `v {y}` end\n\
+                local function j(z) return function() return z end end\nlocal function k(t) t.a = 1 end\n\
+                local function l(n)\n  for i = 1, n do print(i) end\nend\nlocal function m(o) o += 1 end\n\
+                local function p(q)\n  local q = math.max(\n    q, 0)\n  return q\nend\n\
+                type F = (a: number) -> ()\n";
+    assert_eq!(suspicious(PARAMETERS, text), []);
+}
+
+#[test]
+fn suspicious_code_exception_is_silent() {
+    let text = "-- pleamar-lint: allow suspicious-code -- NaN test\nif a ~= a then b() end\n";
+    assert_eq!(suspicious("", text), []);
+    assert!(refused("suspicious-code", "options = { other = 1 }").contains("other"));
+}
+
+#[test]
+fn suspicious_code_list_of_values_stops_with_its_statement() {
+    let text = "combo, scene, cmd = line:match(x)\nif not combo then combo, scene, cmd = line:match(y) end\n\
+                a, b = c\nprint(d)\nfoo.a, b = 1, 2\ne, f = g\nh, f, i = 1, 2, 3\n";
+    assert_eq!(suspicious("", text), []);
+    let values = "a, b = if c then 1 else 2, b\nd, e = f(x) or {}, e\n";
+    assert_eq!(suspicious("", values), faults(&[1, 2]));
+}

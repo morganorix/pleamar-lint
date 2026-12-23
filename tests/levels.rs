@@ -58,6 +58,8 @@ files = ["*"]
 files = ["*"]
 [rules.undeclared-write]
 files = ["*"]
+[rules.unused-name]
+files = ["*"]
 [rules.unsent-event]
 files = ["*"]
 [rules.whitespace]
@@ -102,6 +104,7 @@ fn each_kind_of_the_program_has_its_default_level() {
                 "nesting-depth",
                 "same-value",
                 "similar-code",
+                "unused-name",
             ],
         ),
         (Level::Low, &["abbreviation", "comment-language", "header-comment", "name-style", "whitespace"]),

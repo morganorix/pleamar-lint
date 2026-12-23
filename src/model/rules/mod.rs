@@ -19,6 +19,7 @@ pub mod shell_check;
 pub mod similar_code;
 pub mod undeclared_write;
 pub mod unsent_event;
+pub mod unused_name;
 pub mod whitespace;
 
 mod identifier;
@@ -64,6 +65,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
     (undeclared_write::NAME, ConfiguredRule::load::<undeclared_write::UndeclaredWrite>),
     (unsent_event::NAME, ConfiguredRule::load::<unsent_event::UnsentEvent>),
+    (unused_name::NAME, ConfiguredRule::load::<unused_name::UnusedName>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
 ];
 

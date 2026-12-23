@@ -83,6 +83,19 @@ const ENGINE_EVENT_PREFIXES: &[&str] = &[
     "layer:", "stream:",
 ];
 
+/// Names the engine reads that only the rules judging declarations need.
+const ENGINE_READ: &[&str] = &["pointer.pressure", "pointer.kind", "locale"];
+
+/// Whether the engine reads or sends the fact `name` without any file citing it.
+pub(super) fn is_engine_fact(name: &str) -> bool {
+    made_by_engine(name) || ENGINE_READ.contains(&name)
+}
+
+/// Whether the engine sends the event `name` by itself.
+pub(super) fn is_engine_event(name: &str) -> bool {
+    ENGINE_EVENTS.contains(&name)
+}
+
 /// Where a name written by the logic is declared, as far as the files of the rule tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Declaration {
@@ -121,10 +134,10 @@ impl UnreadNames {
 }
 
 /// Stands for the `$` of a name made by a `repeat`: a letter, so that the tokens keep the name whole.
-const HOLE: char = 'ǂ';
+pub(super) const HOLE: char = 'ǂ';
 
 /// Whether `template`, such as `ws.$i.there`, can make `name`.
-fn can_make(template: &str, name: &str) -> bool {
+pub(super) fn can_make(template: &str, name: &str) -> bool {
     let (mut parts, mut names) = (template.split('.'), name.split('.'));
     loop {
         match (parts.next(), names.next()) {
@@ -145,6 +158,10 @@ fn can_make(template: &str, name: &str) -> bool {
 pub(super) struct SceneNames {
     has_scene: bool,
     unread: Vec<Unread>,
+    /// The files that a `mount` leads to and that the rule is not given.
+    unread_mounts: BTreeSet<String>,
+    /// The numbers of the files that an `import`, `include`, `uses` or `mount` leads to.
+    imported: BTreeSet<usize>,
     declared: BTreeSet<String>,
     /// The declared names that hold a `HOLE`.
     templates: BTreeSet<String>,
@@ -170,7 +187,7 @@ struct FileNames {
 }
 
 /// Whether a statement can start after `previous`.
-fn starts_statement(previous: Option<&Token>) -> bool {
+pub(super) fn starts_statement(previous: Option<&Token>) -> bool {
     previous.is_none_or(|token| matches!(token.kind, Kind::Line | Kind::Mark(";" | "{" | "}")))
 }
 
@@ -216,6 +233,7 @@ impl SceneNames {
                         let surname =
                             (name_of(found.get(at + 1)) == Some("as")).then(|| name_of(found.get(at + 2))).flatten();
                         let targets = links.found(number, path);
+                        scene.imported.extend(&targets);
                         if let Some(surname) = surname.filter(|_| is_scene && !targets.is_empty()) {
                             scene.scenes.insert(surname.to_owned());
                         } else if let Some(surname) = surname {
@@ -252,6 +270,9 @@ impl SceneNames {
                         }
                     }
                     _ if OWNING.contains(&head) => {
+                        if head == "mount" {
+                            scene.note_mounts(&links, number, found.get(position + 1..).unwrap_or_default());
+                        }
                         let rest = found.iter().skip(position + 1).take_while(|next| next.kind != Kind::Line);
                         scene.engine_owned.extend(rest.filter_map(|next| name_of(Some(next))).map(str::to_owned));
                     }
@@ -261,6 +282,40 @@ impl SceneNames {
         }
         scene.join(&read, &surnames);
         scene
+    }
+
+    /// The files of a `mount`, whose words after it are `after`: a value mount lists several, maybe on
+    /// several lines.
+    fn note_mounts(&mut self, links: &Links<'_>, number: usize, after: &[Token]) {
+        let mut depth = 0_usize;
+        for token in after {
+            match &token.kind {
+                Kind::Mark("{") => depth += 1,
+                Kind::Mark("}") => depth = depth.saturating_sub(1),
+                Kind::Line if depth == 0 => return,
+                Kind::Text { written, .. } if extension(written) == Some("plm") => {
+                    let targets = links.found(number, written);
+                    if targets.is_empty() {
+                        self.unread_mounts.insert(links.named(number, written));
+                    }
+                    self.imported.extend(targets);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether another file of the rule imports, includes or mounts the file `number`.
+    pub(super) fn is_imported(&self, number: usize) -> bool {
+        self.imported.contains(&number)
+    }
+
+    /// The files of the project that the rule is not given and that may use its names: not the
+    /// libraries the engine carries.
+    pub(super) fn unread_users(&self) -> Vec<String> {
+        let included = self.unread.iter().map(|unread| &unread.path);
+        let all: BTreeSet<&String> = included.chain(&self.unread_mounts).collect();
+        all.into_iter().filter(|path| !path.starts_with("pleamar:")).map(|path| path.replace(HOLE, "$")).collect()
     }
 
     /// An `import` or `include` (`head`) of `path`, at `place`, which leads to no file of the rule.

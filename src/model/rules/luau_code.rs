@@ -513,6 +513,51 @@ impl<'text> LuauCode<'text> {
         Written::Built { words: (from, to), start, end }
     }
 
+    /// What is known of the names the code builds at run time, as `(start, end)`: texts joined by
+    /// `..`, texts between backquotes with holes and format texts. A part that no name can hold
+    /// (a space, a `/`) tells that no name is built there.
+    pub(super) fn built_parts(&self) -> Vec<(&'text str, &'text str)> {
+        let mut found = Vec::new();
+        for (index, word) in self.words.iter().enumerate() {
+            let text = word.text;
+            if let Some(inside) = text.strip_prefix('`').and_then(|rest| rest.strip_suffix('`')) {
+                if let (Some((head, _)), Some((_, tail))) = (inside.split_once('{'), inside.rsplit_once('}')) {
+                    found.push((head, tail));
+                }
+            } else if let Some((head, tail)) = content(text).and_then(|inside| inside.split_once('%')) {
+                let tail = tail.rsplit('%').next().unwrap_or(tail);
+                let spec = tail.find(|letter: char| letter.is_ascii_alphabetic());
+                found.push((head, spec.and_then(|at| tail.get(at + 1..)).unwrap_or_default()));
+            }
+            // The first `..` of a chain of single words.
+            if text == ".." && (index < 2 || self.text(index - 2) != "..") {
+                let mut last = index;
+                while self.text(last + 2) == ".." {
+                    last += 2;
+                }
+                let start = content(self.before(index)).unwrap_or_default();
+                found.push((start, content(self.text(last + 1)).unwrap_or_default()));
+            }
+        }
+        let fits = |part: &str| part.chars().all(|letter| letter.is_ascii_alphanumeric() || "_.".contains(letter));
+        found.retain(|&(start, end)| !(start.is_empty() && end.is_empty()) && fits(start) && fits(end));
+        found
+    }
+
+    /// Every word and text of the code, one by line, the words joined by dots kept as one.
+    pub(super) fn cited_text(&self) -> String {
+        let mut cited = String::new();
+        for (index, word) in self.words.iter().enumerate() {
+            let joins = word.text == "." || self.before(index) == ".";
+            if !joins {
+                cited.push('\n');
+            }
+            cited.push_str(content(word.text).unwrap_or(word.text));
+        }
+        cited.push('\n');
+        cited
+    }
+
     /// Whether the call at `index` is in fact the definition of the function.
     fn is_definition(&self, index: usize) -> bool {
         let mut first = index;

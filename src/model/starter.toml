@@ -31,6 +31,12 @@ files = ["**/*.plm", "**/*.luau"]
 exclude = ["tests/**"]
 # options = { setters = ["setFact", "setText"] }   # your functions whose first argument is the written name
 
+# A `let`, `fact`, `component` or `event` that nothing cites. Tests are read too: a test may be the only
+# one that cites a name, so leaving them out would accuse it wrongly.
+[rules.unused-name]
+files = ["**/*.plm", "**/*.luau"]
+# options = { kinds = ["let", "component"] }   # all of `let`, `fact`, `component`, `event` by default
+
 # Short functions, few blocks inside one another. Tests are left out: they lay out their cases.
 [rules.function-length]
 files = ["**/*.luau"]

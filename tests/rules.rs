@@ -1446,3 +1446,151 @@ fn undeclared_write_hints_are_a_model() {
     let logic = "model.walk = {}\nfact[\"walk.count\"] = 1\ntext[\"walk.0.key\"] = \"\"\nfact[\"walk.cout\"] = 1\n";
     assert_eq!(scene_lines("undeclared-write", "", scene, logic), [4]);
 }
+
+/// Faults then doubts of `unused-name` on the files.
+fn unused(files: &[(&str, &str)]) -> (Places, Places) {
+    faults_and_doubts("unused-name", files)
+}
+
+/// Lines of the faults of `unused-name` on one scene and its logic, doubts apart.
+fn unused_lines(scene: &str, logic: &str) -> (Vec<usize>, Vec<usize>) {
+    let (faults, doubts) = unused(&[("a.plm", scene), ("a.luau", logic)]);
+    let lines = |places: Places| places.into_iter().map(|(_, line)| line).collect();
+    (lines(faults), lines(doubts))
+}
+
+fn silent() -> (Vec<usize>, Vec<usize>) {
+    (Vec::new(), Vec::new())
+}
+
+#[test]
+fn unused_name_every_kind_is_found_on_its_declaration_with_kind_and_name() {
+    let scene = "let gap = 8\nfact open = false\ncomponent Row() { box { w: 1 } }\nevent go\n";
+    let found = findings_in("unused-name", "", &[("a.plm", scene)]);
+    let told: Vec<(usize, &str, bool)> = found.iter().map(|one| (one.line, one.message.as_str(), one.doubt)).collect();
+    assert_eq!(
+        told,
+        [
+            (1, "`let gap` is declared and nothing cites it", false),
+            (2, "`fact open` is declared and nothing cites it", false),
+            (3, "`component Row` is declared and nothing cites it", false),
+            (4, "`event go` is declared and nothing cites it", false),
+        ]
+    );
+}
+
+#[test]
+fn unused_name_cited_in_a_scene_is_silent() {
+    for (declaration, citation) in [
+        ("let gap = 8", "box { w: gap * 2 }"),
+        ("fact n = 0", "text \"{n} items\" { }"),
+        ("component Row() { box { } }", "Row()"),
+        ("event go", "on go { quit }"),
+        ("event go", "on press x { emit go }"),
+        ("fact open = false", "on press x { open = true }"),
+        ("fact open = false", "on press x { toggle open }"),
+        ("fact open = false", "surface panel { open: open }"),
+        ("fact mode: low | high = low", "box { show: mode.high == 1 }"),
+        ("let tw[4]", "repeat i in 0..4 { box { w: tw[i] } }"),
+        ("fact open.$i = false", "box { show: open.0 }"),
+        ("let w3 = 1", "repeat i in 0..4 { box { w: w$i } }"),
+    ] {
+        assert_eq!(unused_lines(&format!("{declaration}\n{citation}\n"), ""), silent(), "{declaration} {citation}");
+    }
+}
+
+#[test]
+fn unused_name_cited_through_a_surname_or_a_library_is_silent() {
+    let library = "library Menu {\nlet gap = 2\ncomponent Row() { box { } }\n}\n";
+    let scene = "import \"menu.plm\" as menu\nbox { w: Menu.gap }\nmenu.Row()\n";
+    assert_eq!(unused(&[("a.plm", scene), ("menu.plm", library)]), (places(&[]), places(&[])));
+    // A field of another thing is not the name.
+    assert_eq!(unused_lines("let x = 1\nprop orb.x = 2\nbox { w: orb.x }\n", ""), (vec![1], vec![]));
+    // Nor is the key of a property.
+    assert_eq!(unused_lines("let size = 1\nbox { size: 4 }\n", ""), (vec![1], vec![]));
+}
+
+#[test]
+fn unused_name_cited_by_the_logic_in_a_word_or_a_text_is_silent() {
+    for logic in ["fact.open = true", "fact[\"open\"] = true", "run(\"--say open\")", "local open = 1"] {
+        assert_eq!(unused_lines("fact open = false\n", logic), silent(), "{logic}");
+    }
+    assert_eq!(unused_lines("fact orb.open = false\n", "x = fact.orb.open"), silent());
+    assert_eq!(unused_lines("event go ->\n", "on(\"go\", f)"), silent());
+}
+
+#[test]
+fn unused_name_cited_in_a_comment_only_is_found() {
+    assert_eq!(unused_lines("fact open = false // open\n// open\n", "-- open\n--[[ open ]]\n"), (vec![1], vec![]));
+}
+
+#[test]
+fn unused_name_that_only_cites_itself_is_found_and_a_fact_written_only_is_not() {
+    let scene =
+        "component Tree(n: number) { Tree(n - 1) }\nlet a = a + 1\nlet tw[2]\nrepeat i in 0..2 { tw[i] = tw[i] + 1 }\n";
+    assert_eq!(unused_lines(scene, ""), (vec![1, 2, 3], vec![]));
+    assert_eq!(unused_lines("fact seen = false\non press x { seen = true }\n", ""), silent());
+}
+
+#[test]
+fn unused_name_that_the_logic_may_build_is_a_doubt() {
+    for logic in [
+        "fact[\"w\" .. n] = 1",
+        "fact[`w{n}`] = 1",
+        "local k = \"w\" .. n",
+        "fact[string.format(\"w%d\", n)] = 1",
+        "fact[n .. \"3\"] = 1",
+    ] {
+        assert_eq!(unused_lines("fact w3 = 0\n", logic), (vec![], vec![1]), "{logic}");
+    }
+    assert_eq!(unused_lines("fact w3 = 0\n", "fact[\"z\" .. n] = 1\nprint(\"is \" .. n)\n"), (vec![1], vec![]));
+    // The logic cannot reach a `let`.
+    assert_eq!(unused_lines("let w3 = 0\n", "fact[\"w\" .. n] = 1"), (vec![1], vec![]));
+}
+
+#[test]
+fn unused_name_that_a_file_not_given_may_use_is_a_doubt() {
+    for cite in ["import \"gone.plm\"", "include \"gone.plm\"", "mount \"gone.plm\" Piece() as p"] {
+        assert_eq!(unused_lines(&format!("{cite}\nlet gap = 8\np.x\n"), ""), (vec![], vec![2]), "{cite}");
+    }
+    // The library the engine carries reads no name of the scene.
+    assert_eq!(unused_lines("import \"pleamar:ui\"\nlet gap = 8\n", ""), (vec![2], vec![]));
+}
+
+#[test]
+fn unused_name_of_a_library_that_nothing_imports_is_one_doubt_by_file() {
+    let library = "library Kit {\nlet a = 1\nlet b = 2\nlet c = 3\nlet d = 4\n}\n";
+    let found = findings_in("unused-name", "", &[("kit.plm", library)]);
+    let told: Vec<(usize, &str, bool)> = found.iter().map(|one| (one.line, one.message.as_str(), one.doubt)).collect();
+    let message = "library `Kit` is imported by no file of the rule, and 4 of its names are cited nowhere here \
+                   (`a`, `b`, `c`…): does another project use them?";
+    assert_eq!(told, [(2, message, true)]);
+    let scene = "import \"kit.plm\"\n";
+    assert_eq!(unused(&[("a.plm", scene), ("kit.plm", "library Kit {\nlet a = 1\n}\n")]).0, places(&[("kit.plm", 2)]));
+    let mounted = "mount \"kit.plm\" Piece() as p\n";
+    let unit = "library Kit {\ncomponent Piece() { box { } }\nlet a = 1\n}\n";
+    assert_eq!(unused(&[("a.plm", mounted), ("kit.plm", unit)]).0, places(&[("kit.plm", 3)]));
+}
+
+#[test]
+fn unused_name_that_the_engine_uses_by_itself_is_silent() {
+    let scene = "fact screens.count = 1\nfact pointer.pressure = 0\nfact self.active = true\nfact locale = en\n\
+                 event shown ->\nevent key_down ->\nevent frame ->\n";
+    assert_eq!(unused_lines(scene, ""), silent());
+}
+
+#[test]
+fn unused_name_kinds_are_chosen_by_the_option() {
+    let scene = "let gap = 8\nfact open = false\n";
+    let settings = "options = { kinds = [\"fact\"] }";
+    assert_eq!(found_in("unused-name", settings, &[("a.plm", scene)]), places(&[("a.plm", 2)]));
+    assert!(refused("unused-name", "options = { kinds = [] }").contains("`kinds` is empty"));
+    assert!(refused("unused-name", "options = { kinds = [\"prop\"] }").contains("unknown kind `prop`"));
+    assert!(refused("unused-name", "options = { other = 1 }").contains("other"));
+}
+
+#[test]
+fn unused_name_exception_is_silent() {
+    let scene = "// pleamar-lint: allow unused-name -- set from outside\nfact open = false\n";
+    assert_eq!(unused_lines(scene, ""), silent());
+}

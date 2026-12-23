@@ -12,7 +12,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 |---|---|
 | `critical` | `undeclared-write`, `unsent-event` |
 | `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check` |
-| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `same-value`, `similar-code`; also the findings of the linter itself (`exception`, `baseline`) |
+| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
 ## Exceptions
@@ -696,3 +696,42 @@ Correct:
 ```
 reserve: 40
 ```
+
+## unused-name
+
+**Purpose:** a `let`, `fact`, `component` or `event` left in the scene after its last use: neither `pleamar --check`
+nor another rule says it. A finding is on the line of the declaration, with the kind and the name.
+
+A name is **cited**, widely, by any word of a scene (expressions, holes of texts, calls, `on`, `emit`, `set`, after
+an import surname or a library name as in `menu.Row`), or by any word or quoted text of the logic that holds it. A
+comment cites nothing, nor does the key of a property (`size: 4` does not cite `let size`). As the
+`no-unused-vars` of ESLint, a name that only cites itself (a `component` that places itself, a `let` in its own
+value) is a fault; a `fact` written and never read is left alone, and so are two components that only place
+each other. What the engine reads or sends by itself (`screens.count`, `pointer.pressure`, `locale`, `key_down`,
+`frame`…) is silent.
+
+**Doubts** (to verify, never a fault):
+- the logic builds a name whose known part may give this one (`"w" .. n`, `` `w{n}` ``, `"w%d"`): for `fact` and
+  `event` only, the logic cannot reach the others;
+- a file cited by `import`, `include`, `uses` or `mount` is not among the files of the rule and may use the name
+  (not the libraries of the engine, `pleamar:ui`);
+- the declaration is in a `library` that no file of the rule imports or mounts: another project may; one doubt per
+  such file, with the number of names and the first ones.
+
+**Options:** `kinds`, the kinds judged (default `["let", "fact", "component", "event"]`). An empty list or an
+unknown kind is an error.
+
+Give the rule all the `.plm` and `.luau` files of the project, **tests included**: a test may be the only one that
+cites a name. A name that is only used from outside (a shell script that sends it with `--say`) is not seen.
+
+```toml
+[rules.unused-name]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty:
+```
+let gap = 8
+box { w: 10 }
+```
+Correct: `box { w: gap }`.
+Exception: `// pleamar-lint: allow unused-name -- set by a script` on the line of the declaration.

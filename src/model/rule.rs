@@ -1,6 +1,7 @@
 //! What every rule provides.
 
 use crate::model::finding::LineFinding;
+use crate::model::fix::Fixer;
 use crate::model::level::Level;
 use crate::model::tool::ToolRule;
 use serde::de::DeserializeOwned;
@@ -34,6 +35,11 @@ pub trait Rule {
     /// is then never cached, since it might read anything; a rule checking one file is, as it
     /// judges nothing but its file. `Some(Vec::new())` declares that the rule reads nothing else.
     fn cache_inputs(&self) -> Option<Vec<String>> {
+        None
+    }
+
+    /// What `--fix` may correct of the faults of the rule.
+    fn fixer(&self) -> Option<Fixer> {
         None
     }
 

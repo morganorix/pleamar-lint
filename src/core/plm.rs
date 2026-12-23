@@ -132,7 +132,7 @@ fn dotted_length(text: &str) -> usize {
 }
 
 /// Length of the text between quotes that starts `text`, to its end when it is not closed.
-fn text_length(text: &str) -> usize {
+pub(super) fn text_length(text: &str) -> usize {
     let mut escaped = false;
     for (position, letter) in text.char_indices().skip(1) {
         match letter {

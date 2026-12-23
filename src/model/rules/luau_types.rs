@@ -15,6 +15,7 @@
 
 use crate::core::luau_mode::{Mode, config_luau_mode, header_mode, luaurc_mode};
 use crate::model::finding::LineFinding;
+use crate::model::fix::Fixer;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::compiled;
@@ -107,6 +108,10 @@ impl Rule for LuauTypes {
 
     fn check(&self, _: &str) -> Vec<LineFinding> {
         Vec::new()
+    }
+
+    fn fixer(&self) -> Option<Fixer> {
+        Some(Fixer::SameLine)
     }
 
     fn tool(&self) -> Option<&dyn ToolRule> {

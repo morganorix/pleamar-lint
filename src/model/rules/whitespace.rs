@@ -3,6 +3,7 @@
 //! Options: `tabs` (default false): tabulations are allowed, except at the end of a line.
 
 use crate::model::finding::LineFinding;
+use crate::model::fix::Fixer;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, numbered_lines};
 use serde::Deserialize;
@@ -36,6 +37,10 @@ impl Configurable for Whitespace {
 impl Rule for Whitespace {
     fn level(&self) -> Level {
         Level::Low
+    }
+
+    fn fixer(&self) -> Option<Fixer> {
+        Some(Fixer::TrailingSpace)
     }
 
     fn check(&self, text: &str) -> Vec<LineFinding> {

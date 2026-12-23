@@ -2,6 +2,7 @@
 
 pub mod alignment;
 pub mod fingerprint;
+pub mod layout;
 pub mod luau;
 pub mod luau_blocks;
 pub mod luau_mode;

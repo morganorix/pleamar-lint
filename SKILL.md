@@ -21,6 +21,12 @@ No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/confi
 `ROOT` is the project folder (default: current folder).
 Unchanged project: under a second. A changed `.plm` takes a few more when `luau-types` is on: `pleamar` compiles the scene.
 
+## Fix
+
+`--fix [FILE...]` corrects end spaces, useless `allow` comments and Luau statements sharing a line, each file proven
+unchanged in behaviour before it is written, then checks. `--fix --dry-run` shows the diff and writes nothing. Run it
+before fixing these faults by hand. Details: `docs/fix.md`.
+
 ## Rename and prove
 
 Steps and details: `docs/rename.md`.
@@ -85,6 +91,7 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 ## More
 
 - `docs/start.md`: first use on a machine and on a project.
+- `docs/fix.md`: `--fix`, what it corrects and what it never does.
 - `docs/output.md`: `--format json` and `--format github`.
 - `docs/config.md`: configuration format.
 - `docs/scope.md`: targeted scope, cache, `--scope`.

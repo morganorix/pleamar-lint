@@ -87,9 +87,18 @@ impl Exceptions {
         self.markers
             .iter()
             .filter(|marker| judged(&marker.1) && !used.contains(*marker))
-            .map(|(line, rule)| LineFinding::new(*line, format!("exception for `{rule}` silences no fault")))
+            .map(|(line, rule)| LineFinding::new(*line, format!("{UNUSED_START}{rule}{UNUSED_END}")))
             .collect()
     }
+}
+
+const UNUSED_START: &str = "exception for `";
+const UNUSED_END: &str = "` silences no fault";
+
+/// The rule whose exception the message of an [`RULE`] finding says useless.
+#[must_use]
+pub fn useless_rule(message: &str) -> Option<&str> {
+    message.strip_prefix(UNUSED_START)?.strip_suffix(UNUSED_END)
 }
 
 /// The rule named by the text following [`MARKER`], or why the marker is refused.

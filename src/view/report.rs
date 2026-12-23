@@ -1,5 +1,6 @@
 //! Lines printed for a report or an error.
 
+use crate::core::alignment::{Stretch, align};
 use crate::model::finding::{Finding, Report};
 use crate::model::level::{Level, Levels};
 use crate::model::plan::PlanEntry;
@@ -9,6 +10,74 @@ use crate::model::scope::Summary;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::path::Path;
+
+/// The unified diff of each `(path, before, after)` of `changes`, three lines of context.
+#[must_use]
+pub fn diff_lines(changes: &[(String, String, String)]) -> Vec<String> {
+    const CONTEXT: usize = 3;
+    let mut shown = Vec::new();
+    for (path, before, after) in changes {
+        let old: Vec<&str> = before.split_inclusive('\n').collect();
+        let new: Vec<&str> = after.split_inclusive('\n').collect();
+        shown.extend([format!("--- a/{path}"), format!("+++ b/{path}")]);
+        let stretches = align(&old, &new);
+        // Changes closer than their contexts make one hunk.
+        let mut hunks: Vec<Vec<&Stretch>> = Vec::new();
+        let mut reached = 0;
+        for stretch in stretches.iter().filter(|stretch| !stretch.equal) {
+            match hunks.last_mut() {
+                Some(hunk) if stretch.first.start <= reached + 2 * CONTEXT => hunk.push(stretch),
+                _ => hunks.push(vec![stretch]),
+            }
+            reached = stretch.first.end;
+        }
+        for hunk in hunks {
+            let (Some(first), Some(last)) = (hunk.first(), hunk.last()) else { continue };
+            let lead = first.first.start.min(CONTEXT);
+            let trail = (old.len() - last.first.end).min(CONTEXT);
+            let header = |start: usize, end: usize| {
+                let count = end + trail - (start - lead);
+                format!("{},{count}", start - lead + usize::from(count > 0))
+            };
+            shown.push(format!(
+                "@@ -{} +{} @@",
+                header(first.first.start, last.first.end),
+                header(first.second.start, last.second.end)
+            ));
+            let mut kept = first.first.start - lead;
+            for stretch in hunk {
+                shown.extend(marked(' ', old.get(kept..stretch.first.start)));
+                shown.extend(marked('-', old.get(stretch.first.clone())));
+                shown.extend(marked('+', new.get(stretch.second.clone())));
+                kept = stretch.first.end;
+            }
+            shown.extend(marked(' ', old.get(kept..kept + trail)));
+        }
+    }
+    shown
+}
+
+/// Each of `lines` behind `mark`, as `diff` writes them.
+fn marked<'lines>(mark: char, lines: Option<&'lines [&str]>) -> impl Iterator<Item = String> + 'lines {
+    lines.unwrap_or_default().iter().flat_map(move |line| {
+        let whole = line.strip_suffix('\n');
+        let ended = format!("{mark}{}", whole.unwrap_or(line));
+        [Some(ended), whole.is_none().then(|| "\\ No newline at end of file".to_owned())].into_iter().flatten()
+    })
+}
+
+/// One line per file that `--fix` left as it was.
+#[must_use]
+pub fn left_lines(left: &[(String, String)]) -> Vec<String> {
+    left.iter().map(|(path, reason)| format!("pleamar-lint: not fixed: {path}: {reason}")).collect()
+}
+
+/// The line that counts what `--fix` corrected.
+#[must_use]
+pub fn fixed_line(faults: usize, files: usize, dry_run: bool) -> String {
+    let dry = if dry_run { " (dry run, nothing written)" } else { "" };
+    format!("pleamar-lint: fixed: {} in {}{dry}", counted(faults, "fault"), counted(files, "file"))
+}
 
 /// [`levelled_lines`] with no level known: every finding is medium.
 #[must_use]

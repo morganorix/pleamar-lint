@@ -32,14 +32,14 @@ impl Proven {
 }
 
 /// How the two texts of a file are compared, with what each proof needs.
-enum Comparison {
+pub(super) enum Comparison {
     Names { admitted: BTreeSet<(String, String)> },
     Logic { compiler: Compiler, renamed: Renamed },
     Code,
 }
 
 impl Comparison {
-    fn new(proof: Proof, root: &Path) -> Result<Self, Error> {
+    pub(super) fn new(proof: Proof, root: &Path) -> Result<Self, Error> {
         Ok(match proof {
             Proof::SameNames => Self::Names {
                 admitted: admitted_names(&read_text_if_present(&root.join(ADMITTED))?.unwrap_or_default()),
@@ -52,7 +52,7 @@ impl Comparison {
     }
 
     /// What differs in the file `path`.
-    fn compare(&mut self, path: &str, before: &str, after: &str) -> Result<Vec<Deviation>, Error> {
+    pub(super) fn compare(&mut self, path: &str, before: &str, after: &str) -> Result<Vec<Deviation>, Error> {
         Ok(match self {
             Self::Names { admitted } => same_names(path, before, after, admitted),
             Self::Logic { compiler, renamed } => {
@@ -66,7 +66,7 @@ impl Comparison {
     }
 
     /// What differs over the whole project, once every file is compared.
-    fn conclude(&self) -> Vec<Deviation> {
+    pub(super) fn conclude(&self) -> Vec<Deviation> {
         match self {
             Self::Logic { renamed, .. } => renamed.deviations(),
             Self::Names { .. } | Self::Code => Vec::new(),

@@ -113,6 +113,39 @@ pub fn counted_lines(text: &str, extension: &str) -> Vec<(usize, String)> {
     lines
 }
 
+/// Whether the script `text`, whose name has `extension`, is read as a shell (not fish).
+#[must_use]
+pub fn is_shell(text: &str, extension: &str) -> bool {
+    let is_script = text.starts_with("#!") || matches!(extension, "sh" | "bash");
+    is_script && language_of(text, extension) == Language::Shell
+}
+
+/// For each line of the shell script `text`, where its comment starts and whether its end belongs
+/// to a text (string, here-document and its closing word) or cannot be told: it must be kept.
+#[must_use]
+pub fn shell_lines(text: &str) -> Vec<(Option<usize>, bool)> {
+    let mut state = State::default();
+    text.split('\n')
+        .map(|whole| {
+            let line = whole.strip_suffix('\r').unwrap_or(whole);
+            if state.in_doubt {
+                return (None, true);
+            }
+            if let Some(document) = state.documents.front() {
+                let closing = if document.indented { line.trim_start_matches('\t') } else { line };
+                if closing == document.end {
+                    state.documents.pop_front();
+                }
+                return (None, true);
+            }
+            let comment = read_line(line, Language::Shell, &mut state);
+            let odd_backslashes = (line.len() - line.trim_end_matches('\\').len()) % 2 == 1;
+            state.continued = comment.is_none() && odd_backslashes;
+            (comment, state.in_doubt || state.is_in_text())
+        })
+        .collect()
+}
+
 fn language_of<'text>(text: &'text str, extension: &str) -> Language {
     let Some(first) = text.lines().next().and_then(|line| line.strip_prefix("#!")) else {
         return match extension {

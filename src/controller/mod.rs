@@ -1,6 +1,7 @@
 //! The runner: command line, configuration, files, rules.
 
 pub mod arguments;
+pub mod fix;
 pub mod proofs;
 pub mod rename;
 pub mod runner;

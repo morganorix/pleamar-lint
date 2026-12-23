@@ -21,7 +21,7 @@ One object on one line of the standard output.
 | `findings` | faults, which make exit code 1 |
 | `doubts` | questions to check in the code; they never fail a run |
 | `reported` | faults of the rules in report mode; they never fail a run |
-| `summary` | `files` read, `rules` run, `baselined` faults kept quiet; on a partial check, `scope` with `changed`, `dependents` and `added` files |
+| `summary` | `files` read, `rules` run, `baselined` faults kept quiet; on a partial check, `scope` with `changed`, `dependents` and `added` files; after `--fix`, `fixed` with `faults` and `files` |
 
 Each item of `findings`, `doubts` and `reported` has `path` (from the project root), `line`, `rule`, `level`
 (`critical`, `high`, `medium`, `low`) and `message`.

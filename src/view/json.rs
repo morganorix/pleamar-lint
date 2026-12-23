@@ -23,10 +23,13 @@ impl CheckOutput for JsonOutput {
             }
             Summary::Asked | Summary::All(_) => String::new(),
         };
+        let fixed = check.fixed.map_or_else(String::new, |(faults, files)| {
+            format!(",\"fixed\":{{\"faults\":{faults},\"files\":{files}}}")
+        });
         let object = format!(
             "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"complete\":{},\"errors\":[{}],\
              \"findings\":{},\"doubts\":{},\"reported\":{},\
-             \"summary\":{{\"files\":{},\"rules\":{},\"baselined\":{}{scope}}}}}",
+             \"summary\":{{\"files\":{},\"rules\":{},\"baselined\":{}{scope}{fixed}}}}}",
             quoted(env!("CARGO_PKG_VERSION")),
             check.errors.is_empty(),
             errors.join(","),

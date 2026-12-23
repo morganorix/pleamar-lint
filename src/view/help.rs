@@ -17,7 +17,9 @@ Options:
   --plan                   write the plan of the rules in report mode
   --init                   write a starting configuration
   --rename MAP             replace whole names as MAP says
-  --dry-run                with --rename: write nothing
+  --fix [FILE...]          correct what can be proven (trailing spaces, useless exceptions,
+                           statements sharing a line), then check
+  --dry-run                with --rename or --fix: write nothing, --fix shows a diff
   --same-names BASE[..AFTER]  prove that only names changed
   --same-logic BASE[..AFTER]  prove that the Luau compiles to the same instructions
   --same-code BASE[..AFTER]   prove that only comments changed

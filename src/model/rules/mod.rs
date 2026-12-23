@@ -240,6 +240,12 @@ impl ActiveRule {
         self.name
     }
 
+    /// What `--fix` may correct of the faults of the rule.
+    #[must_use]
+    pub fn fixer(&self) -> Option<crate::model::fix::Fixer> {
+        self.rule.fixer()
+    }
+
     /// Whether the findings of the rule are only reported (`report = true`).
     #[must_use]
     pub fn in_report(&self) -> bool {

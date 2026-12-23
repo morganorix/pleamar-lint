@@ -4,7 +4,7 @@
 
 use crate::controller::arguments::{self, Action, Information, Request};
 use crate::controller::runner::{self, Outcome};
-use crate::controller::{proofs, rename, starter};
+use crate::controller::{fix, proofs, rename, starter};
 use crate::model::error::Error;
 use crate::model::format::Format;
 use crate::model::rules::Kind;
@@ -12,7 +12,9 @@ use crate::service::files::folder_to;
 use crate::service::project_rules::{self, Built};
 use crate::view::help::{help_lines, version_line};
 use crate::view::output::{Check, check_output};
-use crate::view::report::{error_line, plan_lines, proof_lines, rename_lines, started_line, written_line};
+use crate::view::report::{
+    diff_lines, error_line, fixed_line, left_lines, plan_lines, proof_lines, rename_lines, started_line, written_line,
+};
 use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
 
@@ -33,7 +35,7 @@ pub fn skill_main() -> ExitCode {
     }
     match project_rules::binary(&request.configuration, &request.root) {
         Ok(Some(built)) => delegate(&built),
-        Ok(None) => finish(&request, runner::run(&request)),
+        Ok(None) => check(&request, &[]),
         Err(error) => fail(&error_line(&error)),
     }
 }
@@ -47,10 +49,52 @@ pub fn main(project: &[Kind]) -> ExitCode {
     match request() {
         Ok(request) => match &request.action {
             Some(action) => perform(&request, action),
-            None => finish(&request, runner::run_with(&request, project)),
+            None => check(&request, project),
         },
         Err(error) => fail(&error_line(&error)),
     }
+}
+
+/// Checks, after correcting when `--fix` asks for it.
+fn check(request: &Request, project: &[Kind]) -> ExitCode {
+    let Some(asked) = &request.fix else {
+        return finish(request, runner::run_with(request, project), None);
+    };
+    let correction = match fix::run(request, asked, project) {
+        Ok(correction) => correction,
+        Err(error) => return fail(&error_line(&error)),
+    };
+    let fixed = (correction.faults, correction.changes.len());
+    let mut said = left_lines(&correction.left);
+    if asked.dry_run {
+        let mut lines = diff_lines(&correction.changes);
+        lines.append(&mut said);
+        lines.push(fixed_line(fixed.0, fixed.1, true));
+        if let Outcome::Incomplete { errors, .. } = &correction.outcome {
+            let failed: Vec<String> = errors.iter().map(|error| error_line(error)).collect();
+            tell(&failed);
+            return print(&lines, ExitCode::from(2));
+        }
+        return print(&lines, ExitCode::from(u8::from(!correction.changes.is_empty())));
+    }
+    // The JSON object is alone on the standard output.
+    if request.format == Format::Json {
+        tell(&said);
+    } else {
+        said.push(fixed_line(fixed.0, fixed.1, false));
+        let shown = print(&said, ExitCode::SUCCESS);
+        if shown != ExitCode::SUCCESS {
+            return shown;
+        }
+    }
+    finish(request, Ok(correction.outcome), Some(fixed))
+}
+
+/// Writes `lines` on the error output.
+fn tell(lines: &[String]) {
+    let mut output = std::io::stderr().lock();
+    // Nowhere left to report a failure to write the error output.
+    let _ = lines.iter().try_for_each(|line| writeln!(output, "{line}"));
 }
 
 /// The help or the version, printed when asked for.
@@ -125,14 +169,12 @@ fn show(request: &Request, check: &Check<'_>, code: ExitCode) -> ExitCode {
     };
     let printed = check_output(request.format, folder).printed(check);
     let shown = print(&printed.output, code);
-    let mut output = std::io::stderr().lock();
-    // Nowhere left to report a failure to write the error output.
-    let _ = printed.errors.iter().try_for_each(|line| writeln!(output, "{line}"));
+    tell(&printed.errors);
     shown
 }
 
 /// Prints the outcome of a run and returns its exit code.
-fn finish(request: &Request, outcome: Result<Outcome, Error>) -> ExitCode {
+fn finish(request: &Request, outcome: Result<Outcome, Error>, fixed: Option<(usize, usize)>) -> ExitCode {
     match outcome {
         Ok(Outcome::Listed { files, reason }) => {
             if let Some(reason) = reason {
@@ -147,10 +189,10 @@ fn finish(request: &Request, outcome: Result<Outcome, Error>) -> ExitCode {
         Ok(Outcome::Planned { entries, doubts }) => print(&plan_lines(&entries, &doubts), ExitCode::SUCCESS),
         Ok(Outcome::Checked { report, summary, levels }) => {
             let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };
-            show(request, &Check { report: &report, summary: &summary, levels: &levels, errors: &[] }, code)
+            show(request, &Check { report: &report, summary: &summary, levels: &levels, errors: &[], fixed }, code)
         }
         Ok(Outcome::Incomplete { report, summary, levels, errors }) => {
-            let check = Check { report: &report, summary: &summary, levels: &levels, errors: &errors };
+            let check = Check { report: &report, summary: &summary, levels: &levels, errors: &errors, fixed };
             show(request, &check, ExitCode::from(2))
         }
         Err(error) => fail(&error_line(&error)),

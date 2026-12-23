@@ -1,10 +1,12 @@
 //! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format FORMAT] [ROOT]`,
 //! `--help`, `--version`, `--init`, `--rename MAP [--dry-run]`,
+//! `--fix [--dry-run] [FILE]...`,
 //! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
 
 use crate::model::error::Error;
 use crate::model::format::Format;
 use crate::model::proof::Proof;
+use crate::service::files::is_folder;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -30,6 +32,15 @@ pub fn information(arguments: impl IntoIterator<Item = OsString>) -> Option<Info
         }
     }
     version
+}
+
+/// `--fix [--dry-run] [FILE]...`: correct what can be proven, then check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fix {
+    /// Only show the changes.
+    pub dry_run: bool,
+    /// The files named; none for the usual scope.
+    pub files: Vec<PathBuf>,
 }
 
 /// What is asked instead of checking the rules.
@@ -104,6 +115,8 @@ pub struct Request {
     pub action: Option<Action>,
     /// Form of the output of a check (`--format`).
     pub format: Format,
+    /// Correct before checking (`--fix`).
+    pub fix: Option<Fix>,
 }
 
 /// Configuration file of a project, relative to its root.
@@ -136,7 +149,6 @@ impl Request {
 /// [`Error::Usage`] for an unknown option, a missing `--config` value, an unknown `--format`, options
 /// that exclude each other or a second root.
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Error> {
-    let mut root: Option<PathBuf> = None;
     let mut configuration: Option<PathBuf> = None;
     let mut reach = Reach::Changed;
     let mut list_only = false;
@@ -144,11 +156,14 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut plan = false;
     let mut dry_run = false;
     let mut format = Format::Text;
+    let mut fix = false;
+    let mut positionals: Vec<String> = Vec::new();
     let mut actions: Vec<Action> = Vec::new();
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--all" => reach = Reach::All,
+            "--fix" => fix = true,
             "--scope" => list_only = true,
             "--write-baseline" => write_baseline = true,
             "--plan" => plan = true,
@@ -167,9 +182,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
                 configuration = Some(PathBuf::from(value));
             }
             option if option.starts_with('-') => return Err(Error::Usage(format!("unknown option `{option}`"))),
-            _ if root.is_some() => return Err(Error::Usage(format!("unexpected argument `{argument}`"))),
-            _ => root = Some(PathBuf::from(argument)),
+            _ => positionals.push(argument),
         }
+    }
+    let (root, files) = root_and_files(positionals, fix)?;
+    if fix && (write_baseline || plan || list_only || !actions.is_empty()) {
+        return Err(Error::Usage(
+            "`--fix` excludes `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options"
+                .to_owned(),
+        ));
     }
     if format != Format::Text && (list_only || write_baseline || plan || !actions.is_empty()) {
         return Err(Error::Usage(
@@ -192,10 +213,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut action = actions.pop();
     match &mut action {
         Some(Action::Rename { dry_run: chosen, .. }) => *chosen = dry_run,
-        _ if dry_run => return Err(Error::Usage("`--dry-run` goes with `--rename`".to_owned())),
+        _ if dry_run && !fix => {
+            return Err(Error::Usage("`--dry-run` goes with `--rename` or `--fix`".to_owned()));
+        }
         _ => {}
     }
-    if write_baseline || plan {
+    // Named files are checked whole, whatever changed.
+    if write_baseline || plan || !files.is_empty() {
         reach = Reach::All;
     }
     let root = root.unwrap_or_else(|| PathBuf::from("."));
@@ -214,7 +238,25 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         plan,
         action,
         format,
+        fix: fix.then_some(Fix { dry_run, files }),
     })
+}
+
+/// The root of the project and, with `--fix`, the files to correct, among the arguments that are not options.
+fn root_and_files(positionals: Vec<String>, fix: bool) -> Result<(Option<PathBuf>, Vec<PathBuf>), Error> {
+    let mut root = None;
+    let mut files = Vec::new();
+    for argument in positionals {
+        let path = PathBuf::from(&argument);
+        if root.is_none() && (!fix || is_folder(&path)) {
+            root = Some(path);
+        } else if fix && !is_folder(&path) {
+            files.push(path);
+        } else {
+            return Err(Error::Usage(format!("unexpected argument `{argument}`")));
+        }
+    }
+    Ok((root, files))
 }
 
 /// The format of the value of `--format`.

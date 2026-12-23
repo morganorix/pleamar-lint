@@ -115,6 +115,22 @@ fn retry_failures(
     }
 }
 
+/// The text of the configuration of `request`, and what it says.
+pub(super) fn configuration_of(request: &Request, project: &[Kind]) -> Result<(String, Configuration), Error> {
+    let path = request.configuration.display().to_string();
+    let text = read_text(&request.configuration).map_err(|error| Error::Configuration {
+        path: path.clone(),
+        line: None,
+        message: no_path(&error),
+    })?;
+    let configuration = Configuration::parse_with_project(&text, project).map_err(|error| Error::Configuration {
+        path,
+        line: error.line,
+        message: error.message,
+    })?;
+    Ok((text, configuration))
+}
+
 /// Runs `request` with the kinds of rules of the `project` besides those of the program.
 ///
 /// # Errors
@@ -124,17 +140,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     if !is_folder(&request.root) {
         return Err(Error::Read { path: request.root.display().to_string(), message: "not a folder".to_owned() });
     }
-    let configuration_path = request.configuration.display().to_string();
-    let text = read_text(&request.configuration).map_err(|error| Error::Configuration {
-        path: configuration_path.clone(),
-        line: None,
-        message: no_path(&error),
-    })?;
-    let configuration = Configuration::parse_with_project(&text, project).map_err(|error| Error::Configuration {
-        path: configuration_path,
-        line: error.line,
-        message: error.message,
-    })?;
+    let (text, configuration) = configuration_of(request, project)?;
     let baseline_path = request.root.join(baseline::FILE);
     let noted = if request.write_baseline { Baseline::default() } else { read_baseline(&baseline_path)? };
     let project = match &request.selection {
@@ -264,7 +270,7 @@ fn unjudged_pairs(errors: &[Error], judged: &BTreeSet<(String, String)>) -> Vec<
 }
 
 /// The baseline of the project; empty when it has no file.
-fn read_baseline(path: &std::path::Path) -> Result<Baseline, Error> {
+pub(super) fn read_baseline(path: &std::path::Path) -> Result<Baseline, Error> {
     let shown = path.display().to_string();
     match read_text_if_present(path)? {
         None => Ok(Baseline::default()),

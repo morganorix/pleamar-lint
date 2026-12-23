@@ -30,6 +30,8 @@ The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a scr
 - Luau that does nothing or is most likely wrong: `a = a`, empty blocks, `x / 0`, and on request unused
   parameters ([docs/rules.md](docs/rules.md)).
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
+- Correction of what can be proven (end spaces, useless exceptions, statements sharing a line): `--fix [--dry-run]`
+  ([docs/fix.md](docs/fix.md)).
 - Renaming from a map, all or nothing: `--rename MAP [--dry-run]` ([docs/rename.md](docs/rename.md)).
 - Proof that only names changed: `--same-names BASE[..AFTER]`.
 - Proof that the Luau compiles to the same instructions: `--same-logic BASE[..AFTER]`.

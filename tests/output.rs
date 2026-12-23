@@ -270,11 +270,13 @@ fn github_annotates_faults_and_doubts_then_gives_the_summary_of_text() {
     let (code, output, errors) = run_in(&project.0, &["--all", "--format", "github"]);
     assert_eq!((code, errors.as_str()), (1, ""), "{output}");
     let lines: Vec<&str> = output.lines().collect();
-    assert_eq!(lines.len(), 3, "{output}");
+    assert_eq!(lines.len(), 4, "{output}");
     assert_eq!(lines[0], "::error file=a.sh,line=1,title=whitespace::trailing space");
     assert!(lines[1].starts_with("::warning file=a.luau,line=1,title=undeclared-write::"), "{output}");
     let (_, plain, _) = run_in(&project.0, &["--all"]);
-    assert!(plain.lines().any(|line| line == lines[2]) && lines[2].starts_with("pleamar-lint: 1 finding"), "{output}");
+    assert!(lines[2].starts_with("pleamar-lint: 1 finding"), "{output}");
+    assert_eq!(lines[3], "pleamar-lint: 1 in report (later 1): --plan");
+    assert!(plain.ends_with(&format!("{}\n{}\n", lines[2], lines[3])), "{plain}");
 }
 
 #[test]

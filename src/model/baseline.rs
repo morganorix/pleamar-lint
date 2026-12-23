@@ -2,6 +2,7 @@
 //! A fault is recognised by its rule, its file and the text of its line, not by its line number:
 //! moving a line changes nothing. Pure logic: the text of the file comes from outside.
 
+use crate::core::quote::quoted;
 use crate::model::finding::Finding;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -181,22 +182,6 @@ pub fn render(entries: &[Entry]) -> String {
         ]);
     }
     text
-}
-
-/// `text` as a TOML basic string.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' => out += "\\\"",
-            '\\' => out += "\\\\",
-            '\t' => out += "\\t",
-            other if other.is_control() => out.extend(format!("\\u{:04X}", u32::from(other)).chars()),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn line_at(text: &str, offset: usize) -> usize {

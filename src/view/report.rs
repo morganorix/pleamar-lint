@@ -226,6 +226,21 @@ pub fn scoped_lines(report: &Report, levels: &Levels, summary: &Summary) -> Vec<
     lines
 }
 
+/// Lines of a check for a person: those of [`scoped_lines`]; when a rule did not run (not
+/// `complete`) and nothing was found, only the doubts, never a green line.
+#[must_use]
+pub fn check_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool) -> Vec<String> {
+    if complete || !report.is_clean() { scoped_lines(report, levels, summary) } else { doubt_lines(report, levels) }
+}
+
+/// The [`check_lines`] that sum the check up, without one line per finding.
+#[must_use]
+pub fn summary_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool) -> Vec<String> {
+    let mut lines = check_lines(report, levels, summary, complete);
+    lines.retain(|line| line.starts_with("pleamar-lint: "));
+    lines
+}
+
 fn counted(count: usize, noun: &str) -> String {
     if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") }
 }

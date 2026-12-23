@@ -1,9 +1,9 @@
-//! `--format github`: workflow commands of GitHub Actions, then the summary line of the text
-//! output (`docs/output.md`). The faults of rules in report mode are not annotated.
+//! `--format github`: workflow commands of GitHub Actions, then the summary of the text output
+//! (`docs/output.md`). The faults of rules in report mode are only counted.
 
 use crate::model::finding::Finding;
 use crate::view::output::{Check, CheckOutput, Printed};
-use crate::view::report::scoped_lines;
+use crate::view::report::summary_lines;
 
 /// Annotations of GitHub.
 #[derive(Debug)]
@@ -30,11 +30,7 @@ impl CheckOutput for GithubOutput {
         let mut output: Vec<String> = report.findings.iter().map(|one| self.annotation("error", one)).collect();
         output.extend(report.doubts.iter().map(|one| self.annotation("warning", one)));
         output.extend(check.errors.iter().map(|error| format!("::warning::{}", data(&error.to_string()))));
-        // Never a green line when a rule did not run.
-        if check.errors.is_empty() || !report.is_clean() {
-            let lines = scoped_lines(report, check.levels, check.summary);
-            output.extend(lines.into_iter().find(|line| line.starts_with("pleamar-lint: ")));
-        }
+        output.extend(summary_lines(report, check.levels, check.summary, check.errors.is_empty()));
         Printed { output, errors: Vec::new() }
     }
 }

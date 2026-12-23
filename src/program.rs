@@ -8,12 +8,12 @@ use crate::controller::{proofs, rename, starter};
 use crate::model::error::Error;
 use crate::model::format::Format;
 use crate::model::rules::Kind;
+use crate::service::files::folder_to;
 use crate::service::project_rules::{self, Built};
 use crate::view::help::{help_lines, version_line};
 use crate::view::output::{Check, check_output};
 use crate::view::report::{error_line, plan_lines, proof_lines, rename_lines, started_line, written_line};
 use std::io::{ErrorKind, Write};
-use std::path::Path;
 use std::process::ExitCode;
 
 /// `pleamar-lint`: runs the binary of the project rules when the project has a crate of rules
@@ -115,19 +115,6 @@ fn delegate(built: &Built) -> ExitCode {
 /// Whether the error output of the binary of a project says that it does not know `--format`.
 fn refuses_format(errors: &[u8]) -> bool {
     String::from_utf8_lossy(errors).contains("unknown option `--format`")
-}
-
-/// From the current folder to `root`, empty or ending with `/`; `root` as given when it is not
-/// inside the current folder.
-fn folder_to(root: &Path) -> String {
-    let inside = std::env::current_dir()
-        .and_then(|current| current.canonicalize())
-        .ok()
-        .zip(root.canonicalize().ok())
-        .and_then(|(current, full)| full.strip_prefix(current).ok().map(Path::to_path_buf));
-    let folder = inside.as_deref().unwrap_or(root).to_string_lossy();
-    let folder = folder.trim_end_matches('/');
-    if folder.is_empty() { String::new() } else { format!("{folder}/") }
 }
 
 /// Prints a check in the form asked for.

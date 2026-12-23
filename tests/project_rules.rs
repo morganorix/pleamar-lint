@@ -84,6 +84,21 @@ fn project_rule_finds_is_silent_is_rebuilt_and_breaks_in_one_line() {
         text(&output.stdout)
     );
 
+    // The binary of the project prints the form asked for, with the rule of the project in it.
+    let output = run_as(&root, &["--all", "--format", "json"]);
+    let shown = text(&output.stdout);
+    assert_eq!((output.status.code(), shown.lines().count()), (Some(1), 1), "{shown}{}", text(&output.stderr));
+    assert!(shown.starts_with("{\"format_version\":1,"), "{shown}");
+    assert!(
+        shown.contains("\"path\":\"src/Root.plm\",\"line\":3,\"rule\":\"no-todo\",\"level\":\"medium\""),
+        "{shown}"
+    );
+    let output = run_as(&root, &["--all", "--format", "github"]);
+    let shown = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{shown}{}", text(&output.stderr));
+    assert!(shown.starts_with("::error file="), "{shown}");
+    assert!(shown.contains("src/Root.plm,line=3,title=no-todo::`TODO` left in the code\n"), "{shown}");
+
     // Changed crate: built again, its new message is given.
     edit(&rules, "left in the code", "still in the code");
     let output = run(&root);

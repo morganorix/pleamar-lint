@@ -39,7 +39,8 @@ changing it: ignore the fields you do not know. The text of the messages is not 
 
 [Workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) of GitHub
 Actions: `::error` for each fault, `::warning` for each doubt and for each rule that could not run, then the summary
-line of the text output (none is green when a rule could not run). Faults of rules in report mode are not annotated.
+of the text output (never a green line when a rule could not run). Faults of rules in report mode are not annotated,
+only counted in that summary.
 
 Paths start from the current folder, which in a workflow is the folder of the repository: when `ROOT` is a
 subfolder, it is put before each path.
@@ -55,5 +56,5 @@ subfolder, it is put before each path.
 
 Rules that run an external tool need it installed in the job too ([../vendor/README.md](../vendor/README.md)).
 
-GitHub shows only a limited number of annotations: 10 errors and 10 warnings per step. The others stay in the log
-of the step, and the summary line counts every fault.
+GitHub shows only a limited number of annotations: 10 errors and 10 warnings per step, 50
+in all per job. The others stay in the log of the step, and the summary line counts every fault.

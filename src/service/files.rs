@@ -44,6 +44,20 @@ pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Res
     Ok(found)
 }
 
+/// From the current folder to `root`, empty or ending with `/`; `root` as given when it is not
+/// inside the current folder.
+#[must_use]
+pub fn folder_to(root: &Path) -> String {
+    let inside = std::env::current_dir()
+        .and_then(|current| current.canonicalize())
+        .ok()
+        .zip(root.canonicalize().ok())
+        .and_then(|(current, full)| full.strip_prefix(current).ok().map(Path::to_path_buf));
+    let folder = inside.as_deref().unwrap_or(root).to_string_lossy();
+    let folder = folder.trim_end_matches('/');
+    if folder.is_empty() { String::new() } else { format!("{folder}/") }
+}
+
 /// Content of a file as text; bytes that are not UTF-8 are replaced.
 ///
 /// # Errors

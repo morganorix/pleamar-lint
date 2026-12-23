@@ -7,5 +7,6 @@ pub mod luau_blocks;
 pub mod path;
 pub mod pattern;
 pub mod plm;
+pub mod quote;
 pub mod script;
 pub mod words;

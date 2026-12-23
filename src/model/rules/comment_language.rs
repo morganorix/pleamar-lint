@@ -10,10 +10,10 @@
 //! A doubt on a hint: a shorter block, or a comment after code of any length, is a question when it
 //! has at least `HINT_MINIMUM_WORDS` words, no common English word, no sure fault, and a hint among
 //! its words written in lower case: one of `HINT_WORDS` or of the option `words` (the parts around
-//! an apostrophe included), or an accented Latin letter. The English prefix `non-` is no hint.
+//! an apostrophe included), or a Latin letter that English does not write (`é`, `ß`, `ø`). The English prefix `non-` is no hint.
 //!
-//! Quoted texts, paths, identifiers, addresses and code are not words. Accented letters alone are no
-//! sign of another language (proper names), and a symbol or an arrow is no letter.
+//! Quoted texts, paths, identifiers, addresses and code are not words. An accented letter is a
+//! hint only, never a sign for the two other degrees (proper names), and a symbol or an arrow is no letter.
 //!
 //! Options: `comment` (required: the token that starts a comment), `words` (more words that
 //! betray another language, added to the short lists of the program) and `message` (of the sure fault).
@@ -50,8 +50,8 @@ const HINT_WORDS: &[&str] = &[
     "avec", "cette", "dans", "des", "est", "les", "mais", "nous", "pour", "qui", "sont", "une", "vous", "los", "pero",
     "este", "esta", "una", "por", "das", "und", "ist", "nicht", "eine", "auf", "wird", "sind", "auch", "oder", "le",
     "la", "du", "et", "ou", "au", "sur", "ce", "ces", "ses", "leur", "puis", "donc", "chaque", "ne", "pas", "el",
-    "gli", "della", "delle", "di", "che", "per", "ein", "zu", "dem", "den", "bei", "nur", "für", "não", "uma", "het",
-    "een", "voor", "niet",
+    "gli", "della", "delle", "di", "che", "ein", "zu", "dem", "den", "bei", "nur", "für", "não", "uma", "het", "een",
+    "voor", "niet",
 ];
 
 /// Fewest letters outside the Latin script for a sure fault: `Δ` or `2π` alone is a symbol.
@@ -397,7 +397,6 @@ mod tests {
     #[test]
     fn project_words_are_added_and_the_same_word_twice_counts_once() {
         let text = "// Le bouton\n// des des\n";
-        // The same word twice is no sure fault; the short block has a hint.
         assert_eq!(degrees("comment = '//'", text), (vec![], vec![1]));
         assert_eq!(lines("comment = '//'\nwords = ['le', 'Bouton']", text), [1]);
     }
@@ -513,7 +512,6 @@ mod tests {
 
     #[test]
     fn a_word_with_an_apostrophe_counts_once() {
-        // Three words only, but `l'écran` has an accented letter.
         assert_eq!(degrees("comment = '--'", "-- l'écran s'ouvre d'abord\n"), (vec![], vec![1]));
         assert_eq!(degrees("comment = '--'", "-- L’écran s’ouvre d’abord ici\n"), silent());
         let found = rule("comment = '--'").check("-- l'écran ferme le panneau d'abord\n");

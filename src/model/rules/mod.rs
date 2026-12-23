@@ -177,11 +177,13 @@ pub(crate) fn code_of<'line>(line: &'line str, comment: Option<&str>) -> &'line 
 }
 
 /// The code and the comment of `line`, cut at the first `comment` that is not inside a text between
-/// double quotes (`"https://..."`).
+/// double quotes (`"https://..."`). A `#` only starts a comment where a word starts: `$#`, `${name#*/}`.
 pub(crate) fn split_comment<'line>(line: &'line str, comment: &str) -> Option<(&'line str, &'line str)> {
     line.match_indices(comment).find_map(|(start, _)| {
         let (code, rest) = line.split_at_checked(start)?;
-        (!ends_inside_text(code, comment)).then(|| (code, rest.strip_prefix(comment).unwrap_or(rest)))
+        let starts_word = comment != "#"
+            || code.chars().next_back().is_none_or(|before| before.is_whitespace() || ";&|()<>".contains(before));
+        (starts_word && !ends_inside_text(code, comment)).then(|| (code, rest.strip_prefix(comment).unwrap_or(rest)))
     })
 }
 
@@ -421,6 +423,17 @@ mod tests {
         assert_eq!(split_comment(r#"local a = "x \" -- y""#, "--"), None);
         assert_eq!(code_of(r#"let a = "https://b""#, Some("//")), r#"let a = "https://b""#);
         assert_eq!(code_of("let a = 1 // it's \"b", Some("//")), "let a = 1 ");
+    }
+
+    #[test]
+    fn in_a_shell_a_comment_starts_a_word() {
+        for code in ["[ $# -le 5 ] || exit 2", "echo ${#name} ${path#*/} ${path##*/}", "echo $((16#ff)) a#b"] {
+            assert_eq!(split_comment(code, "#"), None, "{code}");
+        }
+        assert_eq!(split_comment("[ $# -le 5 ] # note", "#"), Some(("[ $# -le 5 ] ", " note")));
+        assert_eq!(split_comment("run;# note", "#"), Some(("run;", " note")));
+        assert_eq!(split_comment("# note", "#"), Some(("", " note")));
+        assert_eq!(split_comment("a=1// note", "//"), Some(("a=1", " note")));
     }
 
     #[test]

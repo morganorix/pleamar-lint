@@ -361,7 +361,7 @@ Correct: the block in one shared function. Exception: `-- pleamar-lint: allow si
 
 ## comment-language
 
-**Purpose:** a comment that is not in English. The rule tells two degrees apart.
+**Purpose:** a comment that is not in English. The rule tells a fault from a doubt.
 
 **Fault** (sure), line by line, on a comment alone on its line, after code, or in a Luau block comment (`--[[ ]]`):
 - two different words that only another language uses (function words of French, Spanish and German: `les`, `pour`,
@@ -381,7 +381,7 @@ these must be true:
 - no sure fault on the comment;
 - a hint, searched only in the words written all in lower case: a word of a second closed list of the program
   (`le`, `dans`, `los`, `della`, `nicht`, `não`, `niet`...) or of the option `words`, the parts around an apostrophe
-  included (`d'une`), or an accented Latin letter (`âge`, `l'écran`). The English prefix `non-` gives no hint.
+  included (`d'une`), or a Latin letter that English does not write (`âge`, `l'écran`, `groß`). The English prefix `non-` gives no hint.
 
 The message names the hint: `` `le` is no English word: is this comment in English? ``. So `// le menu` and
 `x = 1 -- Ferme le panneau après délai` get a doubt, `// the menu` and `// Zoé Müller` none.
@@ -389,8 +389,8 @@ The message names the hint: `` `le` is no English word: is this comment in Engli
 A word with an apostrophe counts once (`l'écran`), a contraction is English (`don't`, `it's`), and the reason of a
 `pleamar-lint: allow` does not count.
 
-In both degrees these are no words: texts between quotes or backquotes, paths, identifiers, addresses and code.
-Accented letters alone are no sign of another language (proper names).
+In every degree these are no words: texts between quotes or backquotes, paths, identifiers, addresses and code.
+An accented letter is a hint only: it counts neither for the fault nor for the doubt of 5 words (proper names).
 
 **Options:** `comment` (required: the token that starts a comment, for example `//`, `--` or `#`; a `#!` first line is not a
 comment), `words` (more words that betray another language, added to the short lists of the program), `message`

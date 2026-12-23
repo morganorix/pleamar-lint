@@ -13,8 +13,9 @@ No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/confi
 ## Run
 
 ```sh
-<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [ROOT]
+<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--format text|json|github] [ROOT]
 <skill folder>/target/release/pleamar-lint --init [ROOT]      # writes a starting configuration, once
+<skill folder>/target/release/pleamar-lint --help | --version
 ```
 
 `ROOT` is the project folder (default: current folder).
@@ -84,6 +85,7 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 ## More
 
 - `docs/start.md`: first use on a machine and on a project.
+- `docs/output.md`: `--format json` and `--format github`.
 - `docs/config.md`: configuration format.
 - `docs/scope.md`: targeted scope, cache, `--scope`.
 - `docs/baseline.md`: baseline of known faults, `--write-baseline`.

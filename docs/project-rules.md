@@ -19,6 +19,8 @@ binary): do not run it on a project you do not trust.
   the run: one line, exit code 2.
 - A crate modified while it is built is not recorded as built: one `pleamar-lint: warning: …` line, and the next
   run builds it again.
+- A crate that depends on an older `pleamar-lint`, which does not know `--format`, stops a run given this option:
+  one line that says to update the dependency, exit code 2.
 - The binary must end with exit code 0, 1 or 2; any other end (a panic, a signal) is one line
   `pleamar-lint: error: project rules: …`, exit code 2.
 - It is built again only when a file of the crate, or `pleamar-lint` itself, changed since the last build: once

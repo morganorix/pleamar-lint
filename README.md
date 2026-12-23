@@ -32,6 +32,8 @@ The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a scr
 - Proof that only names changed: `--same-names BASE[..AFTER]`.
 - Proof that the Luau compiles to the same instructions: `--same-logic BASE[..AFTER]`.
 - Proof that only comments changed: `--same-code BASE[..AFTER]`.
+- Output for programs: `--format json`, or `--format github` for annotations in GitHub Actions
+  ([docs/output.md](docs/output.md)).
 - Folders and files never read: `[project] ignore` in `config.toml`; what git ignores is left out too.
 - Faults already there can be noted, so that only new ones are reported ([docs/baseline.md](docs/baseline.md)).
 

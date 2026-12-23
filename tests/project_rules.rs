@@ -43,8 +43,12 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn run(root: &Path) -> Output {
+    run_as(root, &["--all"])
+}
+
+fn run_as(root: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
-        .args(["--all"])
+        .args(arguments)
         .arg(root)
         // The dependencies of the crate are those of the skill, already downloaded.
         .env("CARGO_NET_OFFLINE", "true")
@@ -88,6 +92,17 @@ fn project_rule_finds_is_silent_is_rebuilt_and_breaks_in_one_line() {
         "{}",
         text(&output.stdout)
     );
+
+    // Rules built against a linter that does not know `--format`: said in words that help.
+    let old = "fn main() -> ExitCode { if true { eprintln!(\"pleamar-lint: error: unknown option `--format`; usage: x\"); \
+               return ExitCode::from(2) }";
+    edit(&rules, "fn main() -> ExitCode {", old);
+    let output = run_as(&root, &["--all", "--format", "json"]);
+    let error = text(&output.stderr);
+    assert_eq!((output.status.code(), text(&output.stdout).as_str()), (Some(2), ""), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.contains("built against an older pleamar-lint that does not know `--format`"), "{error}");
+    edit(&rules, old, "fn main() -> ExitCode {");
 
     // Rules that panic: one line, exit code 2, not the 101 of the panic.
     edit(&rules, "fn main() -> ExitCode {", "fn main() -> ExitCode { if true { panic!(\"boom\") }");

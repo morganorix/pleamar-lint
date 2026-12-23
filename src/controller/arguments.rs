@@ -1,9 +1,36 @@
-//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [ROOT]`, `--init`, `--rename MAP [--dry-run]`,
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format FORMAT] [ROOT]`,
+//! `--help`, `--version`, `--init`, `--rename MAP [--dry-run]`,
 //! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
 
 use crate::model::error::Error;
+use crate::model::format::Format;
 use crate::model::proof::Proof;
+use std::ffi::OsString;
 use std::path::PathBuf;
+
+/// What is told about the program itself, without reading any project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Information {
+    /// `--help`, `-h`.
+    Help,
+    /// `--version`, `-V`.
+    Version,
+}
+
+/// Whether the arguments ask about the program, which wins over everything else they say; the help
+/// wins over the version.
+pub fn information(arguments: impl IntoIterator<Item = OsString>) -> Option<Information> {
+    let mut version = None;
+    for argument in arguments {
+        if argument == "-h" || argument == "--help" {
+            return Some(Information::Help);
+        }
+        if argument == "-V" || argument == "--version" {
+            version = Some(Information::Version);
+        }
+    }
+    version
+}
 
 /// What is asked instead of checking the rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +102,8 @@ pub struct Request {
     pub plan: bool,
     /// Rename or prove instead of checking.
     pub action: Option<Action>,
+    /// Form of the output of a check (`--format`).
+    pub format: Format,
 }
 
 /// Configuration file of a project, relative to its root.
@@ -104,7 +133,8 @@ impl Request {
 ///
 /// # Errors
 ///
-/// [`Error::Usage`] for an unknown option, a missing `--config` value or a second root.
+/// [`Error::Usage`] for an unknown option, a missing `--config` value, an unknown `--format`, options
+/// that exclude each other or a second root.
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Error> {
     let mut root: Option<PathBuf> = None;
     let mut configuration: Option<PathBuf> = None;
@@ -113,6 +143,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut write_baseline = false;
     let mut plan = false;
     let mut dry_run = false;
+    let mut format = Format::Text;
     let mut actions: Vec<Action> = Vec::new();
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
@@ -130,6 +161,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             "--same-names" => actions.push(prove(Proof::SameNames, arguments.next())?),
             "--same-logic" => actions.push(prove(Proof::SameLogic, arguments.next())?),
             "--same-code" => actions.push(prove(Proof::SameCode, arguments.next())?),
+            "--format" => format = format_named(arguments.next().as_deref())?,
             "--config" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--config` needs a file".to_owned()))?;
                 configuration = Some(PathBuf::from(value));
@@ -138,6 +170,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             _ if root.is_some() => return Err(Error::Usage(format!("unexpected argument `{argument}`"))),
             _ => root = Some(PathBuf::from(argument)),
         }
+    }
+    if format != Format::Text && (list_only || write_baseline || plan || !actions.is_empty()) {
+        return Err(Error::Usage(
+            "`--format json` and `--format github` only go with a check, not with `--init`, `--rename`, `--same-*`, `--scope`, `--plan` or `--write-baseline`"
+                .to_owned(),
+        ));
     }
     if list_only && write_baseline {
         return Err(Error::Usage("`--scope` and `--write-baseline` exclude each other".to_owned()));
@@ -175,7 +213,21 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         write_baseline,
         plan,
         action,
+        format,
     })
+}
+
+/// The format of the value of `--format`.
+fn format_named(value: Option<&str>) -> Result<Format, Error> {
+    match value {
+        Some("text") => Ok(Format::Text),
+        Some("json") => Ok(Format::Json),
+        Some("github") => Ok(Format::Github),
+        other => {
+            let given = other.map_or_else(String::new, |value| format!(", not `{value}`"));
+            Err(Error::Usage(format!("`--format` takes text, json or github{given}")))
+        }
+    }
 }
 
 /// The proof of `versions`, written `BASE` or `BASE..AFTER`.

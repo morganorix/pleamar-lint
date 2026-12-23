@@ -6,6 +6,7 @@ pub mod configuration;
 pub mod error;
 pub mod exception;
 pub mod finding;
+pub mod format;
 pub mod level;
 pub mod logic;
 pub mod plan;

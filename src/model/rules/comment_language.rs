@@ -7,11 +7,16 @@
 //! `MINIMUM_WORDS` words and no common English word (`ENGLISH_WORDS`) is a question on the first
 //! line, unless the block already has a sure fault.
 //!
+//! A doubt on a hint: a shorter block, or a comment after code of any length, is a question when it
+//! has at least `HINT_MINIMUM_WORDS` words, no common English word, no sure fault, and a hint among
+//! its words written in lower case: one of `HINT_WORDS` or of the option `words` (the parts around
+//! an apostrophe included), or an accented Latin letter. The English prefix `non-` is no hint.
+//!
 //! Quoted texts, paths, identifiers, addresses and code are not words. Accented letters alone are no
 //! sign of another language (proper names), and a symbol or an arrow is no letter.
 //!
 //! Options: `comment` (required: the token that starts a comment), `words` (more words that
-//! betray another language, added to the short list of the program) and `message` (of the sure fault).
+//! betray another language, added to the short lists of the program) and `message` (of the sure fault).
 
 use crate::core::luau::{with_line_comments, without_strings};
 use crate::model::exception::MARKER;
@@ -33,6 +38,21 @@ const DEFAULT_MESSAGE: &str = "comment is not in English";
 
 /// Fewest words of a block of comment lines for a doubt.
 const MINIMUM_WORDS: usize = 5;
+
+/// Fewest words of a short or trailing comment for a doubt on a hint.
+const HINT_MINIMUM_WORDS: usize = 2;
+
+/// The closed list of words that hint at another language in a short or trailing comment.
+/// Left out on purpose, since English comments hold them: `mit` (the licence), `non` (the prefix),
+/// `y`, `o`, `sin`, `em`, `der`, `os`, `sans`, `lo`, `plus`, `op`, `en`, `al`, `da`, `com`, `con`,
+/// `aux`, `del`.
+const HINT_WORDS: &[&str] = &[
+    "avec", "cette", "dans", "des", "est", "les", "mais", "nous", "pour", "qui", "sont", "une", "vous", "los", "pero",
+    "este", "esta", "una", "por", "das", "und", "ist", "nicht", "eine", "auf", "wird", "sind", "auch", "oder", "le",
+    "la", "du", "et", "ou", "au", "sur", "ce", "ces", "ses", "leur", "puis", "donc", "chaque", "ne", "pas", "el",
+    "gli", "della", "delle", "di", "che", "per", "ein", "zu", "dem", "den", "bei", "nur", "für", "não", "uma", "het",
+    "een", "voor", "niet",
+];
 
 /// Fewest letters outside the Latin script for a sure fault: `Δ` or `2π` alone is a symbol.
 const MINIMUM_FOREIGN_LETTERS: usize = 2;
@@ -88,6 +108,8 @@ pub struct CommentLanguageOptions {
 pub struct CommentLanguage {
     comment: String,
     words: BTreeSet<String>,
+    /// The words of the option `words` alone: they are hints too.
+    project_words: BTreeSet<String>,
     message: String,
 }
 
@@ -96,13 +118,10 @@ impl Configurable for CommentLanguage {
 
     fn configured(options: CommentLanguageOptions) -> Result<Self, String> {
         let comment = optional_comment(options.comment, "comment")?.ok_or("option `comment` is missing")?;
-        let words = FOREIGN_WORDS
-            .iter()
-            .map(|word| (*word).to_owned())
-            .chain(options.words.iter().map(|word| word.to_lowercase()))
-            .collect();
+        let project_words: BTreeSet<String> = options.words.iter().map(|word| word.to_lowercase()).collect();
+        let words = FOREIGN_WORDS.iter().map(|word| (*word).to_owned()).chain(project_words.iter().cloned()).collect();
         let message = if options.message.is_empty() { DEFAULT_MESSAGE.to_owned() } else { options.message };
-        Ok(Self { comment, words, message })
+        Ok(Self { comment, words, project_words, message })
     }
 }
 
@@ -133,7 +152,10 @@ impl Rule for CommentLanguage {
             self.judge_block(first, &block, &mut findings);
             block.clear();
             if let Some((_, comment)) = split {
-                self.judge_lines(number, &prose(self.without_marker(comment)), &mut findings);
+                let prose = prose(self.without_marker(comment));
+                if !self.judge_lines(number, &prose, &mut findings) {
+                    self.judge_hint(number, &without_reasons(&prose), &mut findings);
+                }
             }
         }
         self.judge_block(first, &block, &mut findings);
@@ -167,18 +189,41 @@ impl CommentLanguage {
         if self.judge_lines(first, &prose, findings) {
             return;
         }
-        // The reason of an exception is about a rule: it does not tell the language of the comment.
-        let words: Vec<String> = prose
-            .split('\n')
-            .filter_map(|line| line.split(MARKER).next())
-            .flat_map(words)
-            .map(str::to_lowercase)
-            .collect();
-        if words.len() >= MINIMUM_WORDS && !words.iter().any(|word| is_english(word)) {
-            let count = words.len();
+        let own = without_reasons(&prose);
+        let count = words(&own).count();
+        if count < MINIMUM_WORDS {
+            self.judge_hint(first, &own, findings);
+        } else if !has_english_word(&own) {
             let message = format!("no common English word in {count} words: is this comment in English?");
             findings.push(LineFinding::doubt(first, message));
         }
+    }
+
+    /// The doubt of a short or trailing comment, on line `number`, when a word of `prose` hints at
+    /// another language.
+    fn judge_hint(&self, number: usize, prose: &str, findings: &mut Vec<LineFinding>) {
+        if words(prose).count() < HINT_MINIMUM_WORDS || has_english_word(prose) {
+            return;
+        }
+        let hint = prose
+            .split_whitespace()
+            .map(without_english_prefix)
+            .flat_map(words)
+            .filter(|word| !word.chars().any(char::is_uppercase))
+            .find_map(|word| self.hint_in(word));
+        if let Some(hint) = hint {
+            let message = format!("`{hint}` is no English word: is this comment in English?");
+            findings.push(LineFinding::doubt(number, message));
+        }
+    }
+
+    /// What in `word`, written in lower case, hints at another language.
+    fn hint_in<'word>(&self, word: &'word str) -> Option<&'word str> {
+        let listed = |part: &&str| HINT_WORDS.contains(part) || self.project_words.contains(*part);
+        std::iter::once(word)
+            .chain(word.split(APOSTROPHES))
+            .find(listed)
+            .or_else(|| word.chars().any(is_accented).then_some(word))
     }
 
     /// Whether `line` alone is surely in another language.
@@ -199,6 +244,27 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|letter: char| !letter.is_alphabetic() && !APOSTROPHES.contains(&letter))
         .map(|word| word.trim_matches(APOSTROPHES))
         .filter(|word| !word.is_empty())
+}
+
+/// `prose` without the reasons of its exceptions: a reason is about a rule, it does not tell the
+/// language of the comment.
+fn without_reasons(prose: &str) -> String {
+    prose.split('\n').filter_map(|line| line.split(MARKER).next()).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether one of the words of `text` is a common English word.
+fn has_english_word(text: &str) -> bool {
+    words(text).any(|word| is_english(&word.to_lowercase()))
+}
+
+/// `token` without the English prefix `non-`.
+fn without_english_prefix(token: &str) -> &str {
+    token.trim_start_matches(|letter: char| !letter.is_alphabetic()).strip_prefix("non-").unwrap_or(token)
+}
+
+/// Whether `letter` is a Latin letter with an accent, or another one that English does not write.
+fn is_accented(letter: char) -> bool {
+    letter.is_alphabetic() && matches!(letter, '\u{C0}'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}')
 }
 
 /// Whether `word`, in lower case, is a common English word, contracted or not (`it's`, `don't`).
@@ -331,7 +397,8 @@ mod tests {
     #[test]
     fn project_words_are_added_and_the_same_word_twice_counts_once() {
         let text = "// Le bouton\n// des des\n";
-        assert_eq!(lines("comment = '//'", text), []);
+        // The same word twice is no sure fault; the short block has a hint.
+        assert_eq!(degrees("comment = '//'", text), (vec![], vec![1]));
         assert_eq!(lines("comment = '//'\nwords = ['le', 'Bouton']", text), [1]);
     }
 
@@ -401,15 +468,15 @@ mod tests {
     fn consecutive_comment_lines_are_read_together_and_give_one_doubt() {
         let text = "x = 1\n  -- Ferme le panneau\n  -- après le délai\n  -- puis rouvre la page\ny = 2\n";
         assert_eq!(degrees("comment = '--'", text), (vec![], vec![2]));
-        assert_eq!(degrees("comment = '--'", "-- Ferme le panneau\n\n-- après le délai\n"), silent());
+        assert_eq!(degrees("comment = '--'", "-- Ferme le panneau\n\n-- après le délai\n"), (vec![], vec![1, 3]));
         assert_eq!(degrees("comment = '--'", "-- Ferme le panneau\n-- après the délai\n"), silent());
-        assert_eq!(degrees("comment = '--'", "x = 1 -- Ferme le panneau après délai\n"), silent());
+        assert_eq!(degrees("comment = '--'", "x = 1 -- Ferme le panneau après délai\n"), (vec![], vec![1]));
     }
 
     #[test]
-    fn fewer_words_than_the_threshold_are_silent() {
+    fn fewer_words_than_the_threshold_without_a_hint_are_silent() {
         assert_eq!(MINIMUM_WORDS, 5);
-        assert_eq!(degrees("comment = '--'", "-- Ferme le panneau vite\n"), silent());
+        assert_eq!(degrees("comment = '--'", "-- Fermer menu vite\n"), silent());
     }
 
     #[test]
@@ -446,7 +513,8 @@ mod tests {
 
     #[test]
     fn a_word_with_an_apostrophe_counts_once() {
-        assert_eq!(degrees("comment = '--'", "-- l'écran s'ouvre d'abord\n"), silent());
+        // Three words only, but `l'écran` has an accented letter.
+        assert_eq!(degrees("comment = '--'", "-- l'écran s'ouvre d'abord\n"), (vec![], vec![1]));
         assert_eq!(degrees("comment = '--'", "-- L’écran s’ouvre d’abord ici\n"), silent());
         let found = rule("comment = '--'").check("-- l'écran ferme le panneau d'abord\n");
         assert!(found.iter().all(|finding| finding.message.contains("in 5 words")), "{found:?}");
@@ -488,6 +556,77 @@ mod tests {
         }
         assert_eq!(degrees("comment = '#'", "#!/opt/outils de la maison très locale bash\n"), silent());
         assert_eq!(degrees("comment = '//'", &format!("/// {words}\n")), (vec![], vec![1]));
+    }
+
+    #[test]
+    fn short_and_trailing_comments_with_a_hint_are_a_doubt() {
+        for text in [
+            "// le menu",
+            "x = 1 // Ferme le panneau après délai",
+            "// âge, notifications",
+            "// los botones",
+            "// della pagina",
+            "// zu klein",
+            "// não fechar",
+            "// niet sluiten",
+            "x = 1 // vers l'écran",
+            "x = 1 // page d'une",
+            "x = 1 // Ouvre la page des réglages ensuite",
+        ] {
+            assert_eq!(degrees("comment = '//'", &format!("{text}\n")), (vec![], vec![1]), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_and_trailing_comments_without_a_hint_are_silent() {
+        for comment in [
+            "the menu",
+            "MIT license",
+            "non-monitor captures",
+            "UTF-16 LE BOM",
+            "Zoé Müller",
+            "menu",
+            "le",
+            "fermer menu",
+            "Le Menu",
+            "the angle π",
+            "size ª º",
+            "le menu of it",
+        ] {
+            assert_eq!(degrees("comment = '//'", &format!("// {comment}\n")), silent(), "{comment}");
+            assert_eq!(degrees("comment = '//'", &format!("x = 1 // {comment}\n")), silent(), "{comment}");
+        }
+    }
+
+    #[test]
+    fn project_words_are_hints_and_the_english_prefix_non_is_not() {
+        let settings = "comment = '//'\nwords = ['bouton', 'non']";
+        assert_eq!(degrees(settings, "// bouton rouge\n"), (vec![], vec![1]));
+        assert_eq!(degrees(settings, "// Bouton rouge\n"), silent());
+        assert_eq!(degrees(settings, "// non-monitor captures\n"), silent());
+        assert_eq!(degrees(settings, "// (non-monitor captures)\n"), silent());
+    }
+
+    #[test]
+    fn a_sure_fault_has_no_hint_and_the_reason_of_an_exception_gives_none() {
+        assert_eq!(degrees("comment = '--'", "x = 1 -- pour les\n"), (vec![1], vec![]));
+        assert_eq!(degrees("comment = '--'", "-- pour les\n"), (vec![1], vec![]));
+        let text = "x = 1 -- red menu -- pleamar-lint: allow whitespace -- le menu\n";
+        assert_eq!(degrees("comment = '--'", text), silent());
+    }
+
+    #[test]
+    fn the_hint_is_named_in_the_doubt() {
+        let found = rule("comment = '--'\nmessage = 'own'").check("-- le menu\nx = 1 -- âge, notifications\n");
+        let mut messages: Vec<&str> = found.iter().map(|finding| finding.message.as_str()).collect();
+        messages.sort_unstable();
+        assert_eq!(
+            messages,
+            [
+                "`le` is no English word: is this comment in English?",
+                "`âge` is no English word: is this comment in English?",
+            ]
+        );
     }
 
     #[test]

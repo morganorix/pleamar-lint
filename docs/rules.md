@@ -374,6 +374,18 @@ at least 5 words and no common English word among them. The common words are a s
 articles, prepositions, auxiliaries, conjunctions, pronouns. One doubt per block, on its first line
 (`no common English word in 6 words: is this comment in English?`), and none when the block already has a fault.
 
+**Doubt on a hint**, for a block of fewer than 5 words and for any comment after code, whatever its length. All of
+these must be true:
+- two words at least;
+- no common English word;
+- no sure fault on the comment;
+- a hint, searched only in the words written all in lower case: a word of a second closed list of the program
+  (`le`, `dans`, `los`, `della`, `nicht`, `não`, `niet`...) or of the option `words`, the parts around an apostrophe
+  included (`d'une`), or an accented Latin letter (`âge`, `l'écran`). The English prefix `non-` gives no hint.
+
+The message names the hint: `` `le` is no English word: is this comment in English? ``. So `// le menu` and
+`x = 1 -- Ferme le panneau après délai` get a doubt, `// the menu` and `// Zoé Müller` none.
+
 A word with an apostrophe counts once (`l'écran`), a contraction is English (`don't`, `it's`), and the reason of a
 `pleamar-lint: allow` does not count.
 
@@ -381,7 +393,7 @@ In both degrees these are no words: texts between quotes or backquotes, paths, i
 Accented letters alone are no sign of another language (proper names).
 
 **Options:** `comment` (required: the token that starts a comment, for example `//`, `--` or `#`; a `#!` first line is not a
-comment), `words` (more words that betray another language, added to the short list of the program), `message`
+comment), `words` (more words that betray another language, added to the short lists of the program), `message`
 (of the fault, default `comment is not in English`).
 ```toml
 [rules.comment-language]
@@ -406,11 +418,12 @@ Exception: `-- pleamar-lint: allow comment-language -- quoted from the French ma
 first line of the block or the line above it.
 
 **Limits:**
-- A comment of fewer than 5 words gets no doubt: only the sure signs find it.
+- A comment of one word gets no doubt: only the sure signs find it.
+- A short comment, or one after code, without a hint stays silent (`fermer menu`).
+- A borrowed word written in lower case is a hint (`café`), and a capitalized foreign word is none (`Écran principal`).
 - A language that shares words with English (`in`, `is` in Dutch; `a` in Spanish or Italian) stays silent when one of
   them is in the block.
 - Telegraphic English, without any function word (`Unique non-empty names, sorted.`), gets a doubt.
-- A comment after code gets no doubt, only faults.
 
 In Luau (`comment = "--"`), the strings are not read, whatever their form (`"..."`, `[[...]]`); the lines inside a
 `--[[...]]` comment that do not start with `--` are not read either.

@@ -402,6 +402,28 @@ fn a_failing_pleamar_is_an_error() {
     assert!(shown.contains("luau-types") && shown.contains("failed"), "{shown}");
 }
 
+/// A program downloaded into `<skill>/target/release/` runs the tools of `<skill>/vendor/`.
+#[test]
+fn a_program_placed_in_a_skill_folder_runs_the_tools_of_that_folder() {
+    let project = Project::new("downloaded", SHELL);
+    project.write("bin/a.sh", "echo BAD\n");
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    project.script(&format!("skill/vendor/{platform}/shellcheck"), FAKE_SHELLCHECK);
+    let program = project.0.join("skill/target/release/pleamar-lint");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_pleamar-lint"), &program).unwrap();
+    let output = Command::new(program)
+        .env_remove("PLEAMAR_LINT_VENDOR")
+        .env("FAKE_LOG", project.0.join("tool.log"))
+        .arg("--all")
+        .arg(&project.0)
+        .output()
+        .unwrap();
+    let shown = text(&output.stdout);
+    assert!(shown.contains("bin/a.sh:1: shell-check: SC2086 bad word"), "{shown}");
+    assert_eq!(project.tool_runs(), 1, "the tool of the skill folder");
+}
+
 /// With the real tools of `vendor/install.sh`: a variable left unquoted, then an unknown event.
 #[test]
 #[ignore = "needs the real tools: vendor/install.sh, and pleamar (PLEAMAR)"]

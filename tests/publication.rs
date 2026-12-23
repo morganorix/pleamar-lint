@@ -94,11 +94,11 @@ fn release_check(tag: &str, root: &Path) -> (i32, String, String) {
 }
 
 #[test]
-fn a_tag_passes_only_with_its_version_and_its_section() {
+fn a_tag_passes_only_with_its_version_and_its_dated_section() {
     let root = folder("tag");
     let manifest = "[package]\nname = \"a\"\nversion = \"1.2.0\"\n[dependencies.b]\nversion = \"9\"\n";
     fs::write(root.join("Cargo.toml"), manifest).unwrap();
-    let changelog = "# Changelog\n\n## [1.2.0] - Unreleased\n\n### Added\n\n- New.\n\n## [1.1.0]\n\n- Old.\n\n\
+    let changelog = "# Changelog\n\n## [1.2.0] - 2026-12-23\n\n### Added\n\n- New.\n\n## [1.1.0]\n\n- Old.\n\n\
         [1.2.0]: https://example.invalid\n";
     fs::write(root.join("CHANGELOG.md"), changelog).unwrap();
     let (code, notes, error) = release_check("v1.2.0", &root);
@@ -108,6 +108,12 @@ fn a_tag_passes_only_with_its_version_and_its_section() {
         let (code, notes, error) = release_check(tag, &root);
         assert_eq!((code, notes.as_str()), (1, ""), "{tag}");
         assert!(error.contains("differs from v1.2.0"), "{error}");
+    }
+    for undated in ["Unreleased", "2026", "soon 2026-12-23"] {
+        fs::write(root.join("CHANGELOG.md"), changelog.replace("2026-12-23", undated)).unwrap();
+        let (code, notes, error) = release_check("v1.2.0", &root);
+        assert_eq!((code, notes.as_str()), (1, ""), "{undated}");
+        assert!(error.contains("has no date"), "{error}");
     }
     for without in ["# Changelog\n\n## [1.1.0]\n\n- Old.\n", "## [1.2.0]\n\n## [1.1.0]\n\n- Old.\n"] {
         fs::write(root.join("CHANGELOG.md"), without).unwrap();
@@ -122,7 +128,8 @@ fn a_tag_passes_only_with_its_version_and_its_section() {
 fn the_changelog_has_the_section_of_the_version() {
     let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
     let (code, _, error) = release_check(&tag, Path::new(env!("CARGO_MANIFEST_DIR")));
-    assert_eq!(code, 0, "{error}");
+    // Until the version is published, its section waits for its date.
+    assert!(code == 0 || error.contains("has no date"), "{error}");
 }
 
 /// A program of the test in `folder`, that runs `body`.
@@ -222,21 +229,24 @@ fn the_patterns_for_vs_code_read_the_output_of_the_program() {
     assert_eq!(patterns.len(), 2);
     let project = folder("editors");
     fs::create_dir_all(project.join(".pleamar-lint")).unwrap();
-    let configuration = "[rules.whitespace]\nfiles = [\"**/*.sh\"]\n";
+    let configuration = "[rules.whitespace]\nfiles = [\"**/*.sh\"]\n\
+        [rules.undeclared-write]\nfiles = [\"**/*.plm\", \"**/*.luau\"]\n";
     fs::write(project.join(".pleamar-lint/config.toml"), configuration).unwrap();
     fs::create_dir_all(project.join("bin")).unwrap();
     fs::write(project.join("bin/a.sh"), "echo a \n").unwrap();
+    fs::write(project.join("a.plm"), "fact b = 1\n").unwrap();
+    // A name written at run time: a doubt.
+    fs::write(project.join("b.luau"), "fact[\"w\" .. n] = 1\n").unwrap();
     let (code, shown, _) = outcome(Command::new(env!("CARGO_BIN_EXE_pleamar-lint")).arg("--all").current_dir(&project));
     assert_eq!(code, 1, "{shown}");
-    let doubt = "to verify (high): src/b.luau:1: luau-types: 2 of 3 files not in strict mode";
     let mut matched = Vec::new();
-    for line in shown.lines().chain([doubt]) {
+    for line in shown.lines() {
         for (severity, pattern) in &patterns {
             if let Some(found) = pattern.captures(line) {
                 matched.push(format!("{severity} {} {} {}", &found[1], &found[2], &found[3]));
             }
         }
     }
-    assert_eq!(matched, ["error bin/a.sh 1 whitespace", "warning src/b.luau 1 luau-types"]);
+    assert_eq!(matched, ["error bin/a.sh 1 whitespace", "warning b.luau 1 undeclared-write"]);
     fs::remove_dir_all(&project).unwrap();
 }

@@ -36,6 +36,7 @@ struct Run<'run> {
     definitions: Option<&'run str>,
 }
 
+/// Where a program is: the folder given by the variable, else the tools folder of the skill, else `PATH`.
 fn find(name: &str, variable: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(variable).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(path);

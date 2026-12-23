@@ -4,12 +4,16 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-23
 
 ### Changed
 
 - `unused-name`: when a file of the project is not given to the rule, one doubt per missing file, on the line that
   cites it, instead of one doubt per name.
+
+### Fixed
+
+- `unused-name`: a name made by a `repeat` is shown with its `$` in the doubt about a library that nothing imports.
 
 ## [0.1.0] - 2026-12-23
 

@@ -1480,6 +1480,17 @@ fn unused_name_every_kind_is_found_on_its_declaration_with_kind_and_name() {
 }
 
 #[test]
+fn unused_name_gives_one_doubt_by_missing_file_on_the_line_that_cites_it() {
+    let scene = "import \"gone.plm\" as g\nmount \"far.plm\"\nlet a = 1\nlet b = 2\n// pleamar-lint: allow unused-name -- set by a script\nlet c = 3\nlet d = 4\nlet e = 5\n";
+    // `a`, declared by both files, counts once.
+    let found = findings_in("unused-name", "", &[("a.plm", scene), ("b.plm", "import \"gone.plm\"\nlet a = 1\n")]);
+    let told: Vec<(usize, &str, bool)> = found.iter().map(|one| (one.line, one.message.as_str(), one.doubt)).collect();
+    let tail = "is not among the files of the rule: 4 names are cited nowhere here (`a`, `b`, `d`…) and it may use them: does it?";
+    let (gone, far) = (format!("`gone.plm` {tail}"), format!("`far.plm` {tail}"));
+    assert_eq!(told, [(1, gone.as_str(), true), (2, far.as_str(), true)]);
+}
+
+#[test]
 fn unused_name_cited_in_a_scene_is_silent() {
     for (declaration, citation) in [
         ("let gap = 8", "box { w: gap * 2 }"),
@@ -1566,7 +1577,7 @@ fn unused_name_that_the_logic_may_build_is_a_doubt() {
 #[test]
 fn unused_name_that_a_file_not_given_may_use_is_a_doubt() {
     for cite in ["import \"gone.plm\"", "include \"gone.plm\"", "mount \"gone.plm\" Piece() as p"] {
-        assert_eq!(unused_lines(&format!("{cite}\nlet gap = 8\np.x\n"), ""), (vec![], vec![2]), "{cite}");
+        assert_eq!(unused_lines(&format!("{cite}\nlet gap = 8\np.x\n"), ""), (vec![], vec![1]), "{cite}");
     }
     // The library the engine carries reads no name of the scene.
     assert_eq!(unused_lines("import \"pleamar:ui\"\nlet gap = 8\n", ""), (vec![2], vec![]));

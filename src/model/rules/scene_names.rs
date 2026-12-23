@@ -163,8 +163,9 @@ pub(super) fn can_make(template: &str, name: &str) -> bool {
 pub(super) struct SceneNames {
     has_scene: bool,
     unread: Vec<Unread>,
-    /// The files that a `mount` leads to and that the rule is not given.
-    unread_mounts: BTreeSet<String>,
+    /// The files that a `mount` leads to and that the rule is not given, each with the file and the
+    /// line of its first `mount`.
+    unread_mounts: BTreeMap<String, (usize, usize)>,
     /// The numbers of the files that an `import`, `include`, `uses` or `mount` leads to.
     imported: BTreeSet<usize>,
     declared: BTreeSet<String>,
@@ -301,7 +302,7 @@ impl SceneNames {
                 Kind::Text { written, .. } if extension(written) == Some("plm") => {
                     let targets = links.found(number, written);
                     if targets.is_empty() {
-                        self.unread_mounts.insert(links.named(number, written));
+                        self.unread_mounts.entry(links.named(number, written)).or_insert((number, token.line));
                     }
                     self.imported.extend(targets);
                 }
@@ -315,12 +316,17 @@ impl SceneNames {
         self.imported.contains(&number)
     }
 
-    /// The files of the project that the rule is not given and that may use its names: not the
-    /// libraries the engine carries.
-    pub(super) fn unread_users(&self) -> Vec<String> {
-        let included = self.unread.iter().map(|unread| &unread.path);
-        let all: BTreeSet<&String> = included.chain(&self.unread_mounts).collect();
-        all.into_iter().filter(|path| !path.starts_with("pleamar:")).map(|path| path.replace(HOLE, "$")).collect()
+    /// The files of the project that the rule is not given and that may use its names (not the
+    /// libraries the engine carries), each with the file and the line that cite it: its first
+    /// `import` or `include`, else its first `mount`.
+    pub(super) fn unread_users(&self) -> Vec<(String, usize, usize)> {
+        let mut places = self.unread_mounts.clone();
+        places.extend(self.unread.iter().map(|unread| (unread.path.clone(), (unread.file, unread.line))));
+        places
+            .into_iter()
+            .filter(|(path, _)| !path.starts_with("pleamar:"))
+            .map(|(path, (file, line))| (path.replace(HOLE, "$"), file, line))
+            .collect()
     }
 
     /// An `import` or `include` (`head`) of `path`, at `place`, which leads to no file of the rule.

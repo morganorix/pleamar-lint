@@ -3,13 +3,15 @@
 //! `no-unused-vars` of `ESLint`, a name is cited widely (any word of a scene, any word or text of the
 //! logic that holds it), and a name that only cites itself is unused. A fact written and never read is
 //! left alone. A doubt, not a fault, when the logic may build the name, when a file that the rule is
-//! not given may use it, or when the library that declares it is imported by no file of the rule (one
-//! doubt by file then). What the engine reads or sends by itself is silent.
+//! not given may use it (one doubt by such file), or when the library that declares it is imported
+//! by no file of the rule (one doubt by library file). What the engine reads or sends by itself is
+//! silent.
 //!
 //! Options: `kinds` (`let`, `fact`, `component` and `event` by default).
 
 use crate::core::path::extension;
 use crate::core::plm::{Kind, Token, is_mark, name_of};
+use crate::model::exception::Exceptions;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
@@ -26,7 +28,7 @@ pub const NAME: &str = "unused-name";
 /// The statements whose names are judged.
 const KINDS: &[&str] = &["let", "fact", "component", "event"];
 
-/// How many names the doubt about a library lists.
+/// How many names a doubt about several of them lists.
 const LISTED: usize = 3;
 
 /// A declaration of a name.
@@ -210,15 +212,36 @@ impl Declared {
     }
 }
 
+/// The names of `unused`, in their order, each once: several files may declare the same one.
+fn distinct<'names>(unused: &[&'names Declaration]) -> Vec<&'names str> {
+    let mut seen = BTreeSet::new();
+    unused.iter().map(|one| one.name.as_str()).filter(|name| seen.insert(*name)).collect()
+}
+
+/// The first of `names`, as a doubt shows them.
+fn listed(names: &[&str]) -> String {
+    let first: Vec<String> = names.iter().take(LISTED).map(|name| format!("`{}`", name.replace(HOLE, "$"))).collect();
+    let more = if names.len() > LISTED { "…" } else { "" };
+    format!("{}{more}", first.join(", "))
+}
+
 /// The doubt about the unused names of a library that nothing imports.
 fn library_question(library: &str, names: &[&str]) -> String {
-    let listed: Vec<String> = names.iter().take(LISTED).map(|name| format!("`{name}`")).collect();
-    let more = if names.len() > LISTED { "…" } else { "" };
     let count = names.len();
     let verb = if count == 1 { "is" } else { "are" };
     format!(
-        "library `{library}` is imported by no file of the rule, and {count} of its names {verb} cited nowhere here ({}{more}): does another project use them?",
-        listed.join(", ")
+        "library `{library}` is imported by no file of the rule, and {count} of its names {verb} cited nowhere here ({}): does another project use them?",
+        listed(names)
+    )
+}
+
+/// The doubt about the unused names that `path`, a file the rule is not given, may use.
+fn unread_question(path: &str, names: &[&str]) -> String {
+    let count = names.len();
+    let (noun, verb, them) = if count == 1 { ("name", "is", "it") } else { ("names", "are", "them") };
+    format!(
+        "`{path}` is not among the files of the rule: {count} {noun} {verb} cited nowhere here ({}) and it may use {them}: does it?",
+        listed(names)
     )
 }
 
@@ -283,6 +306,10 @@ impl Rule for UnusedName {
         let built: Vec<(&str, &str)> =
             logic.iter().flat_map(crate::model::rules::luau_code::LuauCode::built_parts).collect();
         let users = names.unread_users();
+        // A declaration that an exception allows keeps a finding of its own, so that the exception
+        // silences it rather than being told useless, and the doubts do not count it.
+        let exceptions: Vec<Exceptions> =
+            files.iter().map(|source| Exceptions::scan(source.text, "//", &[NAME]).0).collect();
         let libraries: BTreeMap<usize, &str> = scenes
             .iter()
             .filter(|scene| !names.is_imported(scene.number))
@@ -291,6 +318,7 @@ impl Rule for UnusedName {
 
         let mut findings = Vec::new();
         let mut unimported: BTreeMap<usize, Vec<&Declaration>> = BTreeMap::new();
+        let mut unsure: Vec<&Declaration> = Vec::new();
         for declaration in &declared.declarations {
             let Declaration { kind, name, file, line } = declaration;
             let is_engine = (*kind == "fact" && is_engine_fact(name)) || (*kind == "event" && is_engine_event(name));
@@ -312,22 +340,24 @@ impl Rule for UnusedName {
                     "{shown} is cited nowhere, but the logic builds a name `{start}…{end}` that may be this one: is it?"
                 );
                 findings.push((*file, LineFinding::doubt(*line, message)));
-            } else if let Some(first) = users.first() {
-                let others = users.len() - 1;
-                let more = if others == 0 { String::new() } else { format!(" (and {others} more)") };
-                let message = format!(
-                    "{shown} is cited by no file of the rule, but `{first}`{more} is not among them and may use it: does it?"
-                );
-                findings.push((*file, LineFinding::doubt(*line, message)));
+            } else if !users.is_empty()
+                && exceptions.get(*file).is_none_or(|one| one.markers_covering(*line, NAME).is_empty())
+            {
+                unsure.push(declaration);
             } else {
                 findings.push((*file, LineFinding::new(*line, format!("{shown} is declared and nothing cites it"))));
             }
         }
+        if !unsure.is_empty() {
+            let unsure = distinct(&unsure);
+            for (path, file, line) in &users {
+                findings.push((*file, LineFinding::doubt(*line, unread_question(path, &unsure))));
+            }
+        }
         for (file, unused) in unimported {
-            let listed: Vec<&str> = unused.iter().map(|one| one.name.as_str()).collect();
             let library = libraries.get(&file).copied().unwrap_or_default();
             let line = unused.first().map_or(1, |one| one.line);
-            findings.push((file, LineFinding::doubt(line, library_question(library, &listed))));
+            findings.push((file, LineFinding::doubt(line, library_question(library, &distinct(&unused)))));
         }
         findings.sort_by_key(|(file, finding)| (*file, finding.line));
         findings

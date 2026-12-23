@@ -769,7 +769,8 @@ each other. What the engine reads or sends by itself (`screens.count`, `pointer.
   `event` only, the logic cannot reach the others. Texts, constants of the file and `Class.NAME` are known; a
   `fact[a .. b]` with nothing known may be any fact;
 - a file cited by `import`, `include`, `uses` or `mount` is not among the files of the rule and may use the name
-  (not the libraries of the engine, `pleamar:ui`);
+  (not the libraries of the engine, `pleamar:ui`): one doubt per such file, on the line that cites it, with the
+  number of names and the first ones;
 - the declaration is in a `library` that no file of the rule imports or mounts: another project may; one doubt per
   such file, with the number of names and the first ones.
 

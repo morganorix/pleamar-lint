@@ -6,7 +6,7 @@ use crate::core::fingerprint::fingerprint;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
 use crate::model::rule::Source;
-use crate::model::tool::{ToolOutput, ToolRule};
+use crate::model::tool::{SettingsFile, ToolOutput, ToolRule};
 use crate::service::cache::Cache;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -121,7 +121,24 @@ pub fn run(
         }
         found.extend(findings.into_iter().map(|finding| (*index, finding)));
     }
+    found.extend(doubts_of_files(tool, environment.root, files));
     Ok(found)
+}
+
+/// What `tool` asks of all its `files`, each settings file read once.
+fn doubts_of_files(tool: &dyn ToolRule, root: &Path, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut read_files: BTreeMap<PathBuf, SettingsFile> = BTreeMap::new();
+    let mut read = |path: &Path| read_files.entry(path.to_path_buf()).or_insert_with(|| settings_file(path)).clone();
+    tool.doubts_of_files(&root, files, &mut read)
+}
+
+fn settings_file(path: &Path) -> SettingsFile {
+    if !path.is_file() {
+        return SettingsFile::Absent;
+    }
+    std::fs::read(path)
+        .map_or(SettingsFile::Unreadable, |bytes| SettingsFile::Text(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// The files of the project, besides the file itself, that the result of `tool` on `source` depends on.

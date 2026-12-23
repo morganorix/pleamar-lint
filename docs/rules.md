@@ -174,11 +174,26 @@ Missing program, failure or unreadable output: one error line and exit code 2, n
 **Purpose** (`.luau`): runs [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) on each file against the Luau
 definitions of a scene, written by `pleamar --luau-types` (the program of `PLEAMAR`, else of `PATH`) into the cache
 folder of the repository, never into the project. An unknown event (`emit("inexistant")`) or a value of the wrong type is
-a finding, said as `Name: text` on one line (cut at 160 characters). Type errors need `--!strict` in the file. A name of a
-fact that the scene does not declare is not seen: the definitions let any name through.
+a finding, said as `Name: text` on one line (cut at 160 characters). A name of a fact that the scene does not declare is
+not seen: the definitions let any name through.
+
+**Strict mode:** outside strict mode luau-lsp checks little, so most type errors are not seen. A file is strict when its
+header (the comments before the first code) says `--!strict`. When the header gives no mode, the settings files decide,
+as `luau-lsp analyze` reads them, from `/` (also above the project) down to the folder of the file; the nearest one that
+gives a mode wins. They are `.luaurc` (`"languageMode": "strict"`; `//` comments and trailing commas are accepted,
+`/* */` is not), `.robloxrc` (read only when the folder has no `.luaurc`) and `.config.luau`
+(`return { luau = { languagemode = "strict" } }`; in one folder `.luaurc` wins over it). `--!nonstrict` and `--!nocheck`
+in the header win over any settings file.
+When some files are not strict, the rule asks one doubt, on the first of them: how many of its files are not in strict
+mode. A file whose settings cannot be read here (a `.config.luau` that computes its value, a `.luaurc` with an unknown
+key or a syntax not listed above) is counted as of unknown mode. A `.config.luau` is not counted as a file.
+
+**Limit:** the definitions of the engine say that `require` returns `any`: even in strict mode, a value that comes from
+another module is not checked.
 **Options:** `scene` (required, e.g. `"menu.plm"`), `ignore` (names of diagnostics left out, e.g. `"SameLineStatement"`),
 `globals` (globals that one file of the scene sets and others use, e.g. `["sharedState"]`: each file is checked alone, so
-they would be said unknown, or unused where they are set). `luau-global` has its own `globals`.
+they would be said unknown, or unused where they are set), `ask_strict` (default `true`; `false`: no doubt about strict
+mode). `luau-global` has its own `globals`.
 
 Faulty:
 ```

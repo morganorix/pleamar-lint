@@ -4,6 +4,7 @@ pub mod alignment;
 pub mod fingerprint;
 pub mod luau;
 pub mod luau_blocks;
+pub mod luau_mode;
 pub mod path;
 pub mod pattern;
 pub mod plm;

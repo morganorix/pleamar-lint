@@ -1,6 +1,8 @@
 //! What a rule that runs an external program tells the service that runs it: no process, no file here.
 
 use crate::model::finding::LineFinding;
+use crate::model::rule::Source;
+use std::path::Path;
 
 /// What a run of the program gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +17,20 @@ pub struct ToolOutput {
 
 /// Reads a file of the project by its path relative to the root; `None` when it is not one.
 pub type ReadProject<'read> = &'read mut dyn FnMut(&str) -> Option<String>;
+
+/// A settings file of the disk, in the project or above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsFile {
+    /// No file there.
+    Absent,
+    /// A file that cannot be read.
+    Unreadable,
+    /// Its content.
+    Text(String),
+}
+
+/// Reads a settings file by its absolute path.
+pub type ReadSettings<'read> = &'read mut dyn FnMut(&Path) -> SettingsFile;
 
 /// A rule whose findings come from an external program run on each file it reads.
 pub trait ToolRule {
@@ -49,6 +65,14 @@ pub trait ToolRule {
     ///
     /// What is wrong with an output that cannot be trusted (failure, text of no known shape).
     fn interpret(&self, path: &str, output: &ToolOutput) -> Result<Vec<LineFinding>, String>;
+
+    /// What the rule asks of its files as a whole, each with the index of its file in `files`:
+    /// all the files the rule reads, sorted by path. `root` is the project root, absolute; `read`
+    /// gives the settings files. Made at each run, never kept. By default nothing.
+    fn doubts_of_files(&self, root: &Path, files: &[Source<'_>], read: ReadSettings<'_>) -> Vec<(usize, LineFinding)> {
+        let _ = (root, files, read);
+        Vec::new()
+    }
 }
 
 /// The path `reference`, written in the file `from`, as a path relative to the project root;

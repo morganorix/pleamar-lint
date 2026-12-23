@@ -5,18 +5,24 @@
 //! scene does not declare is not seen: the definitions let any name through.
 //!
 //! Options: `scene` (required, e.g. `menu.plm`), `ignore` (names of diagnostics left out, e.g.
-//! `SameLineStatement`) and `globals` (globals that one file of the scene sets and others use: each file is
+//! `SameLineStatement`), `ask_strict` (default `true`) and `globals` (globals that one file of the scene sets and others use: each file is
 //! checked alone, so they would be unknown or unused). The result of a file depends on the modules it `require`s, found when
 //! their path is written as text.
+//!
+//! luau-lsp checks little outside strict mode: unless `ask_strict` is `false`, one doubt per rule says
+//! how many files are not strict (by their header, else by the nearest settings file) or have a mode
+//! that a settings file makes unknown here.
 
+use crate::core::luau_mode::{Mode, config_luau_mode, header_mode, luaurc_mode};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::compiled;
-use crate::model::tool::{ReadProject, ToolOutput, ToolRule, plain, resolve, short};
+use crate::model::tool::{ReadProject, ReadSettings, SettingsFile, ToolOutput, ToolRule, plain, resolve, short};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::LazyLock;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
@@ -51,6 +57,8 @@ pub struct LuauTypesOptions {
     /// Globals set in one file and used in others.
     #[serde(default)]
     pub globals: Vec<String>,
+    /// Whether to ask about the files that are not in strict mode; `true` when not given.
+    pub ask_strict: Option<bool>,
 }
 
 /// See the module documentation.
@@ -59,6 +67,7 @@ pub struct LuauTypes {
     scene: String,
     ignore: Vec<String>,
     globals: Vec<String>,
+    ask_strict: bool,
 }
 
 impl Configurable for LuauTypes {
@@ -72,7 +81,8 @@ impl Configurable for LuauTypes {
         if let Some(name) = options.ignore.iter().find(|name| !NAME_OF_DIAGNOSTIC.is_match(name)) {
             return Err(format!("option `ignore`: `{name}` is not the name of a diagnostic"));
         }
-        Ok(Self { scene, ignore: options.ignore, globals: options.globals })
+        let ask_strict = options.ask_strict.unwrap_or(true);
+        Ok(Self { scene, ignore: options.ignore, globals: options.globals, ask_strict })
     }
 }
 
@@ -110,7 +120,7 @@ impl ToolRule for LuauTypes {
     }
 
     fn settings(&self) -> String {
-        format!("{} {} {}", self.scene, self.ignore.join(","), self.globals.join(","))
+        format!("{} {} {} {}", self.scene, self.ignore.join(","), self.globals.join(","), self.ask_strict)
     }
 
     fn scene(&self) -> Option<&str> {
@@ -179,6 +189,63 @@ impl ToolRule for LuauTypes {
             })
             .map(|(_, line, name, message)| LineFinding::new(line, short(&format!("{name}: {message}"), MESSAGE_LIMIT)))
             .collect())
+    }
+
+    fn doubts_of_files(&self, root: &Path, files: &[Source<'_>], read: ReadSettings<'_>) -> Vec<(usize, LineFinding)> {
+        if !self.ask_strict {
+            return Vec::new();
+        }
+        // A `.config.luau` among the files is a setting, not code to check in one mode or another.
+        let modes: Vec<(usize, Mode)> = files
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| Path::new(source.path).file_name().is_none_or(|name| name != CONFIGURATION_NAMES[1]))
+            .map(|(index, source)| (index, mode_of(root, source, read)))
+            .collect();
+        let Some(&(first, _)) = modes.iter().find(|(_, mode)| *mode != Mode::Strict) else { return Vec::new() };
+        let total = modes.len();
+        let counted = |wanted: Mode, said: &str| {
+            let count = modes.iter().filter(|(_, mode)| *mode == wanted).count();
+            (count > 0).then(|| format!("{count} of {total} files {said}"))
+        };
+        let parts = [counted(Mode::Relaxed, "not in strict mode"), counted(Mode::Unknown, "of unknown mode")];
+        let message = format!(
+            "{}: luau-lsp checks little outside strict mode; add `--!strict` or a `languageMode` in `.luaurc`, \
+             or is it meant (`ask_strict = false`)?",
+            parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+        );
+        vec![(first, LineFinding::doubt(1, message))]
+    }
+}
+
+/// The mode of a file: its header, else the settings files from `/` down to its folder, the last
+/// one that speaks winning. In one folder, `.luaurc` (which hides `.robloxrc`) wins over `.config.luau`.
+fn mode_of(root: &Path, source: &Source<'_>, read: ReadSettings<'_>) -> Mode {
+    if let Some(mode) = header_mode(source.text) {
+        return mode;
+    }
+    let file = root.join(source.path);
+    let mut folders: Vec<&Path> = file.ancestors().skip(1).collect();
+    folders.reverse();
+    let mut mode = Mode::Relaxed;
+    for folder in folders {
+        let [luaurc, config, robloxrc] = CONFIGURATION_NAMES.map(|name| folder.join(name));
+        mode = said(read(&config), config_luau_mode).unwrap_or(mode);
+        let json = match read(&luaurc) {
+            SettingsFile::Absent => said(read(&robloxrc), |text| luaurc_mode(text, true)),
+            found => said(found, |text| luaurc_mode(text, false)),
+        };
+        mode = json.unwrap_or(mode);
+    }
+    mode
+}
+
+/// What a settings file says of the mode, read by `parse`.
+fn said(file: SettingsFile, parse: impl Fn(&str) -> Option<Mode>) -> Option<Mode> {
+    match file {
+        SettingsFile::Absent => None,
+        SettingsFile::Unreadable => Some(Mode::Unknown),
+        SettingsFile::Text(text) => parse(&text),
     }
 }
 

@@ -461,3 +461,182 @@ fn level_and_severity_of_shell_check_each_keep_their_role() {
     let log = fs::read_to_string(project.0.join("tool.log")).unwrap();
     assert!(log.contains("--severity=error"), "{log}");
 }
+
+/// The lines of `shown` that ask about strict mode.
+fn strict_doubts(shown: &str) -> Vec<&str> {
+    shown.lines().filter(|line| line.starts_with("to verify") && line.contains("strict")).collect()
+}
+
+/// A project of `files`, checked whole: it passes, and the lines that ask about strict mode.
+fn asked_about_strict(name: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let project = Project::new(name, LUAU);
+    for (path, text) in files {
+        project.write(path, text);
+    }
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
+    strict_doubts(&shown).into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_strict_file_gets_no_doubt_and_others_get_one_for_the_rule() {
+    assert_eq!(asked_about_strict("strict-header", &[("src/a.luau", "-- a\n--!strict\nreturn 1\n")]).len(), 0);
+    let files = [("src/a.luau", "--!strict\n"), ("src/b.luau", "return 1\n"), ("src/c.luau", "local x\n--!strict\n")];
+    let asked = asked_about_strict("strict-mixed", &files);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].starts_with("to verify (high): src/b.luau:1: luau-types: 2 of 3 files not in strict mode"));
+    for way in ["--!strict", ".luaurc", "ask_strict = false", "?"] {
+        assert!(asked[0].contains(way), "{way}: {asked:?}");
+    }
+}
+
+#[test]
+fn settings_files_make_files_strict() {
+    let code = ("src/a.luau", "return 1\n");
+    for (index, settings) in [
+        (".luaurc", "// c\n{ \"languageMode\": \"strict\", }\n"),
+        ("src/.luaurc", "{\"languageMode\": \"strict\"}"),
+        (".config.luau", "-- c\nreturn { luau = { languagemode = \"strict\" } }\n"),
+        (".robloxrc", "{\"language\": {\"mode\": \"strict\"}}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let asked = asked_about_strict(&format!("strict-settings-{index}"), &[code, settings]);
+        assert_eq!(asked.len(), 0, "{settings:?}: {asked:?}");
+    }
+    let (project, outer) = Project::nested("strict-above", LUAU);
+    project.write(code.0, code.1);
+    fs::write(outer.join(".luaurc"), "{\"languageMode\": \"strict\"}").unwrap();
+    let (_, shown) = project.run(&["--all"]);
+    assert!(strict_doubts(&shown).is_empty(), "{shown}");
+}
+
+#[test]
+fn the_nearest_strict_setting_and_the_header_win() {
+    let strict = "{\"languageMode\": \"strict\"}";
+    let relaxed = "{\"languageMode\": \"nonstrict\"}";
+    let code = ("src/a.luau", "return 1\n");
+    let near_relaxed = [code, (".luaurc", strict), ("src/.luaurc", relaxed)];
+    assert_eq!(asked_about_strict("strict-near-relaxed", &near_relaxed).len(), 1);
+    let near_strict = [code, (".luaurc", relaxed), ("src/.luaurc", strict)];
+    assert_eq!(asked_about_strict("strict-near-strict", &near_strict).len(), 0);
+    let silent_near = [code, (".luaurc", strict), ("src/.luaurc", "{}")];
+    assert_eq!(asked_about_strict("strict-near-silent", &silent_near).len(), 0);
+    // In one folder, `.luaurc` wins over `.config.luau`, and hides `.robloxrc`.
+    let both = [code, (".luaurc", relaxed), (".config.luau", "return { luau = { languagemode = \"strict\" } }")];
+    assert_eq!(asked_about_strict("strict-luaurc-config", &both).len(), 1);
+    let hidden = [code, (".luaurc", "{}"), (".robloxrc", strict)];
+    assert_eq!(asked_about_strict("strict-luaurc-robloxrc", &hidden).len(), 1);
+    for (index, header) in ["--!nonstrict", "--!nocheck", "--!nocheck\n--!strict"].into_iter().enumerate() {
+        let files = [("src/a.luau", header), (".luaurc", strict)];
+        assert_eq!(asked_about_strict(&format!("strict-over-{index}"), &files).len(), 1, "{header}");
+    }
+}
+
+#[test]
+fn a_setting_that_cannot_be_read_is_an_unknown_strict_mode() {
+    let code = ("src/a.luau", "return 1\n");
+    for (index, settings) in [
+        (".config.luau", "local m = 'strict'\nreturn { luau = { languagemode = m } }\n"),
+        (".luaurc", "{ /* c */ \"languageMode\": \"strict\" }"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let asked = asked_about_strict(&format!("strict-unknown-{index}"), &[code, settings]);
+        assert_eq!(asked.len(), 1, "{settings:?}: {asked:?}");
+        assert!(asked[0].contains("1 of 1 files of unknown mode"), "{asked:?}");
+        assert!(!asked[0].contains("not in strict mode"), "{asked:?}");
+    }
+}
+
+#[test]
+fn ask_strict_false_and_a_changed_luaurc_change_the_doubt() {
+    let project = Project::new("strict-option", &format!("{LUAU}ask_strict = false\n"));
+    project.write("src/a.luau", "return 1\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(strict_doubts(&shown).is_empty(), "{shown}");
+    project.write(".pleamar-lint/config.toml", LUAU);
+    assert_eq!(strict_doubts(&project.run(&["--all"]).1).len(), 1);
+    project.write(".luaurc", "{\"languageMode\": \"strict\"}");
+    assert_eq!(strict_doubts(&project.run(&["--all"]).1).len(), 0);
+    project.write(".luaurc", "{\"languageMode\": \"nocheck\"}");
+    assert_eq!(strict_doubts(&project.run(&["--all"]).1).len(), 1);
+    fs::remove_file(project.0.join(".luaurc")).unwrap();
+    assert_eq!(strict_doubts(&project.run(&["--all"]).1).len(), 1);
+}
+
+#[test]
+fn a_partial_run_gives_the_same_strict_doubt_or_none() {
+    let project = Project::new("strict-partial", LUAU);
+    project.write("src/a.luau", "return 1\n");
+    project.write("src/b.luau", "return 2\n");
+    project.write("other.txt", "a\n");
+    let git = |arguments: &[&str]| {
+        let status = Command::new("git").arg("-C").arg(&project.0).args(arguments).status().unwrap();
+        assert!(status.success(), "git {arguments:?}");
+    };
+    let commit = ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "x"];
+    git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(&["add", "src", "menu.plm", ".pleamar-lint", "other.txt"]);
+    git(&commit);
+    git(&["checkout", "--quiet", "-b", "topic"]);
+    project.write("other.txt", "b\n");
+    let (_, shown) = project.run(&[]);
+    assert!(strict_doubts(&shown).is_empty(), "{shown}");
+    project.write("src/b.luau", "return 3\n");
+    let (_, partial) = project.run(&[]);
+    let (_, whole) = project.run(&["--all"]);
+    assert_eq!(strict_doubts(&partial), strict_doubts(&whole), "{partial}");
+    assert!(strict_doubts(&partial)[0].contains("2 of 2"), "{partial}");
+}
+
+#[test]
+fn a_strict_doubt_follows_report_mode_json_and_stays_out_of_the_baseline() {
+    let project = Project::new("strict-paths", LUAU);
+    project.write("src/a.luau", "return 1\n");
+    let (code, shown) = project.run(&["--write-baseline"]);
+    assert_eq!(code, 0, "{shown}");
+    let baseline = fs::read_to_string(project.0.join(".pleamar-lint/baseline")).unwrap_or_default();
+    assert!(!baseline.contains("strict"), "{baseline}");
+    let (code, shown) = project.run(&["--all", "--format", "json"]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("\"doubts\":[{\"path\":\"src/a.luau\",\"line\":1,\"rule\":\"luau-types\""), "{shown}");
+    let (_, shown) = project.run(&["--all", "--format", "github"]);
+    assert!(shown.contains("src/a.luau,line=1,title=luau-types::"), "{shown}");
+    project.write(".pleamar-lint/config.toml", &LUAU.replace("files = ", "report = true\nfiles = "));
+    let (code, shown) = project.run(&["--plan"]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("strict"), "{shown}");
+}
+
+/// With the real luau-lsp: each file said strict is checked as strict, each other is not.
+#[test]
+#[ignore = "needs the real tools: vendor/install.sh, and pleamar (PLEAMAR)"]
+fn real_tools_agree_on_which_files_are_strict() {
+    let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/linux-x86_64");
+    let project = Project::new("real-strict", LUAU);
+    project.write("menu.plm", "scene Menu {\n    surface { size: 300, 60; anchor: top; margin: 60; screens: \"HDMI-A-1\" }\n    event go\n}\n");
+    // Only strict mode sees that `f` adds a number to a string.
+    let body = "local function f(a)\n    return a + 1\nend\nf(\"x\")\n";
+    project.write("src/header.luau", &format!("-- a\n--!strict\n{body}"));
+    project.write("src/late.luau", &format!("local z = 1\n--!strict\n{body}return z\n"));
+    project.write("src/computed/.config.luau", "local m = 'str' .. 'ict'\nreturn { luau = { languagemode = m } }\n");
+    project.write("src/computed/a.luau", body);
+    project.write("src/set/.luaurc", "// c\n{ \"languageMode\": \"strict\", }\n");
+    project.write("src/set/a.luau", body);
+    project.write(".pleamar-lint/config.toml", &LUAU.replace("src/*.luau", "src/**/*.luau"));
+    let pleamar = std::env::var_os("PLEAMAR").map(PathBuf::from).unwrap();
+    let (_, shown) = project.run_with(&[("PLEAMAR_LINT_VENDOR", &vendor), ("PLEAMAR", &pleamar)], &["--all"]);
+    // The line that calls `f` in each file.
+    for strict in ["header.luau:6", "computed/a.luau:4", "set/a.luau:4"] {
+        assert!(shown.contains(&format!("src/{strict}: luau-types: TypeError:")), "{strict}: {shown}");
+    }
+    assert!(!shown.contains("src/late.luau:6: luau-types: TypeError:"), "{shown}");
+    let asked = strict_doubts(&shown);
+    assert_eq!(asked.len(), 1, "{shown}");
+    assert!(asked[0].contains("src/computed/a.luau:1:"), "{shown}");
+    assert!(asked[0].contains("1 of 4 files not in strict mode, 1 of 4 files of unknown mode"), "{shown}");
+}

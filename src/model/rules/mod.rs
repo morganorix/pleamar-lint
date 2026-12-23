@@ -375,7 +375,12 @@ pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context
     for active in &judging {
         let references: Vec<Source<'_>> =
             context.references.iter().filter(|source| active.refers_to(source.path)).copied().collect();
-        let found = unsilenced(&exceptions, active.name(), active.rule().check_with(text, &references), &mut used);
+        let found = unsilenced(
+            &exceptions,
+            active.name(),
+            active.rule().check_source(Source { path: relative_path, text }, &references),
+            &mut used,
+        );
         findings.extend(placed(&finding, active.name(), found));
     }
     findings.extend(

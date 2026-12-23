@@ -26,7 +26,8 @@ The tools it runs, luau-lsp, luau-compile and ShellCheck, are installed by a scr
 - Global variables, numbers outside `let`, stray spaces ([docs/rules.md](docs/rules.md)).
 - The conventions of your project, described in its configuration ([docs/config.md](docs/config.md)) or written as small
   Rust rules ([docs/project-rules.md](docs/project-rules.md)).
-- A starting configuration for a new project: `--init` ([docs/start.md](docs/start.md)).
+- A starting configuration for a new project: `--init` ([docs/start.md](docs/start.md)). Likely mistakes fail a run;
+  quality rules are only reported until the project makes them blocking.
 - Luau that does nothing or is most likely wrong: `a = a`, empty blocks, `x / 0`, and on request unused
   parameters ([docs/rules.md](docs/rules.md)).
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).

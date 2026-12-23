@@ -33,7 +33,9 @@ grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language
 ## whitespace
 
 **Purpose:** no tab character and no trailing space on any line. **Options:** `tabs` (default false):
-with `options = { tabs = true }`, tabulations are allowed, except at the end of a line.
+with `options = { tabs = true }`, tabulations are allowed, except at the end of a line. In a `.luau` file, a
+tabulation inside a long text (`[[...]]`) belongs to the value of the text and is no finding; a space at the end
+of one of its lines is.
 
 Faulty (`␉` is a tab, `·` a trailing space):
 ```

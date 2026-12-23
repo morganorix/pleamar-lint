@@ -54,6 +54,30 @@ Its text is [starter.toml](../src/model/starter.toml). Remove the rules whose fi
 - Nothing else by default. `literal-outside-let` and the generic kinds (`rules.md`) carry a convention of the
   project: propose them only when the project already follows it, or when the user asks.
 
+### What fails a run, and what is only reported
+
+A run fails on the rules that find likely mistakes: `whitespace`, `body-shape-property`, `shell-check`,
+`unsent-event`, `undeclared-write`, `unused-name`, `suspicious-code` (and `luau-types` once turned on).
+
+The others are written with `report = true`: their faults never fail a run, `pleamar-lint --plan` lists them.
+They are matters of quality or of convention, which a project that starts has by the hundred:
+
+- `function-length`, `nesting-depth`;
+- copied code: `duplicate-function`, `duplicate-component`, `copied-instruction`, `similar-code-luau`, `similar-code-plm`;
+- comments: `comment-language-luau`, `comment-language-plm`, `component-header`, `function-header`;
+- `luau-global`: a project may share names between its files through globals on purpose.
+
+To make one of them fail a run, remove its `report = true` line in `.pleamar-lint/config.toml`:
+
+```toml
+[rules.nesting-depth]
+files = ["**/*.luau"]
+exclude = ["tests/**"]
+options = { max_depth = 3 }        # no `report = true`: a fault now fails the run
+```
+
+The faults the project already has can then be set aside with `--write-baseline` (below), so that only new ones fail.
+
 ## 3. The first run
 
 ```sh

@@ -1749,3 +1749,22 @@ fn suspicious_code_list_of_values_stops_with_its_statement() {
     let values = "a, b = if c then 1 else 2, b\nd, e = f(x) or {}, e\n";
     assert_eq!(suspicious("", values), faults(&[1, 2]));
 }
+
+#[test]
+fn whitespace_tabs_inside_a_luau_long_text_are_its_content() {
+    let text = "local css = [[\nbody {\n\tcolor: red;\n}\n]]\nlocal t = [==[\n\ta\t]==]\nreturn css, t\n";
+    assert_eq!(found("menu.luau", text), []);
+}
+
+#[test]
+fn whitespace_beside_a_luau_long_text_is_still_found() {
+    // A tab in code on the line that opens or closes the text, a comment block, a trailing space
+    // inside the text (it is what `--fix` leaves and says).
+    let text = "\tlocal a = [[x\ny]]\t\n--[[\n\tnote\n]]\nlocal b = [[z \n]]\n";
+    assert_eq!(found("menu.luau", text), [(1, "whitespace"), (2, "whitespace"), (4, "whitespace"), (6, "whitespace")]);
+}
+
+#[test]
+fn whitespace_brackets_of_a_shell_script_open_no_long_text() {
+    assert_eq!(found("bin/run.sh", "x=[[\n\techo a\n]]\n"), [(2, "whitespace")]);
+}

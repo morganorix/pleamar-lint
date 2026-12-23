@@ -287,3 +287,8 @@ fn every_word_of_the_grammar_is_known_or_has_a_reason() {
         .collect();
     assert!(unexplained.is_empty(), "categories of the grammar with no reason to be left out: {unexplained:?}");
 }
+
+#[test]
+fn an_english_preposition_makes_a_comment_english() {
+    assert_eq!(found(STARTER, "a.plm", "//  fog: faint bands sliding across\n"), []);
+}

@@ -3,7 +3,12 @@
 [rules.whitespace]
 files = ["**/*.plm", "**/*.luau", "**/*.sh"]
 
+# The `report = true` rules never fail a run: `pleamar-lint --plan` lists their faults. Remove the line of
+# one to make it fail.
+
+# A matter of convention: a project may share names between its files through globals on purpose.
 [rules.luau-global]
+report = true
 files = ["**/*.luau"]
 
 # Properties the engine ignores. `pleamar --version` older than 0.9.0-exp.12: add `options = { show_is_ignored = true }`.
@@ -42,13 +47,16 @@ files = ["**/*.plm", "**/*.luau"]
 files = ["**/*.luau"]
 # options = { unused_parameters = true }   # also the parameters never read after the last one that is
 
+# Quality, in report mode: a project that starts has many, and none is a mistake by itself.
 # Short functions, few blocks inside one another. Tests are left out: they lay out their cases.
 [rules.function-length]
+report = true
 files = ["**/*.luau"]
 exclude = ["tests/**"]
 options = { max_lines = 40 }
 
 [rules.nesting-depth]
+report = true
 files = ["**/*.luau"]
 exclude = ["tests/**"]
 options = { max_depth = 3 }
@@ -56,20 +64,22 @@ options = { max_depth = 3 }
 # Copied code: shared instead, in one module or one component.
 [rules.duplicate-function]
 kind = "duplicate"
+report = true
 files = ["**/*.luau"]
 options = { pattern = '^(?:local|const) (?:function )?([A-Za-z_][A-Za-z0-9_]*)(?:\s*[(<]|\s*=\s*function\b)', comment = "--", message = "local function defined in several files: share it" }
 
 [rules.duplicate-component]
 kind = "duplicate"
+report = true
 files = ["**/*.plm"]
 options = { pattern = '^\s*component ([\p{L}_][\p{L}\p{M}\p{N}_]*)', comment = "//", message = "component defined in several files: share it" }
 
 [rules.copied-instruction]
 kind = "duplicate"
+report = true
 files = ["**/*.luau"]
 options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = true, comment = "--", message = "instruction copied into several files: share it" }
 
-# Quality, in report mode: a fault never fails a run; `pleamar-lint --plan` lists them.
 # One rule per language: `comment` is the token that starts a comment there.
 [rules.similar-code-luau]
 kind = "similar-code"

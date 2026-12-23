@@ -1,12 +1,18 @@
 //! `whitespace`: no tab character and no trailing space on any line.
 //!
+//! In a `.luau` file, a tabulation inside a long text (`[[...]]`) is part of the value of the text,
+//! such as a style sheet the program writes: it is no fault. A space at the end of its lines still is.
+//!
 //! Options: `tabs` (default false): tabulations are allowed, except at the end of a line.
 
+use crate::core::luau::{Piece, pieces};
+use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::fix::Fixer;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
+use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
 use serde::Deserialize;
+use std::borrow::Cow;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "whitespace";
@@ -44,9 +50,35 @@ impl Rule for Whitespace {
     }
 
     fn check(&self, text: &str) -> Vec<LineFinding> {
+        self.faults(text, text)
+    }
+
+    fn check_source(&self, source: Source<'_>, _: &[Source<'_>]) -> Vec<LineFinding> {
+        if extension(source.path) == Some("luau") {
+            self.faults(source.text, &without_long_text_tabs(source.text))
+        } else {
+            self.check(source.text)
+        }
+    }
+}
+
+/// `text` with the tabulations of its long texts written as spaces: the lines keep their numbers.
+fn without_long_text_tabs(text: &str) -> String {
+    pieces(text)
+        .map(|(kind, piece)| match kind {
+            Piece::LongText => Cow::Owned(piece.replace('\t', " ")),
+            Piece::Code | Piece::Comment | Piece::QuotedText => Cow::Borrowed(piece),
+        })
+        .collect()
+}
+
+impl Whitespace {
+    /// Faults of `text`; its tabulations are looked for in `code`, which has the same lines.
+    fn faults(self, text: &str, code: &str) -> Vec<LineFinding> {
         numbered_lines(text)
-            .filter_map(|(number, line)| {
-                let tab = !self.tabs && line.contains('\t');
+            .zip(numbered_lines(code))
+            .filter_map(|((number, line), (_, code_line))| {
+                let tab = !self.tabs && code_line.contains('\t');
                 let trailing = line.ends_with(' ') || (self.tabs && line.ends_with('\t'));
                 let message = match (tab, trailing) {
                     (true, true) => "tab character and trailing space",

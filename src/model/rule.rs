@@ -64,6 +64,12 @@ pub trait Rule {
         self.check(text)
     }
 
+    /// [`Rule::check_with`] for a rule whose findings depend on the language of the file, which
+    /// its path tells. By default the path is not needed.
+    fn check_source(&self, source: Source<'_>, references: &[Source<'_>]) -> Vec<LineFinding> {
+        self.check_with(source.text, references)
+    }
+
     /// Findings of the `files` read together, each with the index of its file in `files`.
     /// Only for a rule whose [`Rule::several_files`] is true; by default none.
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {

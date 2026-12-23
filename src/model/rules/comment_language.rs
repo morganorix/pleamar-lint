@@ -73,9 +73,11 @@ const ENGLISH_WORDS: &[&str] = &[
     "a", "an", "the", "this", "that", "these", "those", "each", "every", "all", "any", "both", "some", "no", "other",
     "same", "only", "one", // Prepositions.
     "of", "to", "in", "on", "at", "by", "for", "with", "without", "from", "as", "into", "onto", "out", "up", "down",
-    "off", "over", "under", "after", "before", "between", "per", "until", // Auxiliaries.
-    "is", "are", "am", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "can",
-    "cannot", "may", "might", "must", "should", "shall", "will", "would", "could", // Conjunctions.
+    "off", "over", "under", "after", "before", "between", "per", "until", "across", "through", "around", "about",
+    "along", "behind", "beyond", "within", "inside", "outside", "above", "below", "near", "toward", "towards",
+    // Auxiliaries.
+    "is", "are", "am", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "can", "cannot",
+    "may", "might", "must", "should", "shall", "will", "would", "could", // Conjunctions.
     "and", "or", "but", "nor", "so", "if", "then", "than", "when", "while", "because", "unless", "whether", "not",
     // Pronouns and question words.
     "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them", "its", "his", "their", "our", "your",

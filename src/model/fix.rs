@@ -56,12 +56,14 @@ pub fn fixed(syntax: Syntax, text: &str, wanted: &BTreeMap<usize, Wanted>, noted
         let is_noted = noted.contains(content.trim());
         let mut line = content.to_owned();
         if !is_noted && let Some(kept) = without_exception(syntax, content, at, &wanted.useless) {
-            // A line after `\` belongs to the command above.
+            // A line after `\` belongs to the command above; under another exception, removing the
+            // line would let that exception silence the next one.
             if !kept.is_empty() {
                 line = kept;
                 result.faults += 1;
-            } else if !above.ends_with('\\') {
+            } else if !above.ends_with('\\') && !marked_above {
                 result.faults += 1;
+                marked = false;
                 continue;
             }
         }
@@ -127,10 +129,12 @@ const OPEN_WORDS: [&str; 16] = [
     "type", "while",
 ];
 /// Words that only a statement starts with.
-const STATEMENT_WORDS: [&str; 7] = ["break", "for", "if", "local", "repeat", "return", "while"];
+const STATEMENT_WORDS: [&str; 8] = ["break", "continue", "for", "if", "local", "repeat", "return", "while"];
 /// Words that never are the name that starts an assignment or a call.
-const OTHER_WORDS: [&str; 12] =
-    ["and", "do", "else", "elseif", "end", "false", "function", "nil", "or", "then", "true", "until"];
+const OTHER_WORDS: [&str; 13] =
+    ["and", "do", "else", "elseif", "end", "false", "function", "in", "nil", "or", "then", "true", "until"];
+/// What a value surely follows.
+const BEFORE_VALUE: [&str; 9] = ["=", "(", "{", "[", ",", "return", "and", "or", ".."];
 /// What may follow the name that starts an assignment or a call.
 const AFTER_TARGET: [&str; 14] = ["=", "(", ".", ":", "[", ",", "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..="];
 /// Marks of more than one character, the longest first.
@@ -178,7 +182,7 @@ fn may_end(word: &str) -> bool {
 }
 
 /// The bytes of `line` where a new statement surely starts, outside every bracket and block of
-/// the line, and whether some were left because they are inside one.
+/// the line, and whether some were left: inside one, or of a form that is not cut.
 fn statement_starts(line: &str) -> (Vec<usize>, bool) {
     let words = words(line);
     let (mut places, mut is_partial) = (Vec::new(), false);
@@ -201,8 +205,12 @@ fn statement_starts(line: &str) -> (Vec<usize>, bool) {
             } else {
                 is_partial = true;
             }
+        } else if may_end(before) && !is_attributed && is_name(word) && !OTHER_WORDS.contains(&word) {
+            is_partial = true;
         }
         match word {
+            // A conditional value has no `end`.
+            "if" if BEFORE_VALUE.contains(&before) => {}
             "(" | "[" | "{" | "function" | "if" | "do" | "repeat" => depth += 1,
             ")" | "]" | "}" | "end" | "until" => match depth.checked_sub(1) {
                 Some(less) => depth = less,
@@ -225,7 +233,15 @@ mod tests {
 
     #[test]
     fn statements_are_told_apart_only_where_sure() {
-        for line in ["a = 1 b = 2", "f(a) g.h(b)", "local a = x local b", "x() return x", "f() function g() end"] {
+        for line in [
+            "a = 1 b = 2",
+            "f(a) g.h(b)",
+            "local a = x local b",
+            "x() return x",
+            "f() function g() end",
+            "f() continue",
+            "a = if b then c else d e = f",
+        ] {
             assert_eq!(starts(line), 1, "{line}");
         }
         for line in [

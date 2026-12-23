@@ -562,7 +562,7 @@ fn several_key(
 }
 
 /// The message of a read error, without its path (already given by the caller).
-fn no_path(error: &Error) -> String {
+pub(super) fn no_path(error: &Error) -> String {
     match error {
         Error::Read { message, .. } => message.clone(),
         other => other.to_string(),

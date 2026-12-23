@@ -1,5 +1,7 @@
 //! Tokens of a `.plm` scene: the words and marks, with the reads made inside the holes of texts.
 
+use crate::core::luau::Piece;
+
 /// What a token is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
@@ -131,8 +133,28 @@ fn dotted_length(text: &str) -> usize {
     length
 }
 
+/// The pieces of a scene: its `//` comments, its texts between quotes and the rest.
+pub fn scene_pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let (kind, length) = if rest.is_empty() {
+            return None;
+        } else if rest.starts_with("//") {
+            (Piece::Comment, rest.find('\n').unwrap_or(rest.len()))
+        } else if rest.starts_with('"') {
+            (Piece::QuotedText, text_length(rest))
+        } else {
+            let quote = rest.find('"').unwrap_or(rest.len());
+            (Piece::Code, rest.find("//").map_or(quote, |comment| comment.min(quote)))
+        };
+        let (piece, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
+        rest = after;
+        Some((kind, piece))
+    })
+}
+
 /// Length of the text between quotes that starts `text`, to its end when it is not closed.
-pub(super) fn text_length(text: &str) -> usize {
+fn text_length(text: &str) -> usize {
     let mut escaped = false;
     for (position, letter) in text.char_indices().skip(1) {
         match letter {

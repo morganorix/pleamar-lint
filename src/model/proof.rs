@@ -2,9 +2,10 @@
 //! [`crate::model::logic`]): what differs between two versions of a file.
 
 use crate::core::alignment::align;
-use crate::core::luau::{Piece, pieces};
+use crate::core::luau::{Piece, is_text, pieces};
+use crate::core::plm::scene_pieces;
 use crate::core::script::counted_lines;
-use crate::model::rules::{code_of, compiled};
+use crate::model::rules::compiled;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -115,18 +116,6 @@ type Line<'text> = (usize, Vec<&'text str>);
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[\p{L}_]\w*|\d[\w.]*|\S"));
 static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| compiled(r"pleamar-lint: *allow [\w-]+"));
-
-/// The pieces of a `.plm` text: its `//` comments and the rest.
-fn scene_pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
-    text.split_inclusive('\n').flat_map(|whole| {
-        let line = whole.strip_suffix('\n').unwrap_or(whole);
-        let (_, end) = whole.split_at_checked(line.len()).unwrap_or((whole, ""));
-        let (code, comment) = line.split_at_checked(code_of(line, Some("//")).len()).unwrap_or((line, ""));
-        [(Piece::Code, code), (Piece::Comment, comment), (Piece::Code, end)]
-            .into_iter()
-            .filter(|(_, piece)| !piece.is_empty())
-    })
-}
 
 fn source_pieces<'text>(path: &str, text: &'text str) -> Box<dyn Iterator<Item = (Piece, &'text str)> + 'text> {
     if has_extension(path, "plm") { Box::new(scene_pieces(text)) } else { Box::new(pieces(text)) }
@@ -279,11 +268,11 @@ fn split_names(path: &str, pairs: &Pairs<'_>) -> Vec<Deviation> {
 }
 
 /// The lines that count in a `.plm` or `.luau` file: comments removed, directives kept, edges
-/// trimmed outside long strings.
+/// trimmed outside the texts of several lines.
 fn source_lines(path: &str, text: &str) -> Vec<(usize, String)> {
     let mut lines = Vec::new();
     let (mut current, mut start, mut number) = (String::new(), 1, 1);
-    // Whether the line being read began inside a long string: its edges are then part of the text.
+    // Whether the line being read began inside a text: its edges are then part of the text.
     let mut inside = false;
     let mut finish = |line: &mut String, start: usize, inside: bool, stays_inside: bool| {
         let mut kept = line.as_str();
@@ -317,7 +306,7 @@ fn source_lines(path: &str, text: &str) -> Vec<(usize, String)> {
         }
         for (index, part) in piece.split('\n').enumerate() {
             if index > 0 {
-                let long = kind == Piece::LongText;
+                let long = is_text(kind, piece);
                 finish(&mut current, start, inside, long);
                 number += 1;
                 (start, inside) = (number, long);
@@ -363,6 +352,9 @@ mod tests {
         assert_eq!(same_code("a.plm", "b: \"//\" // x\n", "b: \"//\"\n"), None);
         assert!(same_code("a.plm", "b: \"// x\"\n", "b: \"// y\"\n").is_some());
         assert!(same_code("a.plm", "b: 1\n", "//! strict\nb: 1\n").is_some());
+        assert!(same_code("a.plm", "b: \"x \ny\"\n", "b: \"x\ny\"\n").is_some());
+        assert!(same_code("a.luau", "a = `x \\\n y`\n", "a = `x \\\ny`\n").is_some());
+        assert_eq!(same_code("a.plm", "b: \"x\"  \n", "b: \"x\"\n"), None);
     }
 
     #[test]

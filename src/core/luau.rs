@@ -46,6 +46,12 @@ pub fn is_block_comment(piece: &str) -> bool {
     piece.strip_prefix("--").and_then(long_bracket_length).is_some()
 }
 
+/// Whether `piece` is a text, interpolated ones included: its spaces and line ends count.
+#[must_use]
+pub fn is_text(kind: Piece, piece: &str) -> bool {
+    matches!(kind, Piece::LongText | Piece::QuotedText) || (kind == Piece::Code && piece.starts_with('`'))
+}
+
 /// Places, among the `words` of a code, of each `const` that opens a declaration, which is read like
 /// `local`. `const` stays a name elsewhere: `t.const`, `const and x`.
 #[must_use]

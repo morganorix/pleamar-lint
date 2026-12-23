@@ -138,6 +138,58 @@ fn a_line_freed_of_its_exception_is_split_in_the_same_pass() {
 }
 
 #[test]
+fn a_line_under_a_removed_exception_line_is_split_in_the_same_pass() {
+    let source = "-- pleamar-lint: allow whitespace -- old\nprint(1) print(2)\n";
+    let (project, tools) = split_project("under", source);
+    let (code, shown) = run_split(&project, &tools, &["--fix", "--all"]);
+    assert_eq!(read(&project, "src/a.luau"), "print(1)\nprint(2)\n", "{shown}");
+    assert_eq!(code, 0, "{shown}");
+    fs::remove_dir_all(&tools).unwrap();
+}
+
+#[test]
+fn a_line_cut_in_part_is_not_counted_as_corrected() {
+    let source = "print(1) print(2) type Number = number\nreturn 1\n";
+    let (project, tools) = split_project("part", source);
+    let (_, shown) = run_split(&project, &tools, &["--fix", "--all"]);
+    assert_eq!(read(&project, "src/a.luau"), "print(1)\nprint(2) type Number = number\nreturn 1\n", "{shown}");
+    assert!(shown.starts_with("pleamar-lint: fixed: 0 faults in 1 file\n"), "{shown}");
+    fs::remove_dir_all(&tools).unwrap();
+}
+
+#[test]
+fn an_exception_line_under_another_exception_stays() {
+    // Without the second line, the first exception would silence the third.
+    let source = "local a = 1 -- pleamar-lint: allow whitespace -- used \n\
+                  -- pleamar-lint: allow whitespace -- stale\nreturn a\n";
+    let project = project("stacked", &[("a.luau", source)]);
+    let (_, shown) = project.run(&["--fix", "--all"]);
+    assert_eq!(read(&project, "a.luau"), source, "{shown}");
+}
+
+#[test]
+fn a_named_file_that_no_rule_reads_is_said() {
+    let project = project("unread", &[("a.txt", "x \n")]);
+    let named = project.0.join("a.txt").display().to_string();
+    let (code, shown) = project.run(&["--fix", &named]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.starts_with("pleamar-lint: not fixed: a.txt: no rule reads it\n"), "{shown}");
+}
+
+#[test]
+fn a_file_that_cannot_be_written_does_not_stop_the_others() {
+    let project = project("locked", &[("a/a.plm", "box {} \n"), ("b.plm", "box {} \n")]);
+    let folder = project.0.join("a");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let (code, shown) = project.run(&["--fix", "--all"]);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("not fixed: a/a.plm: "), "{shown}");
+    assert!(shown.contains("fixed: 1 fault in 1 file\n"), "{shown}");
+    assert_eq!(read(&project, "b.plm"), "box {}\n");
+}
+
+#[test]
 fn dry_run_shows_the_difference_and_writes_nothing() {
     let project = project("dry", &[("a.luau", "local a = 1  \nreturn a\n")]);
     let (code, shown) = project.run(&["--fix", "--dry-run", "--all"]);
@@ -161,6 +213,8 @@ fn wrong_options_are_refused() {
         &["--fix", "--rename", "map"],
         &["--fix", "--same-code", "HEAD"],
         &["--fix", "absent.luau"],
+        &["--fix", "--dry-run", "--format", "json"],
+        &["--fix", "--dry-run", "--format", "github"],
     ] {
         let (code, shown) = project.run(arguments);
         assert_eq!(code, 2, "{arguments:?}: {shown}");

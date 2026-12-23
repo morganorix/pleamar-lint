@@ -18,9 +18,9 @@ pub struct Check<'a> {
     pub summary: &'a Summary,
     /// Level of each rule.
     pub levels: &'a Levels,
-    /// One per rule that could not run.
     /// Faults and files corrected by `--fix`.
     pub fixed: Option<(usize, usize)>,
+    /// One per rule that could not run.
     pub errors: &'a [Error],
 }
 

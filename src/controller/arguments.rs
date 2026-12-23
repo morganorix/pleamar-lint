@@ -192,6 +192,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
                 .to_owned(),
         ));
     }
+    if fix && dry_run && format != Format::Text {
+        return Err(Error::Usage("`--fix --dry-run` shows a diff: it excludes `--format`".to_owned()));
+    }
     if format != Format::Text && (list_only || write_baseline || plan || !actions.is_empty()) {
         return Err(Error::Usage(
             "`--format json` and `--format github` only go with a check, not with `--init`, `--rename`, `--same-*`, `--scope`, `--plan` or `--write-baseline`"

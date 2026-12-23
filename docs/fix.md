@@ -28,8 +28,12 @@ One comment holds one marker: a comment with a second marker is left as it is.
 - A space at the end of a line inside a text: Luau `[[ ]]`, `[=[ ]=]` and interpolated texts, heredocs, shell texts
   between quotes over several lines, `\ ` in a script, texts of a `.plm`.
 - Tabs that are not at the end of a line: no width can be proven. The indentation is never touched.
-- A body written on one line (`if x then y() end`), and any line where the cut is not certain.
-- A fault listed in the baseline: it has been accepted.
+- A body written on one line (`if x then y() end`), and any statement where the cut is not certain. A line cut in
+  part is not counted as fixed: what is left of it is reported.
+- A line that an exception covers (its own or the one above) is not split: the exception would cover less.
+- An exception line right under another exception: without it, the one above would silence the next line.
+- A fault listed in the baseline: it has been accepted. A line with the same text as an entry of its file keeps its
+  exception and is not split, whatever the rule: its text is what the baseline recognises.
 - A rule in report mode, unless its file is named on the command line.
 - Every other rule.
 
@@ -46,6 +50,9 @@ file), the file stays as it is and a line says why:
 ```
 pleamar-lint: not fixed: notes.md: no proof for this kind of file
 ```
+
+The same line is printed for a named file that no rule reads, and for a file that cannot be written: the others are
+still corrected.
 
 Run afterwards, `--same-code HEAD` counts removed exception markers as a difference, and a `.luau` whose statements
 were split is proven by `--same-logic HEAD`, not by `--same-code`.
@@ -66,5 +73,5 @@ With `--dry-run`: a unified diff, the files that would be left, and the same cou
 `(dry run, nothing written)`. The exit code is 1 when there is something to change, 0 when not, 2 when a rule could
 not run (as `ruff --diff`).
 
-`--fix` is refused with `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options.
+`--fix --dry-run` is refused with `--format json` and `--format github`, and `--fix` with `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options.
 `--dry-run` goes with `--rename` or `--fix` only.

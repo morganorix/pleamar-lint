@@ -2,7 +2,7 @@
 
 use crate::controller::arguments::{Fix, Request};
 use crate::controller::proofs::Comparison;
-use crate::controller::runner::{self, Outcome};
+use crate::controller::runner::{self, Outcome, no_path};
 use crate::core::layout::Syntax;
 use crate::core::path::{extension, relative};
 use crate::core::script::is_shell;
@@ -34,14 +34,17 @@ pub struct Correction {
 /// # Errors
 ///
 /// Those of a check, [`Error::Usage`] for a named file that is not there, [`Error::Read`] when a
-/// file cannot be read or written.
+/// named file cannot be looked at. A file that cannot be corrected is in [`Correction::left`].
 pub fn run(request: &Request, fix: &Fix, project: &[Kind]) -> Result<Correction, Error> {
     let (named, links) = named_files(&request.root, &fix.files)?;
     let (_, configuration) = runner::configuration_of(request, project)?;
     let rules = active_rules(&configuration);
     let baseline = runner::read_baseline(&request.root.join(crate::model::baseline::FILE))?.entries();
     let outcome = only(runner::run_with(request, project)?, named.as_ref());
-    let left = links.into_iter().map(|path| (path, "a symbolic link".to_owned())).collect();
+    let unread =
+        named.iter().flatten().filter(|path| !links.contains(path) && !rules.iter().any(|rule| rule.reads(path)));
+    let mut left: Vec<_> = unread.map(|path| (path.clone(), "no rule reads it".to_owned())).collect();
+    left.extend(links.into_iter().map(|path| (path, "a symbolic link".to_owned())));
     let mut correction = Correction { outcome, faults: 0, changes: Vec::new(), left };
     let Some(report) = report_of(&correction.outcome) else { return Ok(correction) };
     // A rule in report mode is only corrected in a file named.
@@ -52,7 +55,7 @@ pub fn run(request: &Request, fix: &Fix, project: &[Kind]) -> Result<Correction,
     }
     for (path, lines) in &wanted {
         let noted = baseline.iter().filter(|entry| &entry.file == path).map(|entry| entry.line.as_str()).collect();
-        match corrected(request, fix, path, lines, &noted)? {
+        match corrected(request, fix, path, lines, &noted) {
             Ok(Some((before, after, faults))) => {
                 correction.faults += faults;
                 correction.changes.push((path.clone(), before, after));
@@ -137,33 +140,32 @@ fn corrected(
     path: &str,
     lines: &BTreeMap<usize, Wanted>,
     noted: &BTreeSet<&str>,
-) -> Result<Outcomes, Error> {
-    if !is_plain_file(&request.root, path)? {
-        return Ok(Err("not a plain file".to_owned()));
+) -> Outcomes {
+    let said = |error: Error| no_path(&error);
+    if !is_plain_file(&request.root, path).map_err(said)? {
+        return Err("not a plain file".to_owned());
     }
     let file = request.root.join(path);
-    let Ok(before) = String::from_utf8(read_bytes(&file)?) else { return Ok(Err("not UTF-8".to_owned())) };
+    let Ok(before) = String::from_utf8(read_bytes(&file).map_err(said)?) else { return Err("not UTF-8".to_owned()) };
     let extension = extension(path).unwrap_or_default();
     let (syntax, proof) = match extension {
         "plm" => (Syntax::Scene, Proof::SameCode),
         "luau" => (Syntax::Luau, Proof::SameLogic),
         _ if is_shell(&before, extension) => (Syntax::Shell, Proof::SameCode),
-        _ => return Ok(Err("no proof for this kind of file".to_owned())),
+        _ => return Err("no proof for this kind of file".to_owned()),
     };
     let after = fixed(syntax, &before, lines, noted);
     if after.text == before {
-        return Ok(Ok(None));
+        return Ok(None);
     }
-    if let Err(reason) = proven(&request.root, proof, path, &before, &after.text) {
-        return Ok(Err(reason));
-    }
+    proven(&request.root, proof, path, &before, &after.text)?;
     if !fix.dry_run {
-        if read_bytes(&file)? != before.as_bytes() {
-            return Ok(Err("changed since it was read".to_owned()));
+        if read_bytes(&file).map_err(said)? != before.as_bytes() {
+            return Err("changed since it was read".to_owned());
         }
-        write_text_atomically(&file, &after.text)?;
+        write_text_atomically(&file, &after.text).map_err(said)?;
     }
-    Ok(Ok(Some((before, after.text, after.faults))))
+    Ok(Some((before, after.text, after.faults)))
 }
 
 /// Why the two texts are not proven the same, with the comparisons of `--same-code` and `--same-logic`.

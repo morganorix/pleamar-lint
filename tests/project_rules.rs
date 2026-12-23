@@ -118,6 +118,12 @@ fn project_rule_finds_is_silent_is_rebuilt_and_breaks_in_one_line() {
     assert_eq!(error.lines().count(), 1, "{error}");
     assert!(error.contains("built against an older pleamar-lint that does not know `--format`"), "{error}");
     edit(&rules, old, "fn main() -> ExitCode {");
+    let old = old.replace("--format", "--fix");
+    edit(&rules, "fn main() -> ExitCode {", &old);
+    let output = run_as(&root, &["--fix", "--all"]);
+    let error = text(&output.stderr);
+    assert!(error.contains("built against an older pleamar-lint that does not know `--fix`"), "{error}");
+    edit(&rules, &old, "fn main() -> ExitCode {");
 
     // Rules that panic: one line, exit code 2, not the 101 of the panic.
     edit(&rules, "fn main() -> ExitCode {", "fn main() -> ExitCode { if true { panic!(\"boom\") }");

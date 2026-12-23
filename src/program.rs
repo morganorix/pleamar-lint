@@ -144,21 +144,23 @@ fn delegate(built: &Built) -> ExitCode {
         Ok(ran) => ran,
         Err(error) => return fail(&error_line(&error)),
     };
-    if code == 2 && refuses_format(&output.stderr) {
-        return fail(&error_line(&Error::ProjectRules(
-            "built against an older pleamar-lint that does not know `--format`: update the `pleamar-lint` \
+    if code == 2
+        && let Some(option) = refused_option(&output.stderr)
+    {
+        return fail(&error_line(&Error::ProjectRules(format!(
+            "built against an older pleamar-lint that does not know `{option}`: update the `pleamar-lint` \
              dependency of `.pleamar-lint/rules/Cargo.toml`"
-                .to_owned(),
-        )));
+        ))));
     }
     // Nowhere left to report a failure to write the error output.
     let _ = std::io::stderr().write_all(&output.stderr);
     written(std::io::stdout().write_all(&output.stdout), ExitCode::from(code))
 }
 
-/// Whether the error output of the binary of a project says that it does not know `--format`.
-fn refuses_format(errors: &[u8]) -> bool {
-    String::from_utf8_lossy(errors).contains("unknown option `--format`")
+/// The recent option that the binary of a project says, in its error output, not to know.
+fn refused_option(errors: &[u8]) -> Option<&'static str> {
+    let errors = String::from_utf8_lossy(errors);
+    ["--format", "--fix"].into_iter().find(|option| errors.contains(&format!("unknown option `{option}`")))
 }
 
 /// Prints a check in the form asked for.

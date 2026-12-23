@@ -8,7 +8,7 @@ mod repository;
 use repository::Project;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const RULES: &str = "[rules.whitespace]\nfiles = [\"**/*.luau\", \"**/*.plm\", \"**/*.sh\", \"**/*.md\"]\n";
 const CONFIGURATION: &str = ".pleamar-lint/config.toml";
@@ -42,10 +42,17 @@ fn split_project(name: &str, source: &str) -> (Project, PathBuf) {
         fs::write(tools.join(tool), content).unwrap();
         fs::set_permissions(tools.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
     }
+    // This folder replaces `vendor/<platform>/`: without the link, only a `luau-compile` of `PATH` would be found.
+    let platform = format!("vendor/{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join(platform).join("luau-compile");
+    let link = tools.join("luau-compile");
+    if compiler.is_file() && !link.exists() {
+        symlink(compiler, link).unwrap();
+    }
     (project, tools)
 }
 
-fn run_split(project: &Project, tools: &std::path::Path, arguments: &[&str]) -> (i32, String) {
+fn run_split(project: &Project, tools: &Path, arguments: &[&str]) -> (i32, String) {
     let pleamar = tools.join("pleamar");
     project.run_with(&[("PLEAMAR_LINT_VENDOR", tools), ("PLEAMAR", &pleamar)], arguments)
 }

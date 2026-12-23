@@ -71,6 +71,21 @@ impl Project {
         project
     }
 
+    /// Commits the project on `main`, then goes on a branch: what is written next is a change.
+    fn commit_then_branch(&self) {
+        let commit = ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "x"];
+        let steps: [&[&str]; 4] = [
+            &["symbolic-ref", "HEAD", "refs/heads/main"],
+            &["add", "src", "menu.plm", ".pleamar-lint", "other.txt"],
+            &commit,
+            &["checkout", "--quiet", "-b", "topic"],
+        ];
+        for step in steps {
+            let status = Command::new("git").arg("-C").arg(&self.0).args(step).status().unwrap();
+            assert!(status.success(), "git {step:?}");
+        }
+    }
+
     fn write(&self, path: &str, text: &str) {
         let file = self.0.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -508,7 +523,8 @@ fn settings_files_make_files_strict() {
     let (project, outer) = Project::nested("strict-above", LUAU);
     project.write(code.0, code.1);
     fs::write(outer.join(".luaurc"), "{\"languageMode\": \"strict\"}").unwrap();
-    let (_, shown) = project.run(&["--all"]);
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
     assert!(strict_doubts(&shown).is_empty(), "{shown}");
 }
 
@@ -574,15 +590,7 @@ fn a_partial_run_gives_the_same_strict_doubt_or_none() {
     project.write("src/a.luau", "return 1\n");
     project.write("src/b.luau", "return 2\n");
     project.write("other.txt", "a\n");
-    let git = |arguments: &[&str]| {
-        let status = Command::new("git").arg("-C").arg(&project.0).args(arguments).status().unwrap();
-        assert!(status.success(), "git {arguments:?}");
-    };
-    let commit = ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "x"];
-    git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
-    git(&["add", "src", "menu.plm", ".pleamar-lint", "other.txt"]);
-    git(&commit);
-    git(&["checkout", "--quiet", "-b", "topic"]);
+    project.commit_then_branch();
     project.write("other.txt", "b\n");
     let (_, shown) = project.run(&[]);
     assert!(strict_doubts(&shown).is_empty(), "{shown}");
@@ -594,13 +602,34 @@ fn a_partial_run_gives_the_same_strict_doubt_or_none() {
 }
 
 #[test]
+fn a_partial_run_gives_no_strict_doubt_on_the_files_of_another_rule() {
+    // `duplicate` reads one of the two files of `luau-types`, and the change touches `duplicate` only.
+    let both = format!(
+        "{LUAU}[rules.duplicate]\nfiles = [\"src/a.luau\", \"*.txt\"]\noptions = {{ pattern = 'never', message = 'copied' }}\n"
+    );
+    let project = Project::new("strict-partial-two", &both);
+    project.write("src/a.luau", "return 1\n");
+    project.write("src/b.luau", "return 2\n");
+    project.write("other.txt", "a\n");
+    project.commit_then_branch();
+    project.write("other.txt", "b\n");
+    let (code, shown) = project.run(&[]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(strict_doubts(&shown).is_empty(), "{shown}");
+    assert_eq!(strict_doubts(&project.run(&["--all"]).1).len(), 1);
+}
+
+#[test]
 fn a_strict_doubt_follows_report_mode_json_and_stays_out_of_the_baseline() {
     let project = Project::new("strict-paths", LUAU);
     project.write("src/a.luau", "return 1\n");
+    // A fault too: the baseline holds it alone, and is written.
+    project.write("src/b.luau", "emit(\"unknown\")\n");
     let (code, shown) = project.run(&["--write-baseline"]);
     assert_eq!(code, 0, "{shown}");
-    let baseline = fs::read_to_string(project.0.join(".pleamar-lint/baseline")).unwrap_or_default();
-    assert!(!baseline.contains("strict"), "{baseline}");
+    let baseline = fs::read_to_string(project.0.join(".pleamar-lint/baseline.toml")).unwrap();
+    assert_eq!(baseline.matches("luau-types").count(), 1, "{baseline}");
+    assert!(baseline.contains("src/b.luau") && !baseline.contains("src/a.luau"), "{baseline}");
     let (code, shown) = project.run(&["--all", "--format", "json"]);
     assert_eq!(code, 0, "{shown}");
     assert!(shown.contains("\"doubts\":[{\"path\":\"src/a.luau\",\"line\":1,\"rule\":\"luau-types\""), "{shown}");

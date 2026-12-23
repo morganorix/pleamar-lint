@@ -390,6 +390,8 @@ fn check(
         }
     }
     let comparison = Comparison {
+        project,
+        scope,
         environment: Environment {
             root: &request.root,
             project: whole_project.as_deref().unwrap_or(project),
@@ -404,6 +406,12 @@ fn check(
     };
     let (findings, errors) = comparison.findings(rules);
     report.findings.extend(findings);
+    sort_out(&mut report, rules);
+    Ok(Checking { report, judged, errors })
+}
+
+/// Sorts the findings of `report`, and puts apart those of the rules in report mode, then the doubts.
+fn sort_out(report: &mut Report, rules: &[ActiveRule]) {
     report.findings.sort();
     let (reported, kept): (Vec<Finding>, Vec<Finding>) = std::mem::take(&mut report.findings)
         .into_iter()
@@ -413,7 +421,6 @@ fn check(
     report.findings = faults;
     report.doubts = doubts;
     report.reported = reported;
-    Ok(Checking { report, judged, errors })
 }
 
 /// What `check` gives.
@@ -427,6 +434,9 @@ struct Checking {
 
 /// The part of a run that compares several files.
 struct Comparison<'run> {
+    /// The files that this run may check, and the part of them that it checks.
+    project: &'run [String],
+    scope: Option<&'run Scope>,
     environment: Environment<'run>,
     /// Text of each file read by a rule comparing several files.
     texts: &'run BTreeMap<&'run str, String>,
@@ -499,9 +509,13 @@ impl Comparison<'_> {
         Ok(findings)
     }
 
-    /// The files that `rule` reads.
+    /// The files that `rule` reads in this scope: all of its files, or those the scope gives it. A file
+    /// of `texts` read for another rule only is left out: `rule` would judge a part of its files as the whole.
     fn files_of(&self, rule: &ActiveRule) -> Vec<Source<'_>> {
-        self.texts.iter().filter(|(path, _)| rule.reads(path)).map(|(&path, text)| Source { path, text }).collect()
+        files_of_rule(rule, self.project, self.scope)
+            .into_iter()
+            .filter_map(|path| self.texts.get(path).map(|text| Source { path, text }))
+            .collect()
     }
 }
 

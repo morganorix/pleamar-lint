@@ -127,7 +127,7 @@ pub fn run(
 
 /// What `tool` asks of all its `files`, each settings file read once.
 fn doubts_of_files(tool: &dyn ToolRule, root: &Path, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = absolute(root);
     let mut read_files: BTreeMap<PathBuf, SettingsFile> = BTreeMap::new();
     let mut read = |path: &Path| read_files.entry(path.to_path_buf()).or_insert_with(|| settings_file(path)).clone();
     tool.doubts_of_files(&root, files, &mut read)
@@ -157,9 +157,14 @@ pub fn declared_reads(tool: &dyn ToolRule, environment: &Environment<'_>, source
     inside.chain(outside_configuration(environment.root, tool.configuration_names())).collect()
 }
 
+/// `folder` as an absolute path without links; as given when it cannot be found.
+fn absolute(folder: &Path) -> PathBuf {
+    std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
 /// The places, in the folders above `root` up to `/`, where a program looks for each of `names`.
 fn outside_configuration(root: &Path, names: &[&str]) -> Vec<PathBuf> {
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = absolute(root);
     root.ancestors().skip(1).flat_map(|folder| names.iter().map(|name| folder.join(name))).collect()
 }
 

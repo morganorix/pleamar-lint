@@ -5,9 +5,9 @@
 //! scene does not declare is not seen: the definitions let any name through.
 //!
 //! Options: `scene` (required, e.g. `menu.plm`), `ignore` (names of diagnostics left out, e.g.
-//! `SameLineStatement`), `ask_strict` (default `true`) and `globals` (globals that one file of the scene sets and others use: each file is
-//! checked alone, so they would be unknown or unused). The result of a file depends on the modules it `require`s, found when
-//! their path is written as text.
+//! `SameLineStatement`), `ask_strict` (default `true`) and `globals` (globals that one file of the scene
+//! sets and others use: each file is checked alone, so they would be unknown or unused). The result of a
+//! file depends on the modules it `require`s, found when their path is written as text.
 //!
 //! luau-lsp checks little outside strict mode: unless `ask_strict` is `false`, one doubt per rule says
 //! how many files are not strict (by their header, else by the nearest settings file) or have a mode

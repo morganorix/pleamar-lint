@@ -4,13 +4,13 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
 
 ### Changed
 
 - **Breaking, for the rules of a project**: `Rule` is now `Send + Sync`. A rule that keeps an `Rc`, a `Cell` or a
   `RefCell` must use an `Arc`, an atomic, a `OnceLock` or a `Mutex`; the others build unchanged
-  ([project-rules.md](docs/project-rules.md#several-rules-at-once)).
+  ([project-rules.md](https://github.com/morganorix/pleamar-lint/blob/v0.2.0/docs/project-rules.md#several-rules-at-once)).
 - The rules run at the same time, on as many threads as the machine allows, those of one real core left free: over
   twice as fast on four cores without `shell-check`, whose external program takes most of the time of a run that has it.
   `shell-check` and `luau-types` keep to the same limit: they no longer take the whole machine.

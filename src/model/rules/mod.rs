@@ -25,12 +25,13 @@ pub mod whitespace;
 
 mod identifier;
 mod language;
-mod links;
+pub(in crate::model) mod links;
 mod luau_blocks;
 mod luau_code;
 mod luau_origins;
 mod luau_project;
 mod scene_names;
+pub(in crate::model) mod scenes;
 
 use crate::core::luau::without_long_texts;
 use crate::core::pattern::Pattern;

@@ -21,6 +21,11 @@ No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/confi
 `ROOT` is the project folder (default: current folder).
 Unchanged project: under a second. A changed `.plm` takes a few more when `luau-types` is on: `pleamar` compiles the scene.
 
+## Map
+
+`--structure [ROOT]` shows the pieces of a project and who calls them, generic first; it checks and writes nothing.
+Details: `docs/structure.md`.
+
 ## Fix
 
 `--fix [FILE...]` corrects end spaces, useless `allow` comments and Luau statements sharing a line, each file proven

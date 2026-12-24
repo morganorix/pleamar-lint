@@ -1,0 +1,141 @@
+//! The lines of the map of `--structure`: by scene, the generic components first, then the shared
+//! ones, the ones of a single caller, the parts and the root; by folder inside each group.
+
+use crate::model::structure::{Construction, Role, Unit, UnitKind, Unused};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How many names of a list are shown.
+const SHOWN: usize = 5;
+
+/// The groups, in the order they are shown.
+const GROUPS: [&str; 4] = [
+    "generic (two callers or more, no state of the scene read)",
+    "shared (two callers or more)",
+    "own (one caller, or none)",
+    "parts and root",
+];
+
+fn group_of(unit: &Unit) -> usize {
+    match &unit.kind {
+        UnitKind::Component(Role::Generic { .. }) => 0,
+        UnitKind::Component(Role::Shared { .. }) => 1,
+        UnitKind::Component(Role::Own { .. } | Role::NeverCalled(_)) => 2,
+        UnitKind::Part { .. } | UnitKind::Scene => 3,
+    }
+}
+
+fn listed(names: &[String]) -> String {
+    let shown = names.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join(", ");
+    match names.len().checked_sub(SHOWN) {
+        Some(more) if more > 0 => format!("{shown} and {more} more"),
+        _ => shown,
+    }
+}
+
+/// The names of the units `numbers`, with their file when several units have the name.
+fn named(map: &Construction, repeated: &BTreeSet<&str>, numbers: &[usize]) -> String {
+    let names: Vec<String> = numbers
+        .iter()
+        .filter_map(|number| map.units.get(*number))
+        .map(|unit| {
+            if repeated.contains(unit.name.as_str()) {
+                format!("{} ({})", unit.name, unit.path)
+            } else {
+                unit.name.clone()
+            }
+        })
+        .collect();
+    listed(&names)
+}
+
+fn reading(reads: &[String]) -> String {
+    if reads.is_empty() { String::new() } else { format!("; reads {}", listed(reads)) }
+}
+
+/// What is said of `unit` after its name and place.
+fn said(map: &Construction, repeated: &BTreeSet<&str>, unit: &Unit) -> String {
+    let callers = |numbers: &[usize]| format!("{} callers: {}", numbers.len(), named(map, repeated, numbers));
+    match &unit.kind {
+        UnitKind::Component(Role::Generic { callers: numbers }) => callers(numbers),
+        UnitKind::Component(Role::Shared { callers: numbers, reads }) => {
+            format!("{}{}", callers(numbers), reading(reads))
+        }
+        UnitKind::Component(Role::Own { caller, reads }) => {
+            format!("only called by {}{}", named(map, repeated, &[*caller]), reading(reads))
+        }
+        UnitKind::Component(Role::NeverCalled(unused)) => match unused {
+            Unused::Dead => "never called",
+            Unused::Public => "never called, public library",
+            Unused::Unreached => "never called, in a library no scene reaches",
+        }
+        .to_owned(),
+        UnitKind::Part { includers } if includers.is_empty() => "never included".to_owned(),
+        UnitKind::Part { includers } => format!("included by {}", named(map, repeated, includers)),
+        UnitKind::Scene => "root".to_owned(),
+    }
+}
+
+/// The lines of the units `numbers`, by group then folder.
+fn grouped(map: &Construction, repeated: &BTreeSet<&str>, numbers: &[usize], lines: &mut Vec<String>) {
+    let mut groups: [BTreeMap<&str, Vec<&Unit>>; 4] = Default::default();
+    for unit in numbers.iter().filter_map(|number| map.units.get(*number)) {
+        let folder = unit.path.rfind('/').and_then(|end| unit.path.get(..=end)).unwrap_or("./");
+        if let Some(group) = groups.get_mut(group_of(unit)) {
+            group.entry(folder).or_default().push(unit);
+        }
+    }
+    for (title, folders) in GROUPS.iter().zip(&groups).filter(|(_, folders)| !folders.is_empty()) {
+        lines.push(format!("  {title}"));
+        for (folder, units) in folders {
+            lines.push(format!("    {folder}"));
+            for unit in units {
+                let said = said(map, repeated, unit);
+                lines.push(format!("      {}  {}:{}  {said}", unit.name, unit.path, unit.line));
+            }
+        }
+    }
+}
+
+fn totals(map: &Construction) -> String {
+    let count = |wanted: fn(&UnitKind) -> bool| map.units.iter().filter(|unit| wanted(&unit.kind)).count();
+    format!(
+        "{} scenes, {} components, {} parts ({} generic, {} shared, {} of one caller, {} never called)",
+        map.scenes.len(),
+        count(|kind| matches!(kind, UnitKind::Component(_))),
+        count(|kind| matches!(kind, UnitKind::Part { .. })),
+        count(|kind| matches!(kind, UnitKind::Component(Role::Generic { .. }))),
+        count(|kind| matches!(kind, UnitKind::Component(Role::Shared { .. }))),
+        count(|kind| matches!(kind, UnitKind::Component(Role::Own { .. }))),
+        count(|kind| matches!(kind, UnitKind::Component(Role::NeverCalled(_)))),
+    )
+}
+
+/// The lines of `--structure`. A unit that several scenes reach is told under the first one.
+#[must_use]
+pub fn structure_lines(map: &Construction) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let repeated: BTreeSet<&str> =
+        map.units.iter().map(|unit| unit.name.as_str()).filter(|name| !seen.insert(*name)).collect();
+    let mut lines = Vec::new();
+    let mut told = BTreeSet::new();
+    for scene in &map.scenes {
+        let Some(root) = map.units.get(scene.scene) else { continue };
+        lines.push(format!("scene {} ({}:{})", root.name, root.path, root.line));
+        let mut numbers: Vec<usize> = scene.reached.clone();
+        numbers.push(scene.scene);
+        let before = numbers.len();
+        numbers.retain(|number| told.insert(*number));
+        grouped(map, &repeated, &numbers, &mut lines);
+        if before > numbers.len() {
+            lines.push(format!("  also reaches {} units told above", before - numbers.len()));
+        }
+    }
+    if !map.unreached.is_empty() {
+        lines.push("libraries no scene reaches, and parts no scene includes".to_owned());
+        grouped(map, &repeated, &map.unreached, &mut lines);
+    }
+    lines.push(format!("total: {}", totals(map)));
+    lines.push(format!("unresolved calls and missing files: {}", map.doubts.len()));
+    lines.extend(map.doubts.iter().map(|doubt| format!("  {}:{}: {}", doubt.path, doubt.line, doubt.message)));
+    lines
+}

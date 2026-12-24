@@ -18,14 +18,13 @@
 //!
 //! Option: `caller_first`.
 
-mod scenes;
 mod world;
 
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::links::Links;
-use scenes::read_scenes;
+use crate::model::rules::scenes::read_scenes;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 

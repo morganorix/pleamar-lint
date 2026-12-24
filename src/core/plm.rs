@@ -14,10 +14,10 @@ pub enum Kind {
         /// The tokens written in its holes (`{n}`).
         holes: Vec<Token>,
     },
-    /// `#fff`.
-    Colour,
-    /// `12`, `250ms`.
-    Number,
+    /// `#fff`, as written.
+    Colour(String),
+    /// `12`, `250ms`, as written.
+    Number(String),
     /// An operator or a mark.
     Mark(&'static str),
     /// The end of a line.
@@ -74,6 +74,7 @@ pub fn tokens(text: &str) -> Vec<Token> {
     let mut rest = text;
     let mut line = 1;
     while let Some(first) = rest.chars().next() {
+        let written_to = |length: usize| rest.get(..length).unwrap_or_default().to_owned();
         let (length, kind) = if first == '\n' {
             (1, Some(Kind::Line))
         } else if rest.starts_with("//") {
@@ -84,9 +85,11 @@ pub fn tokens(text: &str) -> Vec<Token> {
             let written = quoted.trim_matches('"').to_owned();
             (length, Some(Kind::Text { written, holes: holes(quoted, line) }))
         } else if first == '#' {
-            (word_length(rest, 1), Some(Kind::Colour))
+            let length = word_length(rest, 1);
+            (length, Some(Kind::Colour(written_to(length))))
         } else if first.is_ascii_digit() {
-            (number_length(rest), Some(Kind::Number))
+            let length = number_length(rest);
+            (length, Some(Kind::Number(written_to(length))))
         } else if is_name_letter(first) {
             let length = dotted_length(rest);
             (length, rest.get(..length).map(|name| Kind::Name(name.to_owned())))
@@ -199,6 +202,13 @@ mod tests {
                 _ => Vec::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn numbers_and_colours_keep_what_is_written() {
+        for (first, second) in [("456, 64", "456, 36"), ("2 * A", "3 * A"), ("~0ms", "~400ms"), ("#fff", "#ff0")] {
+            assert_ne!(tokens(first), tokens(second), "{first} and {second}");
+        }
     }
 
     #[test]

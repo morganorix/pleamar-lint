@@ -7,3 +7,4 @@ pub mod rename;
 pub mod runner;
 mod scope;
 pub mod starter;
+pub mod structure;

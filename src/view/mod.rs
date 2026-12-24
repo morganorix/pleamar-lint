@@ -6,4 +6,5 @@ pub mod help;
 pub mod json;
 pub mod output;
 pub mod report;
+pub mod structure;
 pub mod text;

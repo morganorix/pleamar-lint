@@ -1,6 +1,6 @@
 //! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format FORMAT] [ROOT]`,
 //! `--help`, `--version`, `--init`, `--rename MAP [--dry-run]`,
-//! `--fix [--dry-run] [FILE]...`,
+//! `--fix [--dry-run] [FILE]...`, `--structure`,
 //! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
 
 use crate::model::error::Error;
@@ -48,6 +48,8 @@ pub struct Fix {
 pub enum Action {
     /// `--init`: write the starting configuration.
     Start,
+    /// `--structure`: show how the project is built.
+    Structure,
     /// `--rename MAP [--dry-run]`.
     Rename {
         /// The map file.
@@ -169,6 +171,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             "--plan" => plan = true,
             "--dry-run" => dry_run = true,
             "--init" => actions.push(Action::Start),
+            "--structure" => actions.push(Action::Structure),
             "--rename" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--rename` needs a map file".to_owned()))?;
                 actions.push(Action::Rename { map: PathBuf::from(value), dry_run: false });
@@ -186,6 +189,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         }
     }
     let (root, files) = root_and_files(positionals, fix)?;
+    let checking = reach == Reach::All || list_only || fix || write_baseline || plan || dry_run;
+    structure_alone(&actions, checking || format != Format::Text)?;
     if fix && (write_baseline || plan || list_only || !actions.is_empty()) {
         return Err(Error::Usage(
             "`--fix` excludes `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options"
@@ -243,6 +248,17 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         format,
         fix: fix.then_some(Fix { dry_run, files }),
     })
+}
+
+/// Refuses `--structure` with another action, or with `others`: an option of a check.
+fn structure_alone(actions: &[Action], others: bool) -> Result<(), Error> {
+    if actions.contains(&Action::Structure) && (actions.len() > 1 || others) {
+        return Err(Error::Usage(
+            "`--structure` goes alone: not with another action, `--all`, `--scope`, `--fix`, `--plan`, `--dry-run`, `--write-baseline` or `--format json|github`"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// The root of the project and, with `--fix`, the files to correct, among the arguments that are not options.

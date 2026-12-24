@@ -1,5 +1,7 @@
-//! What the `.plm` files say: the components, the names each of them can read, and who calls whom.
+//! What the `.plm` files say: the components, the names each of them can read, who calls whom and
+//! which files join them. Read by `captured-name` and by the map of `--structure`.
 
+use crate::core::path::extension;
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
 use crate::model::rule::Source;
 use crate::model::rules::language::CURSORS;
@@ -45,7 +47,7 @@ const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
 
 /// The kinds of values a name can have, which say which reads it can take.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Kinds {
+pub(in crate::model) struct Kinds {
     /// A number.
     pub value: bool,
     /// A colour.
@@ -61,17 +63,17 @@ impl Kinds {
     const COLOUR: Self = Self { colour: true, ..Self::NONE };
     const TEXT: Self = Self { text: true, ..Self::NONE };
     /// Not known: it can be any of them.
-    pub(super) const ANY: Self = Self { value: true, colour: true, text: true };
+    pub(in crate::model) const ANY: Self = Self { value: true, colour: true, text: true };
 
     /// The kinds of either.
-    pub(super) fn or(self, other: Self) -> Self {
+    pub(in crate::model) fn or(self, other: Self) -> Self {
         Self { value: self.value || other.value, colour: self.colour || other.colour, text: self.text || other.text }
     }
 }
 
 /// What a name holds, as far as its own file says.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Holds {
+pub(in crate::model) enum Holds {
     /// What is written says it.
     Known(Kinds),
     /// The same as this name, written outside every component.
@@ -82,7 +84,7 @@ pub(super) enum Holds {
 
 /// Something that is drawn: a component, or what a file writes outside its components.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Body {
+pub(in crate::model) struct Body {
     /// The component; `None` for what is written outside them.
     pub component: Option<String>,
     /// The file that writes it.
@@ -91,7 +93,7 @@ pub(super) struct Body {
 
 /// A name that the components called from a body can read.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Binder {
+pub(in crate::model) struct Binder {
     pub name: String,
     pub is_property: bool,
     pub body: Body,
@@ -101,7 +103,7 @@ pub(super) struct Binder {
 
 /// Where a name is read.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Place {
+pub(in crate::model) struct Place {
     /// In the hole of a text, or as the text shown.
     pub in_text: bool,
     /// In the default value of a parameter.
@@ -112,7 +114,7 @@ pub(super) struct Place {
 
 /// What the component that reads a name declares itself under it.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Own {
+pub(in crate::model) struct Own {
     /// A `let` or a variable of the component hides the caller's here.
     pub local: bool,
     /// A `prop` of the component, already declared, hides the `prop`s of the callers.
@@ -124,7 +126,7 @@ pub(super) struct Own {
 
 /// A name read inside a component.
 #[derive(Debug)]
-pub(super) struct Read {
+pub(in crate::model) struct Read {
     pub body: Body,
     pub name: String,
     pub line: usize,
@@ -134,7 +136,7 @@ pub(super) struct Read {
 
 /// What a body draws from elsewhere.
 #[derive(Debug)]
-pub(super) enum Target {
+pub(in crate::model) enum Target {
     /// `Name(…)` or `surname.Name(…)`.
     Component(String),
     /// `include "path.plm"`.
@@ -143,7 +145,7 @@ pub(super) enum Target {
 
 /// What a call gives to a parameter.
 #[derive(Debug)]
-pub(super) struct Argument {
+pub(in crate::model) struct Argument {
     /// The parameter, when the call names it; otherwise its position says it.
     pub name: Option<String>,
     pub holds: Holds,
@@ -151,16 +153,17 @@ pub(super) struct Argument {
 
 /// A component called or a part included: by which body, and the names visible there.
 #[derive(Debug)]
-pub(super) struct Call {
+pub(in crate::model) struct Call {
     pub target: Target,
     pub from: Body,
     pub visible: Vec<Binder>,
     pub arguments: Vec<Argument>,
+    pub line: usize,
 }
 
 /// A parameter of a component.
 #[derive(Debug)]
-pub(super) struct Parameter {
+pub(in crate::model) struct Parameter {
     pub name: String,
     pub holds: Holds,
     pub default: Option<Holds>,
@@ -168,25 +171,29 @@ pub(super) struct Parameter {
 
 /// What a component declares.
 #[derive(Debug, Default)]
-pub(super) struct Declared {
+pub(in crate::model) struct Declared {
     pub parameters: Vec<Parameter>,
     pub lets: BTreeSet<String>,
     /// Its `prop`s, `pose`s, facts and texts.
     pub properties: BTreeMap<String, Holds>,
     /// It is in a `strict` library: it never reads its caller's names.
     pub is_strict: bool,
+    /// The line of its `component`.
+    pub line: usize,
+    /// Its events, models and the other names it declares without a value (its zones are kept apart).
+    pub own: BTreeSet<String>,
 }
 
 impl Declared {
     /// The parameter called `name`.
-    pub(super) fn parameter(&self, name: &str) -> Option<&Parameter> {
+    pub(in crate::model) fn parameter(&self, name: &str) -> Option<&Parameter> {
         self.parameters.iter().find(|parameter| parameter.name == name)
     }
 }
 
 /// A name written outside every component.
 #[derive(Debug)]
-pub(super) struct Global {
+pub(in crate::model) struct Global {
     pub holds: Holds,
     pub file: usize,
     pub line: usize,
@@ -196,14 +203,60 @@ pub(super) struct Global {
 
 /// `import "path" as surname`.
 #[derive(Debug)]
-pub(super) struct Import {
+pub(in crate::model) struct Import {
     pub path: String,
     pub surname: Option<String>,
 }
 
+/// `scene Name` or `part Name`.
+#[derive(Debug)]
+pub(in crate::model) struct Root {
+    pub name: String,
+    pub file: usize,
+    pub line: usize,
+    pub is_part: bool,
+}
+
+/// How a file joins another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::model) enum Join {
+    /// `import "path" [as surname]`.
+    Import(Option<String>),
+    /// `import scene "path" as name`, `uses scene "path" as name`.
+    Scene,
+    /// `include "path"`.
+    Include,
+}
+
+/// A file joined by another one.
+#[derive(Debug)]
+pub(in crate::model) struct Link {
+    pub file: usize,
+    pub line: usize,
+    pub path: String,
+    pub join: Join,
+}
+
+/// `mount "path" Component(…)`.
+#[derive(Debug)]
+pub(in crate::model) struct Mount {
+    pub from: Body,
+    pub path: String,
+    pub component: String,
+    pub line: usize,
+}
+
+/// What is called like a component and that no file declares.
+#[derive(Debug)]
+pub(in crate::model) struct Unknown {
+    pub from: Body,
+    pub name: String,
+    pub line: usize,
+}
+
 /// What all the files say.
 #[derive(Debug, Default)]
-pub(super) struct Scenes {
+pub(in crate::model) struct Scenes {
     /// The components, under their name then their file: two scenes may use one name.
     pub components: BTreeMap<String, BTreeMap<usize, Declared>>,
     pub globals: BTreeMap<String, Vec<Global>>,
@@ -213,6 +266,16 @@ pub(super) struct Scenes {
     pub imports: BTreeMap<usize, Vec<Import>>,
     /// The files that are libraries.
     pub libraries: BTreeSet<usize>,
+    pub roots: Vec<Root>,
+    pub links: Vec<Link>,
+    pub mounts: Vec<Mount>,
+    pub unknown: Vec<Unknown>,
+    /// The names that hold a state, declared outside every component, each with its file.
+    pub state: BTreeSet<(usize, String)>,
+    /// The `let`s written outside every component: file, name, and the names their value reads.
+    pub lets: Vec<(usize, String, BTreeSet<String>)>,
+    /// The names a component reads that none of its `let`s, parameters or variables bind there.
+    pub mentions: BTreeSet<(Body, String)>,
 }
 
 /// An open block.
@@ -283,7 +346,8 @@ fn statements(all: &[Token]) -> Vec<(Vec<Token>, Option<&'static str>)> {
             Kind::Line => {
                 let next = all.iter().skip(position + 1).find(|later| later.kind != Kind::Line);
                 let goes_on = |mark: &Kind| matches!(mark, Kind::Mark(mark) if !matches!(*mark, ")" | "]" | "{" | "}" | ";" | "~"));
-                let open = current.last().is_some_and(|last| goes_on(&last.kind))
+                // `->` closes the declaration of an event: nothing follows it.
+                let open = current.last().is_some_and(|last| goes_on(&last.kind) && last.kind != Kind::Mark("->"))
                     || next.is_some_and(|later| goes_on(&later.kind) || later.kind == Kind::Mark("{"));
                 if depth == 0 && !open {
                     found.push((std::mem::take(&mut current), None));
@@ -317,7 +381,7 @@ impl Reader<'_> {
     fn holds(&self, value: &[Token]) -> Holds {
         let Some(first) = value.first() else { return Holds::Known(Kinds::ANY) };
         match &first.kind {
-            Kind::Colour => Holds::Known(Kinds::COLOUR),
+            Kind::Colour(_) => Holds::Known(Kinds::COLOUR),
             Kind::Text { .. } if value.len() == 1 => Holds::Known(Kinds::TEXT),
             Kind::Name(name) if is_mark(value.get(1), "(") => match name.as_str() {
                 "rgb" => Holds::Known(Kinds::COLOUR),
@@ -356,6 +420,7 @@ impl Reader<'_> {
                     for hole in holes {
                         if let Kind::Name(name) = &hole.kind {
                             self.note(name, hole.line, Place { in_text: true, ..place });
+                            self.mention(name);
                         }
                     }
                 }
@@ -363,12 +428,27 @@ impl Reader<'_> {
                     let after = value.get(position + 1);
                     let before = position.checked_sub(1).and_then(|previous| value.get(previous));
                     let written = [":", "(", "="].iter().any(|mark| is_mark(after, mark));
-                    if !written && !is_mark(before, "~") && !name.contains('.') {
-                        self.note(name, token.line, place);
+                    if !written && !is_mark(before, "~") {
+                        self.mention(name);
+                        if !name.contains('.') {
+                            self.note(name, token.line, place);
+                        }
                     }
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Remembers that the component being read reads `name`, unless its first part is a zone or a variable there.
+    fn mention(&mut self, name: &str) {
+        if self.component.is_none() {
+            return;
+        }
+        let root = root_of(name);
+        if !self.zones.contains(root) && !self.visible.iter().any(|binder| binder.name == root) {
+            let body = self.body();
+            self.scenes.mentions.insert((body, name.to_owned()));
         }
     }
 
@@ -444,6 +524,7 @@ impl Reader<'_> {
         }
         let is_strict = self.is_strict;
         if let Some(component) = self.declared() {
+            component.line = line;
             component.parameters = declared;
             component.is_strict = is_strict;
         }
@@ -485,7 +566,8 @@ impl Reader<'_> {
                 }
             }
         }
-        let call = Call { target, from: self.body(), visible: self.visible.clone(), arguments };
+        let line = statement.first().map_or(0, |token| token.line);
+        let call = Call { target, from: self.body(), visible: self.visible.clone(), arguments, line };
         self.scenes.calls.push(call);
     }
 
@@ -505,10 +587,13 @@ impl Reader<'_> {
             self.read(statement.get(2..shape).unwrap_or_default(), Place::default());
         }
         if head == "zone"
-            && self.component.is_some()
             && let Some(name) = shape.and_then(|shape| name_of(statement.get(shape + 1)))
         {
-            self.zones.insert(name.to_owned());
+            if self.component.is_some() {
+                self.zones.insert(name.to_owned());
+            } else {
+                self.state(name);
+            }
         }
         let word = shape.unwrap_or(0);
         let named = name_of(statement.get(word)).is_some_and(|name| NAMING.contains(&name))
@@ -526,16 +611,84 @@ impl Reader<'_> {
 
     /// `import "path.plm" as surname`. A whole scene brought in (`import scene`) keeps its names to itself.
     fn import(&mut self, statement: &[Token]) {
+        if name_of(statement.get(1)) == Some("scene") {
+            self.link(statement, 2, Join::Scene);
+        }
         let Some(path) = written(statement.get(1)) else { return };
         let surname = (name_of(statement.get(2)) == Some("as")).then(|| name_of(statement.get(3))).flatten();
+        self.link(statement, 1, Join::Import(surname.map(str::to_owned)));
         let import = Import { path: path.to_owned(), surname: surname.map(str::to_owned) };
         self.scenes.imports.entry(self.file).or_default().push(import);
+    }
+
+    /// Notes that this file joins the one whose path is written at `position` of `statement`.
+    fn link(&mut self, statement: &[Token], position: usize, join: Join) {
+        let Some(path) = written(statement.get(position)) else { return };
+        let line = statement.first().map_or(0, |token| token.line);
+        self.scenes.links.push(Link { file: self.file, line, path: path.to_owned(), join });
+    }
+
+    /// `name` holds a state: of the component being read, else of the file.
+    fn state(&mut self, name: &str) {
+        if let Some(declared) = self.declared() {
+            declared.own.insert(name.to_owned());
+        } else if self.component.is_none() && !self.blocks.iter().any(|block| matches!(block, Block::Turns(_))) {
+            self.scenes.state.insert((self.file, name.to_owned()));
+        }
+    }
+
+    /// The names a statement declares that hold a state, and the value of a `let` outside components.
+    fn note_state(&mut self, head: &str, statement: &[Token]) {
+        let name = name_of(statement.get(1));
+        match head {
+            "fact" | "prop" | "pose" | "model" | "event" | "measure" | "hints" | "pages" | "gesture" => {
+                if let Some(name) = name {
+                    self.state(name);
+                }
+            }
+            "text" | "image" if is_mark(statement.get(2), "=") => {
+                if let Some(name) = name {
+                    self.state(name);
+                }
+            }
+            "let" if self.component.is_none() => {
+                if let (Some(name), Some(value)) = (name, default_of(statement)) {
+                    self.scenes.lets.push((self.file, name.to_owned(), names_in(value)));
+                }
+            }
+            "service" | "mount" => {
+                let position = statement.iter().rposition(|token| name_of(Some(token)) == Some("as"));
+                if let Some(name) = position.and_then(|position| name_of(statement.get(position + 1))) {
+                    self.state(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Each `"path.plm" Component` of a `mount`, on its own line or in the list of a value mount.
+    fn note_mounts(&mut self, head: &str, statement: &[Token]) {
+        if matches!(head, "import" | "include" | "uses") {
+            return;
+        }
+        for pair in statement.windows(2) {
+            let (Some(path), Some(component)) = (written(pair.first()), name_of(pair.get(1))) else { continue };
+            if extension(path) == Some("plm") {
+                let line = pair.first().map_or(0, |token| token.line);
+                let mount = Mount { from: self.body(), path: path.to_owned(), component: component.to_owned(), line };
+                self.scenes.mounts.push(mount);
+            }
+        }
     }
 
     fn statement(&mut self, statement: &[Token], ends: Option<&str>) {
         let head = name_of(statement.first()).unwrap_or_default();
         let property = is_mark(statement.get(1), ":");
         let mut block = Block::Other;
+        if !property {
+            self.note_state(head, statement);
+            self.note_mounts(head, statement);
+        }
         match head {
             "component" if !property => block = self.open_component(statement),
             "library" if !property => {
@@ -544,11 +697,23 @@ impl Reader<'_> {
                 self.scenes.libraries.insert(self.file);
             }
             "import" if !property => self.import(statement),
-            "scene" | "uses" | "part" if !property => {}
+            "scene" | "part" if !property => {
+                if let Some(name) = name_of(statement.get(1)) {
+                    let line = statement.first().map_or(0, |token| token.line);
+                    let root = Root { name: name.to_owned(), file: self.file, line, is_part: head == "part" };
+                    self.scenes.roots.push(root);
+                }
+            }
+            "uses" if !property => {
+                if name_of(statement.get(1)) == Some("scene") {
+                    self.link(statement, 2, Join::Scene);
+                }
+            }
             "let" | "prop" | "pose" | "fact" if !property => self.declaration(statement),
             "text" if is_mark(statement.get(2), "=") => self.declaration(statement),
             "include" if written(statement.get(1)).is_some() => {
                 let path = written(statement.get(1)).unwrap_or_default().to_owned();
+                self.link(statement, 1, Join::Include);
                 self.call(Target::Part(path), statement);
                 self.read(statement.get(2..).unwrap_or_default(), Place::default());
             }
@@ -587,6 +752,11 @@ impl Reader<'_> {
                 let component = head.rsplit('.').next().unwrap_or_default();
                 if self.scenes.components.contains_key(component) {
                     self.call(Target::Component(head.to_owned()), statement);
+                } else if component.starts_with(char::is_uppercase)
+                    && (statement.len() == 1 || is_mark(statement.get(1), "("))
+                {
+                    let line = statement.first().map_or(0, |token| token.line);
+                    self.scenes.unknown.push(Unknown { from: self.body(), name: head.to_owned(), line });
                 }
                 self.read_element(head, statement);
             }
@@ -606,6 +776,24 @@ impl Reader<'_> {
     }
 }
 
+/// The first part of the dotted `name`.
+fn root_of(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(root, _)| root)
+}
+
+/// Every name read by `value`, those in the holes of its texts included.
+fn names_in(value: &[Token]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for token in value {
+        let inner = match &token.kind {
+            Kind::Text { holes, .. } => holes.as_slice(),
+            _ => std::slice::from_ref(token),
+        };
+        found.extend(inner.iter().filter_map(|one| name_of(Some(one))).map(str::to_owned));
+    }
+    found
+}
+
 /// What follows the `=` of a declaration.
 fn default_of(statement: &[Token]) -> Option<&[Token]> {
     let equals = statement.iter().position(|token| token.kind == Kind::Mark("="))?;
@@ -613,7 +801,7 @@ fn default_of(statement: &[Token]) -> Option<&[Token]> {
 }
 
 /// What `files` declare, read and call.
-pub(super) fn read_scenes(files: &[Source<'_>]) -> Scenes {
+pub(in crate::model) fn read_scenes(files: &[Source<'_>]) -> Scenes {
     let mut scenes = Scenes::default();
     let all: Vec<Vec<Token>> = files.iter().map(|source| tokens(source.text)).collect();
     // The names of the components first: a call may be written before its component.

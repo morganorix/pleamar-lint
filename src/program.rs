@@ -4,7 +4,7 @@
 
 use crate::controller::arguments::{self, Action, Information, Request};
 use crate::controller::runner::{self, Outcome};
-use crate::controller::{fix, proofs, rename, starter};
+use crate::controller::{fix, proofs, rename, starter, structure};
 use crate::model::error::Error;
 use crate::model::format::Format;
 use crate::model::rules::Kind;
@@ -15,6 +15,7 @@ use crate::view::output::{Check, check_output};
 use crate::view::report::{
     diff_lines, error_line, fixed_line, left_lines, plan_lines, proof_lines, rename_lines, started_line, written_line,
 };
+use crate::view::structure::structure_lines;
 use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
 
@@ -106,10 +107,11 @@ fn informed() -> Option<ExitCode> {
     Some(print(&lines, ExitCode::SUCCESS))
 }
 
-/// Starts a configuration, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
+/// Starts a configuration, shows the structure, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
 fn perform(Request { root, configuration, .. }: &Request, action: &Action) -> ExitCode {
     let done = match action {
         Action::Start => starter::run(configuration).map(|()| (vec![started_line(configuration)], true)),
+        Action::Structure => structure::run(root, configuration).map(|map| (structure_lines(&map), true)),
         Action::Rename { map, dry_run } => rename::run(root, configuration, map, *dry_run)
             .map(|renaming| (rename_lines(&renaming, *dry_run), renaming.refusals.is_empty())),
         Action::Prove { proof, base, after } => proofs::run(root, configuration, *proof, base, after.as_deref())

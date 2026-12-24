@@ -86,7 +86,7 @@ pub fn run(request: &Request) -> Result<Outcome, Error> {
 }
 
 /// The files of the project, without those of `[project] ignore` nor those git ignores.
-fn listed_files(root: &std::path::Path, ignored: &Ignored) -> Result<Vec<String>, Error> {
+pub(super) fn listed_files(root: &std::path::Path, ignored: &Ignored) -> Result<Vec<String>, Error> {
     // Without git, nothing is ignored by it.
     let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
     project_files_without(root, |path| by_git.contains(path) || ignored.contains(path))

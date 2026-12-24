@@ -6,10 +6,14 @@ mod overrides;
 mod visibility;
 
 pub use literals::Sort;
+pub(in crate::model) use literals::thousandths;
 pub use overrides::{Local, Shadows};
 
+use crate::core::plm::tokens;
+use crate::model::drawings::{Drawn, drawn_by};
 use crate::model::rule::Source;
 use crate::model::rules::links::Links;
+use crate::model::rules::scenes::statements;
 use crate::model::structure::{Construction, SceneMap, UnitKind};
 use literals::{Key, Literal, Written, is_neutral, written_by};
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,6 +171,8 @@ pub struct Judgement {
 /// What the files of a project write, under their paths.
 pub(in crate::model) struct Files<'files> {
     pub by_path: BTreeMap<&'files str, Written>,
+    /// The shapes and animations of each file, from the same reading.
+    pub drawn: BTreeMap<&'files str, Drawn>,
     links: Links<'files>,
     /// The files that a `mount` brings.
     mounted: BTreeSet<String>,
@@ -207,9 +213,13 @@ impl<'files> Files<'files> {
             .filter(|unit| matches!(unit.kind, UnitKind::Component(_)))
             .map(|unit| unit.name.as_str())
             .collect();
-        let by_path: BTreeMap<&str, Written> =
-            sources.iter().map(|source| (source.path, written_by(source.text, &components))).collect();
-        Self { by_path, links: Links::new(sources), mounted: map.mounted.clone() }
+        let (mut by_path, mut drawn) = (BTreeMap::new(), BTreeMap::new());
+        for source in sources {
+            let cut = statements(&tokens(source.text));
+            by_path.insert(source.path, written_by(source.text, &cut, &components));
+            drawn.insert(source.path, drawn_by(&cut));
+        }
+        Self { by_path, drawn, links: Links::new(sources), mounted: map.mounted.clone() }
     }
 
     /// The files of `paths` with what they write.
@@ -444,7 +454,7 @@ fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
 }
 
 /// The most serious of the answers.
-fn gravest(answers: impl Iterator<Item = Answer>) -> Answer {
+pub(in crate::model) fn gravest(answers: impl Iterator<Item = Answer>) -> Answer {
     answers.fold(Answer::default(), |worst, next| if next > worst { next } else { worst })
 }
 

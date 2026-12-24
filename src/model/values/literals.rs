@@ -1,8 +1,7 @@
 //! The literal values a `.plm` file writes (colours, durations, text sizes) and the values it names
 //! with a `let`. Only the places where the language takes a name are told as nameable.
 
-use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
-use crate::model::rules::scenes::statements;
+use crate::core::plm::{Kind, Token, is_mark, name_of, written};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The properties that take a colour, each tried with a name in `pleamar --check`.
@@ -131,7 +130,7 @@ fn colour_key(written: &str) -> Option<Key> {
 }
 
 /// The number that `text` writes, in units of a thousandth, without rounding through a float.
-fn thousandths(text: &str) -> Option<Key> {
+pub(in crate::model) fn thousandths(text: &str) -> Option<Key> {
     let (whole, decimals) = text.split_once('.').unwrap_or((text, ""));
     let decimals: String = decimals.chars().chain("000".chars()).take(3).collect();
     whole.parse::<Key>().ok()?.checked_mul(1000)?.checked_add(decimals.parse().ok()?)
@@ -418,11 +417,16 @@ fn says_generated(text: &str) -> bool {
     })
 }
 
-/// What the file whose text is `text` writes; `components` are the names a call may have.
-pub(in crate::model) fn written_by(text: &str, components: &BTreeSet<&str>) -> Written {
+/// What the file whose text is `text`, cut into `statements`, writes; `components` are the names a
+/// call may have.
+pub(in crate::model) fn written_by(
+    text: &str,
+    statements: &[(Vec<Token>, Option<&'static str>)],
+    components: &BTreeSet<&str>,
+) -> Written {
     let mut walk = Walk { components, blocks: Vec::new(), found: Written::default() };
-    for (statement, ends) in statements(&tokens(text)) {
-        walk.statement(&statement, ends);
+    for (statement, ends) in statements {
+        walk.statement(statement, *ends);
     }
     walk.found.is_generated = says_generated(text);
     walk.found

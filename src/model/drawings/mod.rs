@@ -1,0 +1,404 @@
+//! The drawings and animations a project writes several times, and whether generic components
+//! exist for them, scene by scene (`docs/structure.md`). Nothing is read here and nothing is
+//! written for the user.
+
+mod measure;
+mod reading;
+
+pub(in crate::model) use reading::{Drawn, drawn_by};
+
+use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
+use crate::model::values::{Answer, COMMON, Files, gravest};
+use measure::{Atom, shown, value_of};
+use reading::{Element, VARYING};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How deep a `let` may read other `let`s.
+const DEPTH: usize = 12;
+
+/// A place, the line of its first shape.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Spot {
+    /// The file, from the root of the project.
+    pub path: String,
+    /// Its line.
+    pub line: usize,
+}
+
+/// A generic or shared component that already carries a drawing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Candidate {
+    /// Its name.
+    pub name: String,
+    /// Its file.
+    pub path: String,
+    /// The line that declares it.
+    pub line: usize,
+}
+
+/// One drawing written at three places or more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawing {
+    /// Kind, measures and corner, as told.
+    pub shape: String,
+    /// Its places.
+    pub places: Vec<Spot>,
+    /// What differs between them.
+    pub varies: Vec<&'static str>,
+    /// The state of the scene they read.
+    pub reads: Vec<String>,
+    /// The components that carry it.
+    pub candidates: Vec<Candidate>,
+}
+
+/// One animation written at three places or more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Animation {
+    /// Its spring.
+    pub spring: String,
+    /// Its places.
+    pub places: Vec<Spot>,
+    /// The state of the scene they read.
+    pub reads: Vec<String>,
+}
+
+/// What one scene writes several times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneDrawings {
+    /// Its name.
+    pub name: String,
+    /// Its file.
+    pub path: String,
+    /// A test, an example or a prototype.
+    pub aside: bool,
+    /// Whether generic components are there for what it repeats.
+    pub answer: Answer,
+    /// The most copied first.
+    pub drawings: Vec<Drawing>,
+    /// The most copied first.
+    pub animations: Vec<Animation>,
+    /// Every comparable drawing, repeated or not.
+    drawn: BTreeSet<String>,
+}
+
+/// The judgement of a project: that of its main scenes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Drawings {
+    /// Every scene, the main ones first.
+    pub scenes: Vec<SceneDrawings>,
+    /// The gravest answer of the main scenes.
+    pub answer: Answer,
+    /// Repeated drawings; scenes that share no file are counted apart.
+    pub repeated: usize,
+    /// Their places.
+    pub places: usize,
+    /// Generic components the main scenes reach.
+    pub generics: usize,
+    /// Drawings also written in scenes that share no file with those that repeat them.
+    pub apart: usize,
+}
+
+/// The values of the `let`s as one scene sees them, each looked up once.
+struct Lets<'scene, 'files> {
+    files: &'files Files<'files>,
+    scene: &'scene SceneMap,
+    /// The files that each file sees.
+    seen: BTreeMap<&'scene str, Vec<&'scene str>>,
+    /// The value of each name in each file.
+    values: BTreeMap<(&'scene str, String), Option<i64>>,
+}
+
+impl<'scene, 'files: 'scene> Lets<'scene, 'files> {
+    /// The value of the `let` that `name` means in `path`.
+    fn value(&mut self, path: &'scene str, name: &str, depth: usize) -> Option<i64> {
+        let depth = depth.checked_sub(1)?;
+        if let Some(known) = self.values.get(&(path, name.to_owned())) {
+            return *known;
+        }
+        let (files, scene) = (self.files, self.scene);
+        let found =
+            self.seen.entry(path).or_insert_with(|| files.sees(path, &scene.files)).iter().find_map(|file| {
+                files.drawn.get(*file).and_then(|drawn| drawn.lets.get(name)).map(|atoms| (*file, atoms))
+            });
+        let value = found.and_then(|(file, atoms)| value_of(atoms, |one| self.value(file, one, depth)));
+        self.values.insert((path, name.to_owned()), value);
+        value
+    }
+}
+
+/// Shapes and zones of one block, at one position and of one size.
+struct Layers<'drawn> {
+    /// The values of the measures, or nothing when one of them is not fixed.
+    size: Option<Vec<i64>>,
+    elements: Vec<&'drawn Element>,
+}
+
+/// One place where a comparable drawing is written.
+struct Copy<'drawn> {
+    spot: Spot,
+    component: Option<&'drawn str>,
+    /// What each of [`VARYING`] says there.
+    varying: Vec<String>,
+    reads: BTreeSet<&'drawn str>,
+    is_generated: bool,
+}
+
+/// The places of the file `path`, each with its drawing.
+fn copies_of<'drawn>(
+    lets: &mut Lets<'drawn, 'drawn>,
+    path: &'drawn str,
+    drawn: &'drawn Drawn,
+) -> Vec<(String, Copy<'drawn>)> {
+    let files = lets.files;
+    let mut fixed = |measures: &[Vec<Atom>]| -> Option<Vec<i64>> {
+        measures.iter().map(|atoms| value_of(atoms, |name| lets.value(path, name, DEPTH))).collect()
+    };
+    let mut stacks: BTreeMap<(usize, &str, String), Layers<'drawn>> = BTreeMap::new();
+    for (number, element) in drawn.elements.iter().enumerate() {
+        if element.size.is_empty() {
+            continue;
+        }
+        let size = fixed(&element.size);
+        let same = size.as_ref().map_or_else(|| element.size_written.clone(), |found| format!("{found:?}"));
+        // Without a written position nothing says that two shapes are one above the other.
+        let (position, same) = match &element.position {
+            Some(position) => (position.as_str(), same),
+            None => ("", format!("{same}#{number}")),
+        };
+        let stack =
+            stacks.entry((element.block, position, same)).or_insert_with(|| Layers { size, elements: Vec::new() });
+        stack.elements.push(element);
+    }
+    let is_generated = files.by_path.get(path).is_some_and(|file| file.is_generated);
+    let mut found = Vec::new();
+    for stack in stacks.into_values() {
+        let shapes: Vec<&Element> = stack.elements.iter().copied().filter(|element| !element.is_zone).collect();
+        let (Some(first), Some(size)) = (shapes.first().copied(), stack.size) else { continue };
+        let Some(corners) = shapes.iter().map(|shape| fixed(&shape.corner)).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        let corner = corners.into_iter().find(|corner| corner.iter().any(|one| *one != 0));
+        if corner.is_none() && stack.elements.len() < 2 {
+            continue;
+        }
+        let measures = |values: &[i64]| values.iter().map(|one| shown(*one)).collect::<Vec<_>>().join(", ");
+        let radius = if first.written.contains_key("size") { "" } else { "radius " };
+        let corner = corner.map_or_else(String::new, |corner| format!(", corner {}", measures(&corner)));
+        let shape = format!("{} {radius}{}{corner}", first.kind, measures(&size));
+        let varying = VARYING
+            .iter()
+            .map(|(_, names)| {
+                let each = stack.elements.iter().flat_map(|element| {
+                    names
+                        .iter()
+                        .filter_map(|name| element.written.get(*name).map(|written| format!("{name} {written}")))
+                });
+                each.collect::<Vec<_>>().join(";")
+            })
+            .collect();
+        let spot = Spot { path: path.to_owned(), line: first.line };
+        let reads = stack.elements.iter().flat_map(|element| element.reads.iter().map(String::as_str)).collect();
+        found.push((shape, Copy { spot, component: first.component.as_deref(), varying, reads, is_generated }));
+    }
+    found
+}
+
+/// The names of the state among `reads`, a dotted one by its longest known start.
+fn state_read<'reads>(scene: &SceneMap, reads: impl Iterator<Item = &'reads str>) -> Vec<String> {
+    let known = reads.filter_map(|read| {
+        let mut starts = std::iter::successors(Some(read), |one| one.rsplit_once('.').map(|(start, _)| start));
+        starts.find(|one| scene.state.contains(*one))
+    });
+    let found: BTreeSet<&str> = known.collect();
+    found.into_iter().map(str::to_owned).collect()
+}
+
+/// The generic and shared components of a project, by file and name.
+fn carriers(map: &Construction) -> BTreeMap<(&str, &str), usize> {
+    let units = map
+        .units
+        .iter()
+        .filter(|unit| matches!(unit.kind, UnitKind::Component(Role::Generic { .. } | Role::Shared { .. })));
+    units.map(|unit| ((unit.path.as_str(), unit.name.as_str()), unit.line)).collect()
+}
+
+/// The generic components a scene reaches (their numbers).
+fn generics_of<'map>(map: &'map Construction, scene: &'map SceneMap) -> impl Iterator<Item = usize> + 'map {
+    scene.reached.iter().copied().filter(|unit| {
+        map.units.get(*unit).is_some_and(|unit| matches!(unit.kind, UnitKind::Component(Role::Generic { .. })))
+    })
+}
+
+/// The repeated drawings among `copies`, and whether generated files hide one.
+fn repeated(
+    scene: &SceneMap,
+    carriers: &BTreeMap<(&str, &str), usize>,
+    copies: BTreeMap<String, Vec<Copy<'_>>>,
+) -> (Vec<Drawing>, bool) {
+    let mut found = Vec::new();
+    let mut is_hidden = false;
+    for (shape, all) in copies {
+        let mut candidates = BTreeSet::new();
+        let (mut counted, mut generated) = (Vec::new(), 0);
+        for copy in all {
+            let carrier = copy.component.and_then(|name| {
+                let line = carriers.get(&(copy.spot.path.as_str(), name))?;
+                Some(Candidate { name: name.to_owned(), path: copy.spot.path.clone(), line: *line })
+            });
+            match carrier {
+                Some(carrier) if !copy.is_generated => {
+                    candidates.insert(carrier);
+                }
+                Some(_) => {}
+                None if copy.is_generated => generated += 1,
+                None => counted.push(copy),
+            }
+        }
+        if counted.len() < COMMON {
+            is_hidden |= counted.len() + generated >= COMMON;
+            continue;
+        }
+        counted.sort_by(|first, second| first.spot.cmp(&second.spot));
+        let varies = VARYING.iter().enumerate().filter(|(at, _)| {
+            let each: BTreeSet<Option<&String>> = counted.iter().map(|copy| copy.varying.get(*at)).collect();
+            each.len() > 1
+        });
+        found.push(Drawing {
+            varies: varies.map(|(_, (name, _))| *name).collect(),
+            reads: state_read(scene, counted.iter().flat_map(|copy| copy.reads.iter().copied())),
+            places: counted.into_iter().map(|copy| copy.spot).collect(),
+            candidates: candidates.into_iter().collect(),
+            shape,
+        });
+    }
+    // A stable sort: the shapes come sorted.
+    found.sort_by_key(|drawing| std::cmp::Reverse(drawing.places.len()));
+    (found, is_hidden)
+}
+
+/// The animations written three times or more in the files of a scene.
+fn animations(files: &Files<'_>, scene: &SceneMap) -> Vec<Animation> {
+    let mut found: BTreeMap<&str, (&str, Vec<Spot>, BTreeSet<&str>)> = BTreeMap::new();
+    for path in &scene.files {
+        if files.by_path.get(path.as_str()).is_some_and(|file| file.is_generated) {
+            continue;
+        }
+        for motion in files.drawn.get(path.as_str()).into_iter().flat_map(|drawn| &drawn.motions) {
+            let one = found.entry(&motion.key).or_insert_with(|| (&motion.spring, Vec::new(), BTreeSet::new()));
+            one.1.push(Spot { path: path.clone(), line: motion.line });
+            one.2.extend(motion.reads.iter().map(String::as_str));
+        }
+    }
+    let mut found: Vec<Animation> = found
+        .into_values()
+        .filter(|(_, places, _)| places.len() >= COMMON)
+        .map(|(spring, mut places, reads)| {
+            places.sort();
+            Animation { spring: spring.to_owned(), places, reads: state_read(scene, reads.into_iter()) }
+        })
+        .collect();
+    found.sort_by(|first, second| {
+        second.places.len().cmp(&first.places.len()).then_with(|| first.places.cmp(&second.places))
+    });
+    found
+}
+
+/// What one scene writes several times.
+fn scene_drawings(
+    files: &Files<'_>,
+    map: &Construction,
+    scene: &SceneMap,
+    carriers: &BTreeMap<(&str, &str), usize>,
+) -> Option<SceneDrawings> {
+    let unit = map.units.get(scene.scene)?;
+    let mut copies: BTreeMap<String, Vec<Copy<'_>>> = BTreeMap::new();
+    let mut lets = Lets { files, scene, seen: BTreeMap::new(), values: BTreeMap::new() };
+    for path in &scene.files {
+        if let Some(drawn) = files.drawn.get(path.as_str()) {
+            for (shape, copy) in copies_of(&mut lets, path, drawn) {
+                copies.entry(shape).or_default().push(copy);
+            }
+        }
+    }
+    let drawn = copies.keys().cloned().collect();
+    let (drawings, is_hidden) = repeated(scene, carriers, copies);
+    let mut answer = match (drawings.is_empty(), generics_of(map, scene).next().is_none()) {
+        (false, false) => Answer::Bypassed,
+        (false, true) => Answer::Absent,
+        (true, false) => Answer::Present,
+        (true, true) => Answer::NotNeeded,
+    };
+    // What is missing may hold components; what is generated may hold copies.
+    let is_open = !scene.missing.is_empty() && matches!(answer, Answer::Absent | Answer::NotNeeded);
+    if is_open || (is_hidden && answer != Answer::Bypassed) {
+        answer = Answer::ToCheck;
+    }
+    Some(SceneDrawings {
+        name: unit.name.clone(),
+        path: unit.path.clone(),
+        aside: scene.aside,
+        answer,
+        drawings,
+        animations: animations(files, scene),
+        drawn,
+    })
+}
+
+/// The group of each main scene: scenes that share a file, directly or not, are of one group.
+fn groups(scenes: &[&SceneMap]) -> Vec<usize> {
+    let mut found: Vec<usize> = (0..scenes.len()).collect();
+    for (at, scene) in scenes.iter().enumerate() {
+        for (before, other) in scenes.iter().enumerate().take(at) {
+            if scene.files.iter().any(|file| other.files.contains(file)) {
+                let (kept, merged) = (found.get(before).copied(), found.get(at).copied());
+                for group in &mut found {
+                    if let (true, Some(kept)) = (Some(*group) == merged, kept) {
+                        *group = kept;
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The judgement of the drawings of the project whose map is `map` and whose files are `files`.
+pub(in crate::model) fn drawings(files: &Files<'_>, map: &Construction) -> Drawings {
+    let carriers = carriers(map);
+    let scenes: Vec<SceneDrawings> =
+        map.scenes.iter().filter_map(|scene| scene_drawings(files, map, scene, &carriers)).collect();
+    let main: Vec<&SceneMap> = map.scenes.iter().filter(|scene| !scene.aside).collect();
+    let judged: Vec<&SceneDrawings> = scenes.iter().filter(|scene| !scene.aside).collect();
+    let groups = groups(&main);
+    let mut shapes = BTreeSet::new();
+    let mut places = BTreeSet::new();
+    for (group, scene) in groups.iter().zip(&judged) {
+        for drawing in &scene.drawings {
+            shapes.insert((*group, drawing.shape.as_str()));
+            places.extend(drawing.places.iter().map(|spot| (drawing.shape.as_str(), spot)));
+        }
+    }
+    let apart: BTreeSet<&str> = shapes
+        .iter()
+        .filter(|(group, shape)| {
+            groups.iter().zip(&judged).any(|(other, scene)| other != group && scene.drawn.contains(*shape))
+        })
+        .map(|(_, shape)| *shape)
+        .collect();
+    let answers = || judged.iter().map(|scene| scene.answer);
+    let is_judged = answers().any(|answer| answer != Answer::ToCheck);
+    let answer = if is_judged || answers().next().is_none() {
+        gravest(answers().filter(|answer| *answer != Answer::ToCheck))
+    } else {
+        Answer::ToCheck
+    };
+    let generics: BTreeSet<usize> = main.iter().flat_map(|scene| generics_of(map, scene)).collect();
+    Drawings {
+        answer,
+        repeated: shapes.len(),
+        places: places.len(),
+        generics: generics.len(),
+        apart: apart.len(),
+        scenes,
+    }
+}

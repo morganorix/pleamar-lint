@@ -1,10 +1,12 @@
 //! The lines of the map of `--structure`: by scene, the generic components first, then the shared
 //! ones, the ones of a single caller, the parts and the root; by folder inside each group.
 
+use crate::model::drawings::Drawings;
 use crate::model::instruction::Instruction;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use crate::model::values::Judgement;
 use crate::view::advice::{ANSWER_WORDS, ASIDE, advice_lines, summary};
+use crate::view::drawings::drawing_summary;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many names of a list are shown.
@@ -115,7 +117,12 @@ fn totals(map: &Construction) -> String {
 /// The lines of `--structure`: the summary, the values and their first step, then the map. A unit
 /// that several scenes reach is told under the first one.
 #[must_use]
-pub fn structure_lines(map: &Construction, judgement: &Judgement, step: Option<&Instruction>) -> Vec<String> {
+pub fn structure_lines(
+    map: &Construction,
+    judgement: &Judgement,
+    step: Option<&Instruction>,
+    drawings: &Drawings,
+) -> Vec<String> {
     let repeated = map.repeated_names();
     let (unresolved, of_the_engine) = (map.doubts_of(DoubtKind::Unresolved), map.doubts_of(DoubtKind::OfTheEngine));
     let mut lines = vec![
@@ -125,8 +132,9 @@ pub fn structure_lines(map: &Construction, judgement: &Judgement, step: Option<&
         ),
         summary(judgement),
         ANSWER_WORDS.to_owned(),
+        drawing_summary(drawings),
     ];
-    lines.extend(advice_lines(judgement, step));
+    lines.extend(advice_lines(judgement, step, drawings));
     let mut told = BTreeSet::new();
     for scene in &map.scenes {
         let Some(root) = map.units.get(scene.scene) else { continue };

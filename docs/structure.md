@@ -5,20 +5,23 @@ pleamar-lint --structure [ROOT] [--format json]
 ```
 
 It tells whether the common values of a project (colours, durations, text sizes) have names, gives the first step
-to take when they do not, then shows which pieces the project has, who calls them and which are generic. It is not a
+to take when they do not, tells which drawings and animations are written several times, then shows which pieces the
+project has, who calls them and which are generic. It is not a
 check: it adds no rule and writes nothing in the project. Exit code 0 whatever the answers, 2 for a wrong command
 line or a file that cannot be read.
 
 It needs no `config.toml`. When there is one, `[project] ignore` is respected. `--structure` goes with no other
 action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
 
-The output is, in this order: the summary, the answers about the values, the first step or `nothing to propose`, one
-line saying that components, assembled pieces and pages will be judged later, then the map.
+The output is, in this order: the summary, the answers about the values, the first step or `nothing to propose`, the
+drawings and animations written several times, one line saying that assembled pieces and pages will be judged later,
+then the map.
 
 ## Tests, examples and prototypes
 
 A file is set aside when one of its folders is named `test`, `tests`, `example`, `examples`, `prototype` or
-`prototypes`, or ends with `-example`, `-examples`, `-test`, `-tests` or `-prototype`, or when `prototype` is in its name, whatever the case. Its scenes are judged and shown after the
+`prototypes`, or ends with `-example`, `-examples`, `-test`, `-tests` or `-prototype`, or when `prototype` is in its
+name, whatever the case. Its scenes are judged and shown after the
 others, labelled, and do not change the answers of the project. When a project has no other scene, they are its main
 scenes.
 
@@ -53,7 +56,8 @@ one.
 The name attached to a value (`named` in JSON) is one that every place of it sees: a name of a file loaded by
 `mount` or imported with `as` is not attached to a place that does not see it. The names of a value are ranked in one
 way, for `named` and for the step alike: seen by every place, then of a library, then declared in the file of a place,
-then by file and line. When the step finds no name that every place sees, it gives the `import` that makes one visible. When that import would close a circle, the name moves to another destination instead: the other
+then by file and line. When the step finds no name that every place sees, it gives the `import` that makes one visible.
+When that import would close a circle, the name moves to another destination instead: the other
 libraries that name such values, then the theme, each only if it closes no circle, else a new file that imports
 nothing.
 
@@ -94,7 +98,8 @@ are judged. The answer of the project is the gravest of the sorts, in the order 
 ## The first step
 
 Given when a sort of the project is `bypassed` or `absent`, or when there is a duplicate to delete: at most ten values,
-the most repeated first, with the places of each grouped by file, one line for each file (`card.plm:335,336×2`), the name they have or a
+the most repeated first, with the places of each grouped by file, one line for each file (`card.plm:335,336×2`), the
+name they have or a
 provisional one, the files to create or complete and who imports them, the gestures in order, the rules of the
 language that matter, the questions of meaning each with its default answer, and the checks.
 
@@ -117,7 +122,8 @@ language that matter, the questions of meaning each with its default answer, and
   the `let` lines added or deleted, the added `import` lines and the spelling (`#fff`, `#ffffff`).
 - **Images.** They complete it. An image that shows the time or live data may differ without a fault: both versions are
   then filmed at the same time. The step gives one `pleamar --scene X.plm --film <folder> --seconds 2` for each scene
-  that reads a value. The logic of a filmed scene really runs, and a scene at rest shows neither its pages nor its menus: they are opened with
+  that reads a value. The logic of a filmed scene really runs, and a scene at rest shows neither its pages nor its
+  menus: they are opened with
   `--mouse` (`emit:`), or what was not seen is noted.
 - **Again.** A step is done when the checks pass and the values it cites are no longer told. `--structure` run again
   gives a new step 1 with the next values; the work is done when no value is told any more.
@@ -130,6 +136,47 @@ language that matter, the questions of meaning each with its default answer, and
 The references given (ISO/IEC 5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter
 nor a project that follows it is certified or conform.
 
+## Drawings and animations
+
+A second judgement: what is drawn or animated several times, and whether **generic components** exist for it. It
+proposes no step yet. The thresholds below are fixed; none depends on a project.
+
+- **Shape.** A drawn element with a `size:` or a `radius:`: `arc`, `box`, `ellipse`, `figure`, `image`, `path`,
+  `shader` ([language reference, §8](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)).
+  Its measures are its kind, its dimensions and its `corner`. A measure is **fixed** when it is made of numbers, of
+  `let`s with a fixed value that the file sees, and of calculations between them (`+ - * /`): `BUTTON_WIDTH` and `88`
+  are equal when the `let` is 88. A function is not evaluated. A measure that reads a parameter, a state or the
+  variable of a `repeat` or a `for` is not fixed, and the shape is not compared.
+- **Place.** Shapes and zones next to each other in one block, with the same written position (`at:` or `from:`) and
+  the same size, are one place (fill, border, click zone). Without a written position each shape is its own place. A
+  `repeat` or a `for` is one place.
+- **Comparable drawing.** Fixed measures and either a `corner` that is not zero or at least two superposed elements (a
+  zone counts). A plain rectangle, a dot and a single line are not counted.
+- **Copied drawing.** The same kind, dimensions and `corner` at **three places or more** among the files one scene
+  reaches, even in one file. Position, colour, outline, opacity and `show` may differ: they are told as what varies,
+  with the state of the scene that the places read. A place inside a generic or shared component that already carries
+  the drawing is no copy; that component is told as a **candidate**, all of them when there are several.
+- **Copied animation.** The same `prop`, `follow` and reset (`on … { name: value ~0ms }`), the names taken out, the
+  spring and the values kept, at three places or more. It is listed and does not change the answer.
+- **Answer**, for each scene and for the project (its main scenes, the gravest first):
+
+  | Answer | When |
+  |---|---|
+  | absent | a drawing is copied and the scene reaches no generic component |
+  | bypassed | a drawing is copied and there are generic components |
+  | present | nothing copied, there are generic components |
+  | not needed | neither |
+  | to check | an import is not found (where the answer would be absent or not needed), or generated files hide a repetition |
+
+- **Scenes that share no file** (modules of one repository) are never added up. A drawing copied in one group of
+  scenes and also written in another is told in one line, and no merge is proposed.
+
+A generated file is never counted in an animation, and its shapes are no copies. A scene tells at most five drawings
+and five animations, the most copied first, then `and N more`; each place is `file:line` of its first shape, one line
+for each file. The summary line is `generic components: <answer> (<n> repeated drawings in <m> places, <g> generic
+components)`. When there is a first step for the values, one line says that the step for components comes after it,
+because the lines will have moved.
+
 ## JSON
 
 `--structure --format json` writes one object on one line: `format_version` (1; raised when a field is removed,
@@ -137,7 +184,10 @@ renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and com
 `scenes`, `duplicates` and `overrides` (`name`, `path`, `line`, `spring`, `value`, `common_path`, `common_line`,
 `common_value`), `unnameable`, `instruction` (`null` when there is nothing to propose; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
-files set aside that write cited values, each with its count of places), `units`, `doubts`, and
+files set aside that write cited values, each with its count of places), `units`, `doubts`, `components` (`answer`,
+`repeated`, `places`, `generic`, `apart` and `scenes`, each with `name`, `path`, `aside`, `answer`, `drawings` with
+`shape`, `places`, `varies`, `state` and `candidates`, and `animations` with `spring`, `places` and `state`; every
+drawing is there, not five), and
 `text`: every line of the text output, without its indentation. Places are one entry each, not grouped.
 
 ## What the map says

@@ -3,6 +3,7 @@
 
 mod destination;
 
+use crate::model::drawings::{Drawings, drawings};
 use crate::model::rule::Source;
 use crate::model::structure::Construction;
 use crate::model::values::{Answer, Files, Judgement, Local, Sort, Value, judgement};
@@ -89,13 +90,6 @@ impl Placement<'_> {
         found
     }
 
-    /// The scenes, set aside or not, that reach a file of `touched`.
-    fn reaching(&self, touched: &BTreeSet<&str>) -> impl Iterator<Item = &str> {
-        let scenes =
-            self.map.scenes.iter().filter(|scene| scene.files.iter().any(|file| touched.contains(file.as_str())));
-        scenes.filter_map(|scene| self.path_of(scene.scene))
-    }
-
     /// The files of `touched` that a scene to check reaches too.
     fn unchecked(&self, touched: &BTreeSet<&str>) -> Vec<(String, Vec<String>)> {
         let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -174,7 +168,7 @@ impl Placement<'_> {
         touched.extend(targets.iter().map(|target| target.path.as_str()));
         touched.extend(targets.iter().flat_map(|target| target.importers.iter().map(|(file, _)| file.as_str())));
         let mut checked = scenes.clone();
-        checked.extend(self.reaching(&touched));
+        checked.extend(touched.iter().flat_map(|path| self.scenes_reading(path)));
         Some(Instruction {
             sorts,
             more,
@@ -194,10 +188,11 @@ impl Placement<'_> {
 
 /// The judgement of the values of a project and, when something is to be done, the first step.
 #[must_use]
-pub fn advice(sources: &[Source<'_>], map: &Construction) -> (Judgement, Option<Instruction>) {
+pub fn advice(sources: &[Source<'_>], map: &Construction) -> (Judgement, Option<Instruction>, Drawings) {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
+    let drawn = drawings(&files, map);
     let project = Placement { files, map, judgement: &judgement };
     let instruction = project.instruction();
-    (judgement, instruction)
+    (judgement, instruction, drawn)
 }

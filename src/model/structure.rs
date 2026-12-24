@@ -107,6 +107,8 @@ pub struct SceneMap {
     pub missing: Vec<String>,
     /// A test, an example or a prototype, in a project that has other scenes.
     pub aside: bool,
+    /// The names that hold something that changes in this scene.
+    pub state: BTreeSet<String>,
 }
 
 /// What kind of thing is not known.
@@ -611,6 +613,12 @@ impl<'files> Project<'files> {
                     files: context.files.iter().map(|&file| self.path_of(file).to_owned()).collect(),
                     missing: self.missing_from(context),
                     aside: has_main && aside(scene),
+                    state: self
+                        .state_of(context)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .chain(self.library_state(context, self.sources.len()))
+                        .collect(),
                 }
             })
             .collect();

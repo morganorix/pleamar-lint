@@ -1,15 +1,17 @@
 //! The lines of `--structure` about the values: the answers, then the first step to take, written
 //! so that a person or a program without any other context can follow it.
 
+use crate::model::drawings::Drawings;
 use crate::model::instruction::{Entry, Instruction, Target};
 use crate::model::values::{Answer, Judgement, Local, Place, SceneReport, Sort, SortReport};
+use crate::view::drawings::drawing_lines;
 use std::collections::BTreeMap;
 
 /// The words for a test, an example or a prototype.
 pub const ASIDE: &str = "test, example or prototype";
 
 /// The last line about the values.
-const LATER: &str = "components, assembled pieces and pages will be judged later";
+const LATER: &str = "assembled pieces and pages will be judged later";
 
 /// `1 name`, `2 names`.
 fn counted(count: usize, word: &str) -> String {
@@ -59,7 +61,9 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
     if !judgement.unnameable.is_empty() {
         let each: Vec<String> = judgement.unnameable.iter().map(|one| format!("{} ×{}", one.text, one.count)).collect();
         lines.push(format!("repeated, but the language takes no name here: {}", each.join(", ")));
-        lines.push("  an animation copied whole can be shared by a component: judged later".to_owned());
+        lines.push(
+            "  an animation copied whole can be shared by a component: see the repeated animations below".to_owned(),
+        );
     }
 }
 
@@ -342,7 +346,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     question_lines(step, &mut lines);
     lines.push("checks".to_owned());
     if !step.entries.is_empty() {
-        lines.push("- text first: put each value back where its name now stands in the changed files: you get the original text again, apart from the `let` lines the steps add or delete, the added `import` lines and the spelling (`#fff` or `#ffffff`). This is the surest check; the images complete it".to_owned());
+        lines.push("- text first: put each value back where its name now stands in the changed files: you get the original text again, apart from the `let` lines the steps add or delete, the added `import` lines, the spelling (`#fff` or `#ffffff`) and the files the step creates, which had no original. This is the surest check; the images complete it".to_owned());
     }
     lines.extend(step.scenes.iter().map(|scene| format!("- pleamar --check {scene}")));
     image_lines(step, &mut lines);
@@ -358,7 +362,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
 
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
-pub fn advice_lines(judgement: &Judgement, step: Option<&Instruction>) -> Vec<String> {
+pub fn advice_lines(judgement: &Judgement, step: Option<&Instruction>, drawings: &Drawings) -> Vec<String> {
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
     if let Some(step) = step {
@@ -369,6 +373,7 @@ pub fn advice_lines(judgement: &Judgement, step: Option<&Instruction>) -> Vec<St
             lines.push("  to check first: give the files that are not found, or read what generates the generated ones, then run again".to_owned());
         }
     }
+    lines.extend(drawing_lines(drawings, step.is_some()));
     lines.push(LATER.to_owned());
     lines
 }

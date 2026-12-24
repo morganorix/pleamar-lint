@@ -1,6 +1,7 @@
 //! `--structure`: reads the scene files of a project and asks the model for its map.
 
 use crate::core::path::extension;
+use crate::model::drawings::Drawings;
 use crate::model::error::Error;
 use crate::model::instruction::{Instruction, advice};
 use crate::model::rule::Source;
@@ -23,6 +24,8 @@ pub struct Report {
     pub judgement: Judgement,
     /// The first step to take, when there is one.
     pub step: Option<Instruction>,
+    /// What is drawn or animated several times.
+    pub drawings: Drawings,
 }
 
 /// The map of the project in `root`; `[project] ignore` of `configuration` is followed when the
@@ -47,6 +50,6 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     }
     let sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source { path, text }).collect();
     let map = construction(&sources, &libraries);
-    let (judgement, step) = advice(&sources, &map);
-    Ok(Report { map, judgement, step })
+    let (judgement, step, drawings) = advice(&sources, &map);
+    Ok(Report { map, judgement, step, drawings })
 }

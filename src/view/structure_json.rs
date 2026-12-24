@@ -2,6 +2,7 @@
 //! (`docs/structure.md`). `text` holds every line of the text; the other fields hold its data.
 
 use crate::core::quote::quoted;
+use crate::model::drawings::{Drawings, Spot};
 use crate::model::instruction::{Entry, Instruction, Target};
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
@@ -176,16 +177,69 @@ fn doubts(map: &Construction) -> String {
     }))
 }
 
+fn spots(places: &[Spot]) -> String {
+    list(places.iter().map(|spot| format!("{{\"path\":{},\"line\":{}}}", quoted(&spot.path), spot.line)))
+}
+
+fn components(drawings: &Drawings) -> String {
+    let scenes = drawings.scenes.iter().map(|scene| {
+        let repeated = scene.drawings.iter().map(|drawing| {
+            let candidates = drawing.candidates.iter().map(|one| {
+                format!("{{\"name\":{},\"path\":{},\"line\":{}}}", quoted(&one.name), quoted(&one.path), one.line)
+            });
+            format!(
+                "{{\"shape\":{},\"places\":{},\"varies\":{},\"state\":{},\"candidates\":{}}}",
+                quoted(&drawing.shape),
+                spots(&drawing.places),
+                list(drawing.varies.iter().map(|one| quoted(one))),
+                strings(&drawing.reads),
+                list(candidates),
+            )
+        });
+        let animations = scene.animations.iter().map(|animation| {
+            format!(
+                "{{\"spring\":{},\"places\":{},\"state\":{}}}",
+                quoted(&animation.spring),
+                spots(&animation.places),
+                strings(&animation.reads),
+            )
+        });
+        format!(
+            "{{\"name\":{},\"path\":{},\"aside\":{},\"answer\":{},\"drawings\":{},\"animations\":{}}}",
+            quoted(&scene.name),
+            quoted(&scene.path),
+            scene.aside,
+            quoted(scene.answer.name()),
+            list(repeated),
+            list(animations),
+        )
+    });
+    format!(
+        "{{\"answer\":{},\"repeated\":{},\"places\":{},\"generic\":{},\"apart\":{},\"scenes\":{}}}",
+        quoted(drawings.answer.name()),
+        drawings.repeated,
+        drawings.places,
+        drawings.generics,
+        drawings.apart,
+        list(scenes),
+    )
+}
+
 /// The object, on one line.
 #[must_use]
-pub fn structure_json(map: &Construction, judgement: &Judgement, step: Option<&Instruction>) -> String {
+pub fn structure_json(
+    map: &Construction,
+    judgement: &Judgement,
+    step: Option<&Instruction>,
+    drawings: &Drawings,
+) -> String {
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
-    let lines = structure_lines(map, judgement, step);
+    let lines = structure_lines(map, judgement, step, drawings);
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         list(judgement.sorts.iter().map(sort)),
@@ -197,5 +251,6 @@ pub fn structure_json(map: &Construction, judgement: &Judgement, step: Option<&I
         units(map),
         doubts(map),
         strings(&trimmed),
+        components(drawings),
     )
 }

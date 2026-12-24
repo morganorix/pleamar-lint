@@ -21,6 +21,9 @@ All notable changes to this project are written here. The format follows
 - The name of a value is ranked in one way in the judgement and in the first step. The step tells the text check
   before the images, checks every scene that reaches a file it changes, says once when a step and when the work are
   done, speaks of `move` only when a value moves, and accepts a shared scale for text sizes.
+- `--structure` tells which drawings and animations are written three times or more, and whether generic components
+  exist for them, for each scene and for the project; `--format json` adds `components`. No step is proposed for them
+  yet.
 
 ### Fixed
 

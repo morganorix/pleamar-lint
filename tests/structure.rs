@@ -334,8 +334,7 @@ fn the_summary_comes_first_and_counts_the_engine_names_apart() {
         "{map}"
     );
     // The answers about the values and their first step come between the summary and the map.
-    let mut after =
-        map.lines().skip_while(|line| *line != "components, assembled pieces and pages will be judged later");
+    let mut after = map.lines().skip_while(|line| *line != "assembled pieces and pages will be judged later");
     assert_eq!(after.nth(1), Some("scene App (app.plm:3)"), "{map}");
     assert!(map.contains("names that may be of the engine's library: 1\n  app.plm:4: `Switch`"), "{map}");
     assert!(line_of(&map, "Alone").ends_with("never called, no scene reaches its file"), "{map}");

@@ -3,6 +3,7 @@
 
 pub mod baseline;
 pub mod configuration;
+pub mod drawings;
 pub mod error;
 pub mod exception;
 pub mod finding;

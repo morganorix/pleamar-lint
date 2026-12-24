@@ -1,12 +1,30 @@
 //! How the files of a rule are joined: which one a path written in another means.
 
 use crate::model::rule::Source;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How the files of the rule are joined.
 pub(in crate::model) struct Links<'files> {
     pub(in crate::model) files: &'files [Source<'files>],
     numbers: BTreeMap<&'files str, usize>,
+}
+
+/// How a path names what the engine carries, which is no file of the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::model) enum EngineLibrary {
+    /// `ui`.
+    Short,
+    /// `pleamar:name`.
+    Prefixed,
+}
+
+/// Whether `path` names a library the engine carries, and how.
+pub(in crate::model) fn engine_library(path: &str) -> Option<EngineLibrary> {
+    if path == "ui" {
+        Some(EngineLibrary::Short)
+    } else {
+        path.starts_with("pleamar:").then_some(EngineLibrary::Prefixed)
+    }
 }
 
 /// `path`, written in `from`, from the root of the project; `None` when it leaves it.
@@ -28,6 +46,26 @@ fn joined(from: &str, path: &str) -> Option<String> {
 impl<'files> Links<'files> {
     pub(in crate::model) fn new(files: &'files [Source<'files>]) -> Self {
         Self { files, numbers: files.iter().enumerate().map(|(number, source)| (source.path, number)).collect() }
+    }
+
+    /// `start` and the files reached from it by the paths that `paths` gives for each file; a circle
+    /// is walked once.
+    pub(in crate::model) fn closure<'paths, Paths>(
+        &self,
+        start: usize,
+        paths: impl Fn(usize) -> Paths,
+    ) -> BTreeSet<usize>
+    where
+        Paths: IntoIterator<Item = &'paths str>,
+    {
+        let mut reached = BTreeSet::new();
+        let mut waiting = vec![start];
+        while let Some(file) = waiting.pop() {
+            if reached.insert(file) {
+                waiting.extend(paths(file).into_iter().flat_map(|path| self.found(file, path)));
+            }
+        }
+        reached
     }
 
     /// How to name the file that `path`, written in the file `from`, means when it is not given to

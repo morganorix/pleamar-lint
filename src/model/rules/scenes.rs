@@ -45,6 +45,57 @@ const WORDED: &[&str] = &["agent", "align", "anchor", "fit", "mode", "role", "sh
 /// The shapes a `zone` or a `clip` takes, each with or without a name.
 const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
 
+/// What the name a statement declares is, as a state of the scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::model) enum Declaring {
+    /// A value the logic writes.
+    Written,
+    /// A list the logic writes, with its `count` and its rows (`rows.0.label`).
+    List,
+    /// A name that owns others the engine makes (`now.hour`, `win.0.title`): the word after `as`,
+    /// else the second one (not for a `mount`, whose second word is a path).
+    Owner,
+    /// A state the logic cannot write.
+    Scene,
+    /// A state only when the statement gives it a value with `=`.
+    Assigned,
+}
+
+/// The words that declare a state, besides `zone`, whose name follows its shape.
+const STATE_WORDS: &[(&str, Declaring)] = &[
+    ("event", Declaring::Scene),
+    ("fact", Declaring::Written),
+    ("gesture", Declaring::Scene),
+    ("hints", Declaring::List),
+    ("image", Declaring::Assigned),
+    ("measure", Declaring::Scene),
+    ("model", Declaring::List),
+    ("mount", Declaring::Owner),
+    ("pages", Declaring::Written),
+    ("pose", Declaring::Scene),
+    ("prop", Declaring::Scene),
+    ("service", Declaring::Owner),
+    ("text", Declaring::Assigned),
+    ("windows", Declaring::Owner),
+];
+
+/// What the statement that starts with `word` declares.
+pub(in crate::model) fn declaring(word: &str) -> Option<Declaring> {
+    STATE_WORDS.iter().find(|(known, _)| *known == word).map(|(_, declaring)| *declaring)
+}
+
+/// The words after `on` that are not the name of an event.
+const TRIGGERS: &[&str] = &[
+    "away", "blur", "carry", "change", "drag", "drop", "enter", "focus", "hold", "hover", "idle", "key", "leave",
+    "press", "release", "scroll", "still", "submit",
+];
+
+/// The buttons that may come between `on press` and its zone.
+const BUTTONS: &[&str] = &["back", "forward", "middle", "right"];
+
+/// The statements whose block writes states: `name: value` there is not a property of an element.
+const WRITING_BLOCKS: &[&str] = &["every", "gesture", "layer", "on", "posture"];
+
 /// The kinds of values a name can have, which say which reads it can take.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::model) struct Kinds {
@@ -284,6 +335,8 @@ enum Block {
     Component(Vec<Binder>),
     /// A `repeat` or a `for`: what is declared inside ends with it.
     Turns(usize),
+    /// A rule, a layer or a gesture.
+    Effects,
     Other,
 }
 
@@ -427,10 +480,11 @@ impl Reader<'_> {
                 Kind::Name(name) => {
                     let after = value.get(position + 1);
                     let before = position.checked_sub(1).and_then(|previous| value.get(previous));
-                    let written = [":", "(", "="].iter().any(|mark| is_mark(after, mark));
-                    if !written && !is_mark(before, "~") {
+                    // A key or a function; `name =` is no read, but it uses the name.
+                    let is_key = [":", "("].iter().any(|mark| is_mark(after, mark));
+                    if !is_key && !is_mark(before, "~") {
                         self.mention(name);
-                        if !name.contains('.') {
+                        if !is_mark(after, "=") && !name.contains('.') {
                             self.note(name, token.line, place);
                         }
                     }
@@ -440,7 +494,7 @@ impl Reader<'_> {
         }
     }
 
-    /// Remembers that the component being read reads `name`, unless its first part is a zone or a variable there.
+    /// Remembers that the component being read uses `name`, unless its first part is a zone or a variable there.
     fn mention(&mut self, name: &str) {
         if self.component.is_none() {
             return;
@@ -591,9 +645,8 @@ impl Reader<'_> {
         {
             if self.component.is_some() {
                 self.zones.insert(name.to_owned());
-            } else {
-                self.state(name);
             }
+            self.state(name);
         }
         let word = shape.unwrap_or(0);
         let named = name_of(statement.get(word)).is_some_and(|name| NAMING.contains(&name))
@@ -639,30 +692,54 @@ impl Reader<'_> {
 
     /// The names a statement declares that hold a state, and the value of a `let` outside components.
     fn note_state(&mut self, head: &str, statement: &[Token]) {
-        let name = name_of(statement.get(1));
-        match head {
-            "fact" | "prop" | "pose" | "model" | "event" | "measure" | "hints" | "pages" | "gesture" => {
-                if let Some(name) = name {
-                    self.state(name);
-                }
+        let second = name_of(statement.get(1));
+        let declared = match declaring(head) {
+            Some(Declaring::Written | Declaring::List | Declaring::Scene) => second,
+            Some(Declaring::Assigned) => second.filter(|_| is_mark(statement.get(2), "=")),
+            Some(Declaring::Owner) => {
+                let surname = statement.iter().rposition(|token| name_of(Some(token)) == Some("as"));
+                surname
+                    .and_then(|position| name_of(statement.get(position + 1)))
+                    .or_else(|| second.filter(|_| head != "mount"))
             }
-            "text" | "image" if is_mark(statement.get(2), "=") => {
-                if let Some(name) = name {
-                    self.state(name);
-                }
+            None => None,
+        };
+        if let Some(name) = declared {
+            self.state(name);
+        }
+        if head == "let"
+            && self.component.is_none()
+            && let (Some(name), Some(value)) = (second, default_of(statement))
+        {
+            self.scenes.lets.push((self.file, name.to_owned(), names_in(value)));
+        }
+    }
+
+    /// The names a rule uses without reading them: the event it listens to or emits, its zone.
+    fn note_rule(&mut self, head: &str, statement: &[Token]) {
+        let second = name_of(statement.get(1));
+        let used = match (head, second) {
+            ("emit", _) => second,
+            ("on", Some(word)) if !TRIGGERS.contains(&word) => second,
+            ("on", Some("change" | "still" | "idle" | "key")) => None,
+            ("on", Some(_)) => {
+                name_of(statement.get(2)).filter(|word| !BUTTONS.contains(word)).or_else(|| name_of(statement.get(3)))
             }
-            "let" if self.component.is_none() => {
-                if let (Some(name), Some(value)) = (name, default_of(statement)) {
-                    self.scenes.lets.push((self.file, name.to_owned(), names_in(value)));
-                }
-            }
-            "service" | "mount" => {
-                let position = statement.iter().rposition(|token| name_of(Some(token)) == Some("as"));
-                if let Some(name) = position.and_then(|position| name_of(statement.get(position + 1))) {
-                    self.state(name);
-                }
-            }
-            _ => {}
+            _ => None,
+        };
+        if let Some(name) = used {
+            self.mention(name);
+        }
+    }
+
+    /// `name = value`, `name += value`, `name[i] = value`, and in a rule `name: value`, write `name`.
+    fn note_write(&mut self, head: &str, statement: &[Token]) {
+        let second = statement.get(1);
+        let compound = ["+", "-", "*", "/"].iter().any(|mark| is_mark(second, mark)) && is_mark(statement.get(2), "=");
+        let assigned = compound || is_mark(second, "=") || is_mark(second, "[");
+        let in_effects = self.blocks.iter().any(|block| matches!(block, Block::Effects));
+        if assigned || (in_effects && is_mark(second, ":")) {
+            self.mention(head);
         }
     }
 
@@ -688,7 +765,9 @@ impl Reader<'_> {
         if !property {
             self.note_state(head, statement);
             self.note_mounts(head, statement);
+            self.note_rule(head, statement);
         }
+        self.note_write(head, statement);
         match head {
             "component" if !property => block = self.open_component(statement),
             "library" if !property => {
@@ -761,6 +840,9 @@ impl Reader<'_> {
                 self.read_element(head, statement);
             }
         }
+        if !property && WRITING_BLOCKS.contains(&head) {
+            block = Block::Effects;
+        }
         match ends {
             Some("{") => self.blocks.push(block),
             Some("}") => match self.blocks.pop() {
@@ -769,10 +851,34 @@ impl Reader<'_> {
                     self.visible = around;
                 }
                 Some(Block::Turns(length)) => self.visible.truncate(length),
-                Some(Block::Other) | None => {}
+                Some(Block::Effects | Block::Other) | None => {}
             },
             _ => {}
         }
+    }
+}
+
+impl Scenes {
+    /// The component that `name`, called in `file`, means and the files that declare it there. Under
+    /// a surname, those among `surnamed`; else the file itself; else those of the first of `others`
+    /// that has one.
+    pub(in crate::model) fn declaring_of<'name>(
+        &self,
+        name: &'name str,
+        file: usize,
+        surnamed: impl FnOnce(&str) -> BTreeSet<usize>,
+        others: &[&BTreeSet<usize>],
+    ) -> (&'name str, Vec<usize>) {
+        let among = |component: &str, files: &BTreeSet<usize>| -> Vec<usize> {
+            let declaring = self.components.get(component);
+            declaring.map_or_else(Vec::new, |found| found.keys().copied().filter(|file| files.contains(file)).collect())
+        };
+        if let Some((surname, component)) = name.split_once('.') {
+            return (component, among(component, &surnamed(surname)));
+        }
+        let own = BTreeSet::from([file]);
+        let sets = std::iter::once(&own).chain(others.iter().copied());
+        (name, sets.map(|files| among(name, files)).find(|found| !found.is_empty()).unwrap_or_default())
     }
 }
 

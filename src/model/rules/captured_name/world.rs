@@ -57,15 +57,7 @@ impl Links<'_> {
 
     /// The file `library` and those it imports, directly or not.
     fn reached(&self, scenes: &Scenes, library: usize) -> BTreeSet<usize> {
-        let mut reached = BTreeSet::new();
-        let mut waiting = vec![library];
-        while let Some(file) = waiting.pop() {
-            if reached.insert(file) {
-                let imports = scenes.imports.get(&file).into_iter().flatten();
-                waiting.extend(imports.flat_map(|import| self.found(file, &import.path)));
-            }
-        }
-        reached
+        self.closure(library, |file| scenes.imports.get(&file).into_iter().flatten().map(|import| import.path.as_str()))
     }
 
     /// The scene that starts with the file `root`.
@@ -151,21 +143,11 @@ impl<'scenes> World<'scenes> {
     /// The components that `name`, called in `file`, means: the one of the file itself, or else those
     /// of the scene, the ones imported under a surname last.
     fn called(&self, name: &str, file: usize) -> Vec<Body> {
-        let body = |name: &str, file: usize| Body { component: Some(name.to_owned()), file };
-        if let Some((surname, name)) = name.split_once('.') {
-            let libraries = self.surnames.get(surname).into_iter().flatten().copied();
-            let declaring = self.scenes.components.get(name);
-            let is_declared = |file: &usize| declaring.is_some_and(|files| files.contains_key(file));
-            return libraries.filter(is_declared).map(|file| body(name, file)).collect();
-        }
-        let Some(declaring) = self.scenes.components.get(name) else { return Vec::new() };
-        if declaring.contains_key(&file) {
-            return vec![body(name, file)];
-        }
-        let here: Vec<usize> = declaring.keys().copied().filter(|file| self.files.contains(file)).collect();
-        let plain: Vec<usize> = here.iter().copied().filter(|file| self.plain.contains(file)).collect();
-        let meant = if plain.is_empty() { here } else { plain };
-        meant.into_iter().map(|file| body(name, file)).collect()
+        let surnamed = |surname: &str| self.surnames.get(surname).cloned().unwrap_or_default();
+        // Unlike the map of `--structure`, this rule is lenient: a bare name not found among the
+        // plain files may be any file of the scene, so that no capture is missed.
+        let (component, files) = self.scenes.declaring_of(name, file, surnamed, &[&self.plain, &self.files]);
+        files.into_iter().map(|file| Body { component: Some(component.to_owned()), file }).collect()
     }
 
     fn parameters(&self, body: &Body) -> &'scenes [Parameter] {

@@ -152,7 +152,7 @@ fn a_call_to_the_library_of_the_engine_is_told_as_such() {
     let project = Project::new("engine", &[("app.plm", "import \"pleamar:ui\"\nscene App {\n  Switch()\n}\n")]);
     let map = project.map();
     assert!(map.contains("app.plm:3: `Switch` is not among the files of the project: it may be of a library"), "{map}");
-    assert!(map.contains("unresolved calls and missing files: 1"), "{map}");
+    assert!(map.contains("unresolved calls and missing files: 0"), "{map}");
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn a_dotted_name_of_the_scene_is_a_state_too() {
         )],
     );
     let map = project.map();
-    assert!(map.contains("Row  app.plm:3  2 callers: One, Two; reads kp.o"), "{map}");
+    assert!(map.contains("Row  app.plm:3  2 callers: One, Two; uses kp.o"), "{map}");
     assert!(map.contains("(1 generic, 1 shared"), "{map}");
 }
 
@@ -183,7 +183,7 @@ fn what_follows_an_event_of_the_logic_is_read() {
         )],
     );
     let map = project.map();
-    assert!(map.contains("only called by App; reads shown"), "{map}");
+    assert!(map.contains("only called by App; uses shown"), "{map}");
     assert!(map.contains("2 components"), "{map}");
 }
 
@@ -191,7 +191,7 @@ fn what_follows_an_event_of_the_logic_is_read() {
 fn a_project_without_scene_or_without_files_has_a_map() {
     let library = Project::new("library", &[("kit.plm", "library Kit {\n  component Card() { box { } }\n}\n")]);
     let map = library.map();
-    assert!(map.contains("libraries no scene reaches"), "{map}");
+    assert!(map.contains("files no scene reaches"), "{map}");
     assert!(line_of(&map, "Card").contains("never called, in a library no scene reaches"), "{map}");
     let empty = Project::new("empty", &[("notes.md", "nothing\n")]);
     assert!(empty.map().contains("0 scenes, 0 components, 0 parts"));
@@ -239,4 +239,99 @@ fn it_goes_with_no_other_action_and_fails_on_a_missing_folder() {
         .output()
         .unwrap();
     assert_eq!(missing.status.code(), Some(2));
+}
+
+/// The line about a library component called by two others, in a scene that declares `state`.
+fn subject(name: &str, state: &str, body: &str) -> String {
+    let scene = format!(
+        "import \"w.plm\"\nscene App {{\n  {state}\n  component One() {{\n    Subject()\n  }}\n  \
+         component Two() {{\n    Subject()\n  }}\n  One()\n  Two()\n}}\n"
+    );
+    let library = format!("library W {{\n  component Subject(given: number = 0) {{\n    {body}\n  }}\n}}\n");
+    let project = Project::new(name, &[("app.plm", &scene), ("w.plm", &library)]);
+    line_of(&project.map(), "Subject").to_owned()
+}
+
+const ZONE: &str = "zone box z { size: 1, 1 }\n";
+
+#[test]
+fn every_way_of_depending_on_the_scene_is_a_use() {
+    let on_press = |effect: &str| format!("{ZONE}    on press z {{\n      {effect}\n    }}");
+    let cases: [(&str, &str, String, &str); 13] = [
+        ("bare-service", "service bluetooth { on: bool }", "box { opacity: bluetooth.on }".into(), "bluetooth"),
+        (
+            "dotted-service",
+            "service audio.level { level: number }",
+            "box { opacity: audio.level.level }".into(),
+            "audio.level",
+        ),
+        ("windows", "windows win max 6", "box { opacity: win.0.open }".into(), "win"),
+        ("write", "fact open = 0", on_press("open = 1"), "open"),
+        ("add", "fact open = 0", on_press("open += 1"), "open"),
+        ("transition", "prop slide = 0", on_press("slide: 1"), "slide"),
+        ("follow", "prop slide = 0", "follow slide = 1".into(), "slide"),
+        ("toggle", "fact open = 0", on_press("toggle open"), "open"),
+        ("emit", "event done", on_press("emit done"), "done"),
+        ("listen", "event done", "on done {\n    }".into(), "done"),
+        ("listen-change", "fact open = 0", "on change open {\n    }".into(), "open"),
+        ("listen-zone", "zone box stage { size: 1, 1 }", "on press stage {\n    }".into(), "stage"),
+        ("layer", "prop slide = 0", "layer face {\n      up while true { slide: 1 }\n    }".into(), "slide"),
+    ];
+    for (name, state, body, used) in cases {
+        let line = subject(name, state, &body);
+        assert!(line.ends_with(&format!("; uses {used}")), "{name}: {line}");
+    }
+}
+
+#[test]
+fn what_a_component_receives_or_declares_is_not_a_use() {
+    let cases = [
+        ("parameter", "fact given = 0", "box { opacity: given }".to_owned()),
+        ("click", "fact open = 0", "on click {\n    }".to_owned()),
+        ("own-zone", "zone box z { size: 1, 1 }", format!("on press z {{\n    }}\n    {ZONE}")),
+        (
+            "own-fact",
+            "fact open = 0",
+            format!(
+                "fact open = 0\n    {ZONE}    on press z {{ open = 1; toggle open }}\n    on change open {{\n    }}"
+            ),
+        ),
+        (
+            "own-event",
+            "event done",
+            format!("event done\n    {ZONE}    on press z {{ emit done }}\n    on done {{\n    }}"),
+        ),
+        ("own-prop", "prop slide = 0", format!("prop slide = 0\n    {ZONE}    on press z {{ slide: 1 }}")),
+        ("element-key", "prop opacity = 0", "box { opacity: 1 }".to_owned()),
+    ];
+    for (name, state, body) in cases {
+        let line = subject(name, state, &body);
+        assert!(line.ends_with("  2 callers: One, Two"), "{name}: {line}");
+    }
+}
+
+#[test]
+fn the_summary_comes_first_and_counts_the_engine_names_apart() {
+    let project = Project::new(
+        "summary",
+        &[
+            ("app.plm", "import \"pleamar:ui\"\nimport \"gone.plm\"\nscene App {\n  Switch()\n}\n"),
+            ("alone.plm", "component Alone() { box { } }\n"),
+            ("kit.plm", "library Kit {\n  component Card() { box { } }\n}\n"),
+        ],
+    );
+    let map = project.map();
+    let head: Vec<&str> = map.lines().take(3).collect();
+    assert_eq!(
+        head,
+        [
+            "summary: 1 scenes, 2 components, 0 parts (0 generic, 0 shared, 0 of one caller, 2 never called)",
+            "summary: 1 unresolved calls and missing files, 1 names that may be of the engine's library",
+            "scene App (app.plm:3)",
+        ],
+        "{map}"
+    );
+    assert!(map.contains("names that may be of the engine's library: 1\n  app.plm:4: `Switch`"), "{map}");
+    assert!(line_of(&map, "Alone").ends_with("never called, no scene reaches its file"), "{map}");
+    assert!(line_of(&map, "Card").ends_with("never called, in a library no scene reaches"), "{map}");
 }

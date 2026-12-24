@@ -1,7 +1,7 @@
 //! The lines of the map of `--structure`: by scene, the generic components first, then the shared
 //! ones, the ones of a single caller, the parts and the root; by folder inside each group.
 
-use crate::model::structure::{Construction, Role, Unit, UnitKind, Unused};
+use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many names of a list are shown.
@@ -9,12 +9,13 @@ const SHOWN: usize = 5;
 
 /// The groups, in the order they are shown.
 const GROUPS: [&str; 4] = [
-    "generic (two callers or more, no state of the scene read)",
+    "generic (two callers or more, no state of the scene used)",
     "shared (two callers or more)",
     "own (one caller, or none)",
     "parts and root",
 ];
 
+/// The position in [`GROUPS`] of `unit`.
 fn group_of(unit: &Unit) -> usize {
     match &unit.kind {
         UnitKind::Component(Role::Generic { .. }) => 0,
@@ -24,6 +25,7 @@ fn group_of(unit: &Unit) -> usize {
     }
 }
 
+/// The first names of a list, and how many more there are.
 fn listed(names: &[String]) -> String {
     let shown = names.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join(", ");
     match names.len().checked_sub(SHOWN) {
@@ -48,8 +50,9 @@ fn named(map: &Construction, repeated: &BTreeSet<&str>, numbers: &[usize]) -> St
     listed(&names)
 }
 
-fn reading(reads: &[String]) -> String {
-    if reads.is_empty() { String::new() } else { format!("; reads {}", listed(reads)) }
+/// The state a component uses, after its callers.
+fn using(uses: &[String]) -> String {
+    if uses.is_empty() { String::new() } else { format!("; uses {}", listed(uses)) }
 }
 
 /// What is said of `unit` after its name and place.
@@ -57,16 +60,17 @@ fn said(map: &Construction, repeated: &BTreeSet<&str>, unit: &Unit) -> String {
     let callers = |numbers: &[usize]| format!("{} callers: {}", numbers.len(), named(map, repeated, numbers));
     match &unit.kind {
         UnitKind::Component(Role::Generic { callers: numbers }) => callers(numbers),
-        UnitKind::Component(Role::Shared { callers: numbers, reads }) => {
-            format!("{}{}", callers(numbers), reading(reads))
+        UnitKind::Component(Role::Shared { callers: numbers, uses }) => {
+            format!("{}{}", callers(numbers), using(uses))
         }
-        UnitKind::Component(Role::Own { caller, reads }) => {
-            format!("only called by {}{}", named(map, repeated, &[*caller]), reading(reads))
+        UnitKind::Component(Role::Own { caller, uses }) => {
+            format!("only called by {}{}", named(map, repeated, &[*caller]), using(uses))
         }
         UnitKind::Component(Role::NeverCalled(unused)) => match unused {
             Unused::Dead => "never called",
             Unused::Public => "never called, public library",
-            Unused::Unreached => "never called, in a library no scene reaches",
+            Unused::UnreachedLibrary => "never called, in a library no scene reaches",
+            Unused::Unreached => "never called, no scene reaches its file",
         }
         .to_owned(),
         UnitKind::Part { includers } if includers.is_empty() => "never included".to_owned(),
@@ -96,6 +100,7 @@ fn grouped(map: &Construction, repeated: &BTreeSet<&str>, numbers: &[usize], lin
     }
 }
 
+/// How many scenes, components and parts there are, and the components by role.
 fn totals(map: &Construction) -> String {
     let count = |wanted: fn(&UnitKind) -> bool| map.units.iter().filter(|unit| wanted(&unit.kind)).count();
     format!(
@@ -116,7 +121,14 @@ pub fn structure_lines(map: &Construction) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let repeated: BTreeSet<&str> =
         map.units.iter().map(|unit| unit.name.as_str()).filter(|name| !seen.insert(*name)).collect();
-    let mut lines = Vec::new();
+    let count = |kind: DoubtKind| map.doubts.iter().filter(|doubt| doubt.kind == kind).count();
+    let (unresolved, of_the_engine) = (count(DoubtKind::Unresolved), count(DoubtKind::OfTheEngine));
+    let mut lines = vec![
+        format!("summary: {}", totals(map)),
+        format!(
+            "summary: {unresolved} unresolved calls and missing files, {of_the_engine} names that may be of the engine's library"
+        ),
+    ];
     let mut told = BTreeSet::new();
     for scene in &map.scenes {
         let Some(root) = map.units.get(scene.scene) else { continue };
@@ -131,11 +143,18 @@ pub fn structure_lines(map: &Construction) -> Vec<String> {
         }
     }
     if !map.unreached.is_empty() {
-        lines.push("libraries no scene reaches, and parts no scene includes".to_owned());
+        lines.push("files no scene reaches".to_owned());
         grouped(map, &repeated, &map.unreached, &mut lines);
     }
     lines.push(format!("total: {}", totals(map)));
-    lines.push(format!("unresolved calls and missing files: {}", map.doubts.len()));
-    lines.extend(map.doubts.iter().map(|doubt| format!("  {}:{}: {}", doubt.path, doubt.line, doubt.message)));
+    let titles = [
+        (DoubtKind::Unresolved, "unresolved calls and missing files", unresolved),
+        (DoubtKind::OfTheEngine, "names that may be of the engine's library", of_the_engine),
+    ];
+    for (kind, title, number) in titles {
+        lines.push(format!("{title}: {number}"));
+        let doubts = map.doubts.iter().filter(|doubt| doubt.kind == kind);
+        lines.extend(doubts.map(|doubt| format!("  {}:{}: {}", doubt.path, doubt.line, doubt.message)));
+    }
     lines
 }

@@ -1,7 +1,9 @@
 //! Reading the project: its files and its configuration.
 
 use crate::core::path::relative;
+use crate::model::configuration::Ignored;
 use crate::model::error::Error;
+use crate::service::git::Repository;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -42,6 +44,17 @@ pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Res
     }
     found.sort_unstable();
     Ok(found)
+}
+
+/// The files of the project, without those of `[project] ignore` nor those git ignores.
+///
+/// # Errors
+///
+/// Those of [`project_files`].
+pub fn listed_files(root: &Path, ignored: &Ignored) -> Result<Vec<String>, Error> {
+    // Without git, nothing is ignored by it.
+    let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
+    project_files_without(root, |path| by_git.contains(path) || ignored.contains(path))
 }
 
 /// From the current folder to `root`, empty or ending with `/`; `root` as given when it is not

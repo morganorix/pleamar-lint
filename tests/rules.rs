@@ -1781,3 +1781,9 @@ fn whitespace_beside_a_luau_long_text_is_still_found() {
 fn whitespace_brackets_of_a_shell_script_open_no_long_text() {
     assert_eq!(found("bin/run.sh", "x=[[\n\techo a\n]]\n"), [(2, "whitespace")]);
 }
+
+#[test]
+fn captured_name_reads_the_line_that_follows_an_event_of_the_logic() {
+    let text = "component C() {\n prop n = 1\n box { w: n }\n}\ncomponent P() {\n event done ->\n let n = 2\n C()\n}\n";
+    assert_eq!(captured(text), [3]);
+}

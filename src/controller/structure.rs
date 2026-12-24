@@ -1,12 +1,11 @@
 //! `--structure`: reads the scene files of a project and asks the model for its map.
 
-use crate::controller::runner::listed_files;
 use crate::core::path::extension;
 use crate::model::error::Error;
 use crate::model::rule::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::configuration::ignored_by;
-use crate::service::files::read_text;
+use crate::service::files::{listed_files, read_text};
 use std::collections::BTreeSet;
 use std::path::Path;
 

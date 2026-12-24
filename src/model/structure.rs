@@ -5,7 +5,7 @@
 //! declare and what a missing file may hold are doubts.
 
 use crate::model::rule::Source;
-use crate::model::rules::links::Links;
+use crate::model::rules::links::{Links, engine_library};
 use crate::model::rules::scenes::{Body, Join, Scenes, Target, read_scenes};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,31 +16,34 @@ pub enum Unused {
     Dead,
     /// It is in an installed library (a folder with a `pleamar-lib` manifest), offered to others.
     Public,
-    /// No scene of the project reaches its file.
+    /// It is in a library file that no scene of the project reaches.
+    UnreachedLibrary,
+    /// No scene of the project reaches its file, which is not a library.
     Unreached,
 }
 
-/// The role of a component, deduced from the calls and the state it reads.
+/// The role of a component, deduced from the calls and the state of a scene it uses: reads,
+/// writes, emits or listens to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Role {
-    /// Two callers or more, and no state of a scene read.
+    /// Two callers or more, and no state of a scene used.
     Generic {
         /// The units that call it.
         callers: Vec<usize>,
     },
-    /// Two callers or more, and some state of a scene read.
+    /// Two callers or more, and some state of a scene used.
     Shared {
         /// The units that call it.
         callers: Vec<usize>,
-        /// The names of the state it reads.
-        reads: Vec<String>,
+        /// The names of the state it uses.
+        uses: Vec<String>,
     },
     /// One caller.
     Own {
         /// The unit that calls it.
         caller: usize,
-        /// The names of the state it reads.
-        reads: Vec<String>,
+        /// The names of the state it uses.
+        uses: Vec<String>,
     },
     /// No caller.
     NeverCalled(Unused),
@@ -82,6 +85,15 @@ pub struct SceneMap {
     pub reached: Vec<usize>,
 }
 
+/// What kind of thing is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DoubtKind {
+    /// A call that is not resolved, or a file that is not there.
+    Unresolved,
+    /// A name that may be of a library built into the engine, whose names are not known here.
+    OfTheEngine,
+}
+
 /// A call that is not resolved, or a file that is not there.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Doubt {
@@ -91,6 +103,8 @@ pub struct Doubt {
     pub line: usize,
     /// What is not known.
     pub message: String,
+    /// What kind of thing it is.
+    pub kind: DoubtKind,
 }
 
 /// The map of a project.
@@ -106,20 +120,15 @@ pub struct Construction {
     pub doubts: Vec<Doubt>,
 }
 
-/// The files a file reaches.
-struct Context {
+/// The files a file reaches, by each way of joining.
+#[derive(Default)]
+struct Reach {
     /// Every file, by any way of joining.
     files: BTreeSet<usize>,
     /// Those joined by `include` and by `import` without a surname.
     plain: BTreeSet<usize>,
-}
-
-/// Which ways of joining are followed.
-#[derive(Clone, Copy)]
-enum Follow {
-    All,
-    Plain,
-    Imported,
+    /// Those joined by `import`.
+    imported: BTreeSet<usize>,
 }
 
 /// What the calculations share.
@@ -133,15 +142,37 @@ struct Project<'files> {
     components: BTreeMap<(usize, String), usize>,
     /// The part or scene root of each file that has one.
     roots: BTreeMap<usize, usize>,
+    /// What each file reaches, worked out once.
+    reach: Vec<Reach>,
     doubts: BTreeSet<Doubt>,
 }
 
-/// The library the engine carries.
-fn is_of_the_engine(path: &str) -> bool {
-    path == "ui" || path.starts_with("pleamar:")
+/// What every file reaches.
+fn reach_of_files(links: &Links<'_>, scenes: &Scenes) -> Vec<Reach> {
+    let mut joined: BTreeMap<usize, Vec<(&str, Option<&Join>)>> = BTreeMap::new();
+    for link in &scenes.links {
+        joined.entry(link.file).or_default().push((&link.path, Some(&link.join)));
+    }
+    for mount in &scenes.mounts {
+        joined.entry(mount.from.file).or_default().push((&mount.path, None));
+    }
+    let follow = |start: usize, followed: fn(Option<&Join>) -> bool| {
+        links.closure(start, |file| {
+            let paths = joined.get(&file).into_iter().flatten();
+            paths.filter(move |(_, join)| followed(*join)).map(|(path, _)| *path)
+        })
+    };
+    (0..links.files.len())
+        .map(|file| Reach {
+            files: follow(file, |_| true),
+            plain: follow(file, |join| matches!(join, Some(Join::Include | Join::Import(None)))),
+            imported: follow(file, |join| matches!(join, Some(Join::Import(_)))),
+        })
+        .collect()
 }
 
 impl<'files> Project<'files> {
+    /// Reads the files and numbers their units, sorted by file then name.
     fn new(sources: &'files [Source<'files>]) -> Self {
         let scenes = read_scenes(sources);
         let path = |file: usize| sources.get(file).map_or("", |source| source.path).to_owned();
@@ -169,9 +200,11 @@ impl<'files> Project<'files> {
             units.push(Unit { name, path: path(file), line, kind });
         }
         let links = Links::new(sources);
-        Self { sources, links, scenes, units, files, components, roots, doubts: BTreeSet::new() }
+        let reach = reach_of_files(&links, &scenes);
+        Self { sources, links, scenes, units, files, components, roots, reach, doubts: BTreeSet::new() }
     }
 
+    /// The unit that writes what `body` writes.
     fn unit_of(&self, body: &Body) -> Option<usize> {
         match &body.component {
             Some(name) => self.components.get(&(body.file, name.clone())).copied(),
@@ -179,89 +212,49 @@ impl<'files> Project<'files> {
         }
     }
 
-    fn doubt(&mut self, file: usize, line: usize, message: String) {
+    /// Notes what is not known at `line` of `file`.
+    fn doubt(&mut self, file: usize, line: usize, kind: DoubtKind, message: String) {
         let path = self.sources.get(file).map_or("", |source| source.path).to_owned();
-        self.doubts.insert(Doubt { path, line, message });
+        self.doubts.insert(Doubt { path, line, message, kind });
     }
 
-    /// `start` and the files it reaches; a circle is walked once.
-    fn closure(&self, start: usize, follow: Follow) -> BTreeSet<usize> {
-        let mut reached = BTreeSet::new();
-        let mut waiting = vec![start];
-        while let Some(file) = waiting.pop() {
-            if !reached.insert(file) {
-                continue;
-            }
-            for link in self.scenes.links.iter().filter(|link| link.file == file) {
-                let followed = match follow {
-                    Follow::All => true,
-                    Follow::Plain => matches!(link.join, Join::Include | Join::Import(None)),
-                    Follow::Imported => matches!(link.join, Join::Import(_)),
-                };
-                if followed {
-                    waiting.extend(self.links.found(file, &link.path));
-                }
-            }
-            if matches!(follow, Follow::All) {
-                for mount in self.scenes.mounts.iter().filter(|mount| mount.from.file == file) {
-                    waiting.extend(self.links.found(file, &mount.path));
-                }
-            }
-        }
-        reached
-    }
-
-    fn context(&self, start: usize) -> Context {
-        Context { files: self.closure(start, Follow::All), plain: self.closure(start, Follow::Plain) }
-    }
-
+    /// The files joined or mounted that are not among those of the project.
     fn note_missing_files(&mut self) {
         let joined = self.scenes.links.iter().map(|link| (link.file, link.line, link.path.as_str()));
         let mounted = self.scenes.mounts.iter().map(|mount| (mount.from.file, mount.line, mount.path.as_str()));
         let missing: Vec<(usize, usize, String)> = joined
             .chain(mounted)
-            .filter(|(file, _, path)| !is_of_the_engine(path) && self.links.found(*file, path).is_empty())
+            .filter(|(file, _, path)| engine_library(path).is_none() && self.links.found(*file, path).is_empty())
             .map(|(file, line, path)| (file, line, format!("`{path}` is not among the files of the project")))
             .collect();
         for (file, line, message) in missing {
-            self.doubt(file, line, message);
+            self.doubt(file, line, DoubtKind::Unresolved, message);
         }
     }
 
-    /// The files that declare the component `name` among those of `among`.
-    fn declaring(&self, name: &str, among: &BTreeSet<usize>) -> Vec<usize> {
-        let declaring = self.scenes.components.get(name);
-        declaring.map_or_else(Vec::new, |files| files.keys().copied().filter(|file| among.contains(file)).collect())
-    }
-
     /// The units that `name`, called in `file` inside `context`, may mean.
-    fn meant(&self, name: &str, file: usize, context: &Context) -> Vec<usize> {
-        let (component, files) = if let Some((surname, component)) = name.split_once('.') {
-            let surnamed = self.scenes.links.iter().filter(|link| {
+    fn meant(&self, name: &str, file: usize, context: &Reach) -> Vec<usize> {
+        let surnamed = |surname: &str| {
+            let links = self.scenes.links.iter().filter(|link| {
                 context.files.contains(&link.file)
                     && matches!(&link.join, Join::Import(Some(given)) if given == surname)
             });
-            let libraries = surnamed.flat_map(|link| self.links.found(link.file, &link.path)).collect();
-            (component, self.declaring(component, &libraries))
-        } else {
-            let mut files = self.declaring(name, &BTreeSet::from([file]));
-            if files.is_empty() {
-                files = self.declaring(name, &self.closure(file, Follow::Plain));
-            }
-            if files.is_empty() {
-                files = self.declaring(name, &context.plain);
-            }
-            (name, files)
+            links.flat_map(|link| self.links.found(link.file, &link.path)).collect()
         };
+        // Unlike `captured-name`, the map does not guess: a bare name is one of the file, of what it
+        // joins plainly, or of what the scene does, never of a file imported under a surname.
+        let plain = self.reach.get(file).map(|reach| &reach.plain);
+        let others: Vec<&BTreeSet<usize>> = plain.into_iter().chain([&context.plain]).collect();
+        let (component, files) = self.scenes.declaring_of(name, file, surnamed, &others);
         files.into_iter().filter_map(|file| self.components.get(&(file, component.to_owned())).copied()).collect()
     }
 
     /// Why `name`, called in a file of `contexts`, is not found.
-    fn why_not_found(&self, name: &str, contexts: &[&Context]) -> String {
+    fn why_not_found(&self, name: &str, contexts: &[&Reach]) -> (DoubtKind, String) {
         let has_missing = contexts.iter().any(|context| {
             self.scenes.links.iter().any(|link| {
                 context.files.contains(&link.file)
-                    && !is_of_the_engine(&link.path)
+                    && engine_library(&link.path).is_none()
                     && self.links.found(link.file, &link.path).is_empty()
             })
         });
@@ -269,35 +262,42 @@ impl<'files> Project<'files> {
         // The names of the library built into the engine are not known here.
         let may_be_of_the_engine = !self.scenes.components.contains_key(component)
             && self.scenes.links.iter().any(|link| {
-                is_of_the_engine(&link.path)
+                engine_library(&link.path).is_some()
                     && contexts.iter().any(|context| context.files.contains(&link.file))
                     && matches!(&link.join, Join::Import(given) if given.as_deref() == surname)
             });
         if may_be_of_the_engine {
-            format!("`{name}` is not among the files of the project: it may be of a library built into the engine")
-        } else if has_missing {
+            let message =
+                format!("`{name}` is not among the files of the project: it may be of a library built into the engine");
+            return (DoubtKind::OfTheEngine, message);
+        }
+        let message = if has_missing {
             format!("`{name}` is not found: a file it may be in is missing")
         } else if self.scenes.components.contains_key(component) {
             format!("`{name}` is not found: the files that declare it are not imported here")
         } else {
             format!("`{name}` is not found: no file declares it")
-        }
+        };
+        (DoubtKind::Unresolved, message)
     }
 
     /// The units that call each unit, from the calls of components, resolved in every scene that reaches them.
-    fn component_calls(&mut self, scenes: &[Context], callers: &mut [BTreeSet<usize>]) {
+    fn component_calls(&mut self, scenes: &[usize], callers: &mut [BTreeSet<usize>]) {
         let called = self.scenes.calls.iter().filter_map(|call| match &call.target {
             Target::Component(name) => Some((call.from.clone(), name.clone(), call.line)),
             Target::Part(_) => None,
         });
         let unknown = self.scenes.unknown.iter().map(|one| (one.from.clone(), one.name.clone(), one.line));
         let sites: Vec<(Body, String, usize)> = called.chain(unknown).collect();
-        let mut alone: BTreeMap<usize, Context> = BTreeMap::new();
         for (from, name, line) in sites {
             let file = from.file;
-            let mut contexts: Vec<&Context> = scenes.iter().filter(|context| context.files.contains(&file)).collect();
+            let mut contexts: Vec<&Reach> = scenes
+                .iter()
+                .filter_map(|scene| self.reach.get(*scene))
+                .filter(|context| context.files.contains(&file))
+                .collect();
             if contexts.is_empty() {
-                contexts.push(alone.entry(file).or_insert_with(|| self.context(file)));
+                contexts.extend(self.reach.get(file));
             }
             let (mut targets, mut ambiguous) = (BTreeSet::new(), BTreeSet::new());
             for context in &contexts {
@@ -312,7 +312,7 @@ impl<'files> Project<'files> {
             let message = if !ambiguous.is_empty() {
                 let paths: Vec<&str> =
                     ambiguous.iter().filter_map(|unit| self.units.get(*unit)).map(|unit| unit.path.as_str()).collect();
-                Some(format!("`{name}` is ambiguous: declared in {}", paths.join(", ")))
+                Some((DoubtKind::Unresolved, format!("`{name}` is ambiguous: declared in {}", paths.join(", "))))
             } else if targets.is_empty() {
                 Some(self.why_not_found(&name, &contexts))
             } else {
@@ -325,8 +325,8 @@ impl<'files> Project<'files> {
                     }
                 }
             }
-            if let Some(message) = message {
-                self.doubt(file, line, message);
+            if let Some((kind, message)) = message {
+                self.doubt(file, line, kind, message);
             }
         }
     }
@@ -368,13 +368,13 @@ impl<'files> Project<'files> {
             found.push((mount.from.file, mount.line, message));
         }
         for (file, line, message) in found {
-            self.doubt(file, line, message);
+            self.doubt(file, line, DoubtKind::Unresolved, message);
         }
     }
 
     /// The names of the state of a scene: declared by its files that are not libraries, with the
     /// `let`s whose value reads one of them.
-    fn state_of(&self, context: &Context) -> BTreeSet<&str> {
+    fn state_of(&self, context: &Reach) -> BTreeSet<&str> {
         let is_scene_file = |file: &usize| context.files.contains(file) && !self.scenes.libraries.contains(file);
         let declared = self.scenes.state.iter().filter(|(file, _)| is_scene_file(file));
         let mut state: BTreeSet<&str> = declared.map(|(_, name)| name.as_str()).collect();
@@ -391,36 +391,32 @@ impl<'files> Project<'files> {
         }
     }
 
-    /// The state of the scenes that the component `name` of `file` reads.
-    fn reads_of(&self, name: &str, file: usize, state: &BTreeSet<&str>) -> Vec<String> {
+    /// The state of the scenes that the component `name` of `file` uses, among the names it
+    /// `mentions`.
+    fn uses_of(&self, name: &str, file: usize, mentions: &[&str], state: &BTreeSet<&str>) -> Vec<String> {
         let Some(declared) = self.scenes.components.get(name).and_then(|files| files.get(&file)) else {
             return Vec::new();
         };
         // What its library and the libraries it imports declare comes before the names of the scene.
-        let libraries: BTreeSet<usize> = self
-            .closure(file, Follow::Imported)
-            .into_iter()
-            .filter(|file| self.scenes.libraries.contains(file))
-            .collect();
+        let imported = self.reach.get(file).into_iter().flat_map(|reach| &reach.imported);
+        let libraries: BTreeSet<usize> =
+            imported.copied().filter(|file| self.scenes.libraries.contains(file)).collect();
         let facts = self.scenes.state.iter().filter(|(file, _)| libraries.contains(file)).map(|(_, name)| name);
         let lets = self.scenes.lets.iter().filter(|(file, ..)| libraries.contains(file)).map(|(_, name, _)| name);
-        let shadowing: BTreeSet<&String> = facts.chain(lets).collect();
-        let body = Body { component: Some(name.to_owned()), file };
+        let shadowing: BTreeSet<&str> = facts.chain(lets).map(String::as_str).collect();
         let is_own = |one: &str| {
             declared.parameter(one).is_some()
                 || declared.lets.contains(one)
                 || declared.properties.contains_key(one)
                 || declared.own.contains(one)
-                || shadowing.iter().any(|name| name.as_str() == one)
+                || shadowing.contains(one)
         };
-        let reads: BTreeSet<&str> = self
-            .scenes
-            .mentions
+        let uses: BTreeSet<&str> = mentions
             .iter()
-            .filter(|(reader, read)| *reader == body && !prefixes(read).any(is_own))
-            .filter_map(|(_, read)| prefixes(read).find(|one| state.contains(one)))
+            .filter(|used| !prefixes(used).any(is_own))
+            .filter_map(|used| prefixes(used).find(|one| state.contains(one)))
             .collect();
-        reads.into_iter().map(str::to_owned).collect()
+        uses.into_iter().map(str::to_owned).collect()
     }
 
     /// Whether `path` is inside one of the installed libraries.
@@ -430,9 +426,14 @@ impl<'files> Project<'files> {
             .any(|folder| folder.is_empty() || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')))
     }
 
-    /// The kind of each unit, from its callers and what it reads.
-    fn give_roles(&mut self, scenes: &[Context], callers: Vec<BTreeSet<usize>>, libraries: &BTreeSet<String>) {
+    /// The kind of each unit, from its callers and what it uses.
+    fn give_roles(&mut self, scenes: &[usize], callers: Vec<BTreeSet<usize>>, libraries: &BTreeSet<String>) {
+        let scenes: Vec<&Reach> = scenes.iter().filter_map(|scene| self.reach.get(*scene)).collect();
         let states: Vec<BTreeSet<&str>> = scenes.iter().map(|context| self.state_of(context)).collect();
+        let mut mentions: BTreeMap<&Body, Vec<&str>> = BTreeMap::new();
+        for (body, name) in &self.scenes.mentions {
+            mentions.entry(body).or_default().push(name);
+        }
         let mut kinds = Vec::new();
         for ((unit, file), callers) in self.units.iter().zip(&self.files).zip(callers) {
             let callers: Vec<usize> = callers.into_iter().collect();
@@ -442,19 +443,23 @@ impl<'files> Project<'files> {
                 UnitKind::Component(_) => {
                     let reaching = scenes.iter().zip(&states).filter(|(context, _)| context.files.contains(file));
                     let state = reaching.flat_map(|(_, state)| state.iter().copied()).collect();
-                    let reads = self.reads_of(&unit.name, *file, &state);
+                    let body = Body { component: Some(unit.name.clone()), file: *file };
+                    let mentioned = mentions.get(&body).map_or(&[][..], Vec::as_slice);
+                    let uses = self.uses_of(&unit.name, *file, mentioned, &state);
                     let unused = if Self::is_public(&unit.path, libraries) {
                         Unused::Public
                     } else if scenes.iter().any(|context| context.files.contains(file)) {
                         Unused::Dead
+                    } else if self.scenes.libraries.contains(file) {
+                        Unused::UnreachedLibrary
                     } else {
                         Unused::Unreached
                     };
                     UnitKind::Component(match callers.as_slice() {
                         [] => Role::NeverCalled(unused),
-                        [caller] => Role::Own { caller: *caller, reads },
-                        _ if reads.is_empty() => Role::Generic { callers },
-                        _ => Role::Shared { callers, reads },
+                        [caller] => Role::Own { caller: *caller, uses },
+                        _ if uses.is_empty() => Role::Generic { callers },
+                        _ => Role::Shared { callers, uses },
                     })
                 }
             };
@@ -474,14 +479,14 @@ pub fn construction(sources: &[Source<'_>], libraries: &BTreeSet<String>) -> Con
     let roots: Vec<usize> = (0..project.units.len())
         .filter(|unit| project.units.get(*unit).is_some_and(|unit| unit.kind == UnitKind::Scene))
         .collect();
-    let contexts: Vec<Context> =
-        roots.iter().filter_map(|unit| project.files.get(*unit)).map(|file| project.context(*file)).collect();
+    let starts: Vec<usize> = roots.iter().filter_map(|unit| project.files.get(*unit)).copied().collect();
     let mut callers = vec![BTreeSet::new(); project.units.len()];
     project.note_missing_files();
     project.note_unresolved_mounts();
-    project.component_calls(&contexts, &mut callers);
+    project.component_calls(&starts, &mut callers);
     project.other_calls(&mut callers);
-    project.give_roles(&contexts, callers, libraries);
+    project.give_roles(&starts, callers, libraries);
+    let contexts: Vec<&Reach> = starts.iter().filter_map(|file| project.reach.get(*file)).collect();
     let mut scenes: Vec<SceneMap> = roots
         .iter()
         .zip(&contexts)

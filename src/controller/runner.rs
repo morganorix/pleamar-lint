@@ -5,7 +5,7 @@ use crate::controller::scope::decide;
 use crate::core::fingerprint::fingerprint;
 use crate::core::parallel::{map_all, use_real_cores};
 use crate::model::baseline::{self, Baseline};
-use crate::model::configuration::{Configuration, Ignored};
+use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::{Finding, Report};
@@ -18,7 +18,7 @@ use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, LastRun};
 use crate::service::cores::real_cores;
 use crate::service::files::{
-    is_folder, project_files_without, read_text, read_text_if_present, running_program, write_text_atomically,
+    is_folder, listed_files, read_text, read_text_if_present, running_program, write_text_atomically,
 };
 use crate::service::git::Repository;
 use crate::service::project_rules;
@@ -83,13 +83,6 @@ pub enum Outcome {
 /// names a file that is not in the project.
 pub fn run(request: &Request) -> Result<Outcome, Error> {
     run_with(request, &[])
-}
-
-/// The files of the project, without those of `[project] ignore` nor those git ignores.
-pub(super) fn listed_files(root: &std::path::Path, ignored: &Ignored) -> Result<Vec<String>, Error> {
-    // Without git, nothing is ignored by it.
-    let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
-    project_files_without(root, |path| by_git.contains(path) || ignored.contains(path))
 }
 
 /// Keeps the rules that failed last time, and adds their failed files to the scope.

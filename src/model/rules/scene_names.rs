@@ -4,17 +4,9 @@ use crate::core::path::extension;
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
 use crate::model::finding::LineFinding;
 use crate::model::rule::Source;
-use crate::model::rules::links::Links;
+use crate::model::rules::links::{EngineLibrary, Links, engine_library};
+use crate::model::rules::scenes::{Declaring, declaring};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The statements that give the logic a name it can write: a `prop` is not one, the engine refuses it.
-const DECLARING: &[&str] = &["fact", "hints", "model", "pages"];
-
-/// Those among them that make a list, with its `count` and its rows (`rows.0.label`).
-const LISTS: &[&str] = &["hints", "model"];
-
-/// The statements whose names own others that the engine makes (`now.hour`, `win.0.title`).
-const OWNING: &[&str] = &["service", "windows", "mount"];
 
 /// The facts that always exist (`ALWAYS`, `CAPTURES`, `locale` and `screens.count` in the engine).
 const ENGINE: &[&str] = &[
@@ -267,15 +259,15 @@ impl SceneNames {
                             file.names.push(name.to_owned());
                         }
                     }
-                    _ if DECLARING.contains(&head) => {
+                    _ if matches!(declaring(head), Some(Declaring::Written | Declaring::List)) => {
                         if let Some(name) = name_of(found.get(position + 1)) {
                             file.names.push(name.to_owned());
-                            if LISTS.contains(&head) {
+                            if declaring(head) == Some(Declaring::List) {
                                 scene.models.insert(name.to_owned());
                             }
                         }
                     }
-                    _ if OWNING.contains(&head) => {
+                    _ if declaring(head) == Some(Declaring::Owner) => {
                         if head == "mount" {
                             scene.note_mounts(&links, number, found.get(position + 1..).unwrap_or_default());
                         }
@@ -324,15 +316,15 @@ impl SceneNames {
         places.extend(self.unread.iter().map(|unread| (unread.path.clone(), (unread.file, unread.line))));
         places
             .into_iter()
-            .filter(|(path, _)| !path.starts_with("pleamar:"))
+            .filter(|(path, _)| engine_library(path).is_none())
             .map(|(path, (file, line))| (path.replace(HOLE, "$"), file, line))
             .collect()
     }
 
     /// An `import` or `include` (`head`) of `path`, at `place`, which leads to no file of the rule.
     fn note_unread(&mut self, place: (usize, usize), head: &str, path: &str, named: &str, surname: Option<&str>) {
-        if path == "ui" {
-            // The library the engine carries.
+        // Only the short name: what `pleamar:` brings is kept among the files not read.
+        if engine_library(path) == Some(EngineLibrary::Short) {
             self.engine_owned.extend(["ui", "Ui"].map(str::to_owned));
             self.engine_owned.extend(surname.map(str::to_owned));
             return;

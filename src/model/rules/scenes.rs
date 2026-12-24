@@ -317,6 +317,8 @@ pub(in crate::model) struct Scenes {
     pub imports: BTreeMap<usize, Vec<Import>>,
     /// The files that are libraries.
     pub libraries: BTreeSet<usize>,
+    /// The name of each file that is a library: its facts and properties live under it.
+    pub library_names: BTreeMap<usize, String>,
     pub roots: Vec<Root>,
     pub links: Vec<Link>,
     pub mounts: Vec<Mount>,
@@ -386,7 +388,7 @@ fn bracketed(list: &[Token]) -> &[Token] {
 }
 
 /// The statements of `all`, each with the mark that ends it: `{`, `}`, or nothing (`;`, a line).
-fn statements(all: &[Token]) -> Vec<(Vec<Token>, Option<&'static str>)> {
+pub(in crate::model) fn statements(all: &[Token]) -> Vec<(Vec<Token>, Option<&'static str>)> {
     let mut found = Vec::new();
     let mut current: Vec<Token> = Vec::new();
     let mut depth = 0_usize;
@@ -776,6 +778,9 @@ impl Reader<'_> {
                 self.in_library = true;
                 self.is_strict = name_of(statement.get(2)) == Some("strict");
                 self.scenes.libraries.insert(self.file);
+                if let Some(name) = name_of(statement.get(1)) {
+                    self.scenes.library_names.insert(self.file, name.to_owned());
+                }
             }
             "import" if !property => self.import(statement),
             "scene" | "part" if !property => {

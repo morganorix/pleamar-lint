@@ -1,15 +1,74 @@
 # The map of a project: `--structure`
 
 ```sh
-pleamar-lint --structure [ROOT]
+pleamar-lint --structure [ROOT] [--format json]
 ```
 
-It shows which pieces a project has, who calls them and which are generic. It is a description, not a check: it
-gives no advice, adds no rule, and writes nothing in the project. Exit code 0 when the map is shown, 2 for a wrong
-command line or a file that cannot be read.
+It tells whether the common values of a project (colours, durations, text sizes) have names, gives the first step
+to take when they do not, then shows which pieces the project has, who calls them and which are generic. It is not a
+check: it adds no rule and writes nothing in the project. Exit code 0 whatever the answers, 2 for a wrong command
+line or a file that cannot be read.
 
 It needs no `config.toml`. When there is one, `[project] ignore` is respected. `--structure` goes with no other
-action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format json|github`.
+action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
+
+The output is, in this order: the summary, the answers about the values, the first step or `nothing to propose`, one
+line saying that components, assembled pieces and pages will be judged later, then the map.
+
+## Tests, examples and prototypes
+
+A file is set aside when one of its folders is named `test`, `tests`, `example`, `examples`, `prototype` or
+`prototypes`, or when `prototype` is in its name, whatever the case. Its scenes are judged and shown after the
+others, labelled, and do not change the answers of the project. When a project has no other scene, they are its main
+scenes.
+
+## Common values
+
+A **common value** is a colour, a duration or a text size written three times or more in the files one scene reaches,
+outside `let` and `spring`. Two ways of writing one colour (`#FFF`, `#ffffff`) are one value; two opacities are two.
+A text size is the `size:` of a `text` or an `input`.
+
+**Never counted** (they are no choice of design): `0ms` (no time), a fully transparent colour, a text size of 0.
+
+A value is proposed only where the language takes a name, tried with `pleamar --check`: a colour in `color`,
+`colors`, `fill`, `border`, `shadow`, `gradient`, `selection`, `outline`, `glow`, `caret`, a component call or a
+parameter default; a text size; a duration **in a calculation** (`t > 200ms`, `min(1, t / 200ms)`). After `~`,
+`after`, `for`, `every`, `hold`, `wait`, `keep` or in a range, the language takes only a written duration: those
+repeated are told in one line, with their counts and no places, and change no answer.
+
+A file whose first ten lines hold a comment saying `generated` or `do not edit` is never edited: its values are not
+proposed. The names it declares exist.
+
+## Answers
+
+| Answer | When |
+|---|---|
+| not needed | nothing repeated and nothing named |
+| present | named, nothing repeated |
+| bypassed | names of that sort exist and code repeats values all the same: complete, create nothing for them |
+| absent | values are repeated and nothing names any |
+| to check | an import is not found (where the answer would be absent or not needed), or generated files hide a repetition |
+
+Each sort has its answer, for each scene and for the project (its main scenes). The answer of the project is the
+gravest, in the order of the table (`to check` is the gravest).
+
+## The first step
+
+Given when the answer of the project is `bypassed` or `absent`, for the sorts that are: at most ten values, the most
+repeated first, with every `file:line` and the name they have or a proposed one (`tint_ff0000`, `text_size_14`,
+`duration_600ms`), the files to create or complete and who imports them, the gestures in order, the rules of the
+language that matter, the questions of meaning each with its default answer, and the checks. A value stays in its
+scene when that scene alone reads it; a library is created or completed when two scenes or a shared component read
+it, with the library that already names such values first, else `theme.plm`. The references given (ISO/IEC
+5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter nor a project that follows it
+is certified or conform.
+
+## JSON
+
+`--structure --format json` writes one object on one line: `format_version` (1; raised when a field is removed,
+renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and common values with their places),
+`scenes`, `unnameable`, `instruction` (`null` when there is nothing to propose), `units`, `doubts`, and `text`: every
+line of the text output, without its indentation.
 
 ## What the map says
 

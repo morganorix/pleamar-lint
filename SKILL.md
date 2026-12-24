@@ -23,8 +23,17 @@ Unchanged project: under a second. A changed `.plm` takes a few more when `luau-
 
 ## Map
 
-`--structure [ROOT]` shows the pieces of a project and who calls them, generic first; it checks and writes nothing.
-Details: `docs/structure.md`.
+`--structure [ROOT]` answers whether the common values of a project have names, gives the first step to take, then
+shows its pieces and who calls them; it checks and writes nothing. `--format json` for a program. Details:
+`docs/structure.md`.
+
+To follow the step it gives:
+
+- ask before changing a project that nobody asked you to change;
+- do the gestures in the order given, one step only, then run its checks;
+- where it asks a question, take the default unless you know better, and say which you chose;
+- never edit a file marked as generated; if the step cannot be followed as written, say so instead of adapting it
+  silently.
 
 ## Fix
 

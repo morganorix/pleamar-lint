@@ -10,8 +10,12 @@ All notable changes to this project are written here. The format follows
 
 - `--structure`: the map of a project, its components, parts and scene roots, who calls them and which are generic
   (docs/structure.md).
+- `--structure` tells whether the common values of a project (colours, durations, text sizes) have names, for each
+  scene and for the project, and gives the first step to take; `--format json` gives the same.
 
 ### Fixed
+
+- In the map, a state declared by another library that the scene imports counts as state used by a component.
 
 - The line after an event of the logic (`event NAME ->`) is read on its own: it was taken as its continuation.
 

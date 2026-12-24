@@ -5,7 +5,7 @@ green, one line per finding otherwise. The exit codes are the same in the three 
 2 error.
 
 A usage or configuration error is always one line on the error output, with exit code 2, whatever the format.
-`json` and `github` only go with a check: they are refused with `--init`, `--rename`, `--same-*`, `--scope`,
+`json` and `github` only go with a check (`json` also with `--structure`, see [structure.md](structure.md)): they are refused with `--init`, `--rename`, `--same-*`, `--scope`,
 `--plan` and `--write-baseline`. See `pleamar-lint --help` for every option.
 
 ## json

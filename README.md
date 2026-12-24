@@ -54,7 +54,8 @@ Rules written for your project in Rust still need Rust.
 - Luau that does nothing or is most likely wrong: `a = a`, empty blocks, `x / 0`, and on request unused
   parameters ([docs/rules.md](docs/rules.md)).
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
-- The map of a project, its pieces and who calls them: `--structure` ([docs/structure.md](docs/structure.md)).
+- The map of a project, its pieces and who calls them, and whether its common values (colours, durations, text
+  sizes) have names, with the first step to take: `--structure` ([docs/structure.md](docs/structure.md)).
 - Correction of what can be proven (end spaces, useless exceptions, statements sharing a line): `--fix [--dry-run]`
   ([docs/fix.md](docs/fix.md)).
 - Renaming from a map, all or nothing: `--rename MAP [--dry-run]` ([docs/rename.md](docs/rename.md)).

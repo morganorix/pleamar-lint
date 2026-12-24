@@ -225,7 +225,6 @@ fn it_goes_with_no_other_action_and_fails_on_a_missing_folder() {
         &["--plan"],
         &["--init"],
         &["--dry-run"],
-        &["--format", "json"],
         &["--format", "github"],
     ] {
         let mut arguments = vec!["--structure"];
@@ -325,17 +324,43 @@ fn the_summary_comes_first_and_counts_the_engine_names_apart() {
         ],
     );
     let map = project.map();
-    let head: Vec<&str> = map.lines().take(3).collect();
+    let head: Vec<&str> = map.lines().take(2).collect();
     assert_eq!(
         head,
         [
             "summary: 1 scenes, 2 components, 0 parts (0 generic, 0 shared, 0 of one caller, 2 never called)",
             "summary: 1 unresolved calls and missing files, 1 names that may be of the engine's library",
-            "scene App (app.plm:3)",
         ],
         "{map}"
     );
+    // The answers about the values and their first step come between the summary and the map.
+    let mut after =
+        map.lines().skip_while(|line| *line != "components, assembled pieces and pages will be judged later");
+    assert_eq!(after.nth(1), Some("scene App (app.plm:3)"), "{map}");
     assert!(map.contains("names that may be of the engine's library: 1\n  app.plm:4: `Switch`"), "{map}");
     assert!(line_of(&map, "Alone").ends_with("never called, no scene reaches its file"), "{map}");
     assert!(line_of(&map, "Card").ends_with("never called, in a library no scene reaches"), "{map}");
+}
+
+#[test]
+fn state_of_another_library_of_the_scene_is_a_use() {
+    let project = Project::new(
+        "library-state",
+        &[
+            ("app.plm", "import \"clock.plm\"\nimport \"kit.plm\"\nscene App {\n  One()\n  Two()\n}\n"),
+            (
+                "clock.plm",
+                "library Clock {\n  fact seconds = 0\n  component Face() { box { size: seconds, 1 } }\n  component Left() { Face() }\n  component Right() { Face() }\n}\n",
+            ),
+            (
+                "kit.plm",
+                "library Kit {\n  component Reads() { box { size: Clock.seconds, 1 } }\n  component One() {\n    Reads()\n    Left()\n  }\n  component Two() {\n    Reads()\n    Right()\n  }\n}\n",
+            ),
+        ],
+    );
+    let map = project.map();
+    assert!(group_of(&map, "Reads").starts_with("shared"), "{map}");
+    assert!(line_of(&map, "Reads").contains("Clock.seconds"), "{map}");
+    // The state of its own library never counts.
+    assert!(group_of(&map, "Face").starts_with("generic"), "{map}");
 }

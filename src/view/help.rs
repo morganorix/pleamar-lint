@@ -16,7 +16,7 @@ Options:
   --write-baseline         note the faults already there, from the whole project
   --plan                   write the plan of the rules in report mode
   --init                   write a starting configuration
-  --structure              show how the project is built: its pieces and who calls them
+  --structure              show how the project is built, and the first step for its common values
   --rename MAP             replace whole names as MAP says
   --fix [FILE...]          correct what can be proven (trailing spaces, useless exceptions,
                            statements sharing a line), then check

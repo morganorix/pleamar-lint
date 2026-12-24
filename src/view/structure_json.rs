@@ -1,0 +1,171 @@
+//! `--structure --format json`: the report of the text as one object on one line
+//! (`docs/structure.md`). `text` holds every line of the text; the other fields hold its data.
+
+use crate::core::quote::quoted;
+use crate::model::instruction::{Entry, Instruction, Target};
+use crate::model::structure::{Construction, DoubtKind, UnitKind};
+use crate::model::values::{Judgement, Place, SortReport, Value};
+use crate::view::structure::{said, structure_lines};
+
+/// Version of the object: changed when a field is removed, renamed or changes meaning.
+const FORMAT_VERSION: u32 = 1;
+
+fn list(items: impl IntoIterator<Item = String>) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+}
+
+fn strings<'text>(items: impl IntoIterator<Item = &'text String>) -> String {
+    list(items.into_iter().map(|item| quoted(item)))
+}
+
+fn optional(text: Option<&str>) -> String {
+    text.map_or_else(|| "null".to_owned(), quoted)
+}
+
+fn place(place: &Place) -> String {
+    format!(
+        "{{\"path\":{},\"line\":{},\"written\":{},\"role\":{},\"component\":{}}}",
+        quoted(&place.path),
+        place.line,
+        quoted(&place.written),
+        quoted(&place.role),
+        optional(place.component.as_deref()),
+    )
+}
+
+fn value(value: &Value) -> String {
+    let named = value.named.as_ref().map_or_else(
+        || "null".to_owned(),
+        |named| {
+            format!("{{\"name\":{},\"path\":{},\"line\":{}}}", quoted(&named.name), quoted(&named.path), named.line)
+        },
+    );
+    format!(
+        "{{\"sort\":{},\"value\":{},\"named\":{named},\"places\":{}}}",
+        quoted(value.sort.name()),
+        quoted(&value.text),
+        list(value.places.iter().map(place)),
+    )
+}
+
+fn sort(report: &SortReport) -> String {
+    format!(
+        "{{\"sort\":{},\"answer\":{},\"names\":{},\"common\":{}}}",
+        quoted(report.sort.name()),
+        quoted(report.answer.name()),
+        strings(&report.names),
+        list(report.common.iter().map(value)),
+    )
+}
+
+fn scenes(judgement: &Judgement) -> String {
+    list(judgement.scenes.iter().map(|scene| {
+        format!(
+            "{{\"name\":{},\"path\":{},\"aside\":{},\"sorts\":{},\"not_found\":{},\"generated\":{}}}",
+            quoted(&scene.name),
+            quoted(&scene.path),
+            scene.aside,
+            list(scene.sorts.iter().map(sort)),
+            strings(&scene.missing),
+            strings(&scene.generated),
+        )
+    }))
+}
+
+fn entry(entry: &Entry) -> String {
+    format!(
+        "{{\"name\":{},\"destination\":{},\"declared\":{},\"moved_from\":{},\"value\":{}}}",
+        quoted(&entry.name),
+        quoted(&entry.destination),
+        entry.is_declared,
+        optional(entry.moved_from.as_deref()),
+        value(&entry.value),
+    )
+}
+
+fn target(target: &Target) -> String {
+    let importers = target
+        .importers
+        .iter()
+        .map(|(file, path)| format!("{{\"file\":{},\"import\":{}}}", quoted(file), quoted(path)));
+    format!(
+        "{{\"path\":{},\"new\":{},\"library\":{},\"importers\":{}}}",
+        quoted(&target.path),
+        target.is_new,
+        target.is_library,
+        list(importers),
+    )
+}
+
+fn instruction(step: Option<&Instruction>) -> String {
+    step.map_or_else(
+        || "null".to_owned(),
+        |step| {
+            format!(
+                "{{\"sorts\":{},\"files\":{},\"values\":{},\"more\":{},\"check\":{}}}",
+                list(step.sorts.iter().map(|sort| quoted(sort.name()))),
+                list(step.targets.iter().map(target)),
+                list(step.entries.iter().map(entry)),
+                step.more,
+                strings(&step.scenes),
+            )
+        },
+    )
+}
+
+fn units(map: &Construction) -> String {
+    let repeated = map.repeated_names();
+    list(map.units.iter().map(|unit| {
+        let kind = match unit.kind {
+            UnitKind::Component(_) => "component",
+            UnitKind::Part { .. } => "part",
+            UnitKind::Scene => "scene",
+        };
+        format!(
+            "{{\"name\":{},\"path\":{},\"line\":{},\"kind\":{},\"said\":{}}}",
+            quoted(&unit.name),
+            quoted(&unit.path),
+            unit.line,
+            quoted(kind),
+            quoted(&said(map, &repeated, unit)),
+        )
+    }))
+}
+
+fn doubts(map: &Construction) -> String {
+    list(map.doubts.iter().map(|doubt| {
+        let kind = match doubt.kind {
+            DoubtKind::Unresolved => "unresolved",
+            DoubtKind::OfTheEngine => "of the engine",
+        };
+        format!(
+            "{{\"path\":{},\"line\":{},\"kind\":{},\"message\":{}}}",
+            quoted(&doubt.path),
+            doubt.line,
+            quoted(kind),
+            quoted(&doubt.message),
+        )
+    }))
+}
+
+/// The object, on one line.
+#[must_use]
+pub fn structure_json(map: &Construction, judgement: &Judgement, step: Option<&Instruction>) -> String {
+    let unnameable =
+        judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
+    let lines = structure_lines(map, judgement, step);
+    let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
+    format!(
+        "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
+         \"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{}}}",
+        quoted(env!("CARGO_PKG_VERSION")),
+        quoted(judgement.answer.name()),
+        list(judgement.sorts.iter().map(sort)),
+        scenes(judgement),
+        list(unnameable),
+        instruction(step),
+        units(map),
+        doubts(map),
+        strings(&trimmed),
+    )
+}

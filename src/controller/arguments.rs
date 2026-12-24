@@ -190,7 +190,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     }
     let (root, files) = root_and_files(positionals, fix)?;
     let checking = reach == Reach::All || list_only || fix || write_baseline || plan || dry_run;
-    structure_alone(&actions, checking || format != Format::Text)?;
+    structure_alone(&actions, checking || format == Format::Github)?;
     if fix && (write_baseline || plan || list_only || !actions.is_empty()) {
         return Err(Error::Usage(
             "`--fix` excludes `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options"
@@ -200,7 +200,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     if fix && dry_run && format != Format::Text {
         return Err(Error::Usage("`--fix --dry-run` shows a diff: it excludes `--format`".to_owned()));
     }
-    if format != Format::Text && (list_only || write_baseline || plan || !actions.is_empty()) {
+    // `--structure` has its JSON too.
+    let has_action = actions.iter().any(|action| !matches!(action, Action::Structure) || format != Format::Json);
+    if format != Format::Text && (list_only || write_baseline || plan || has_action) {
         return Err(Error::Usage(
             "`--format json` and `--format github` only go with a check, not with `--init`, `--rename`, `--same-*`, `--scope`, `--plan` or `--write-baseline`"
                 .to_owned(),
@@ -254,7 +256,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
 fn structure_alone(actions: &[Action], others: bool) -> Result<(), Error> {
     if actions.contains(&Action::Structure) && (actions.len() > 1 || others) {
         return Err(Error::Usage(
-            "`--structure` goes alone: not with another action, `--all`, `--scope`, `--fix`, `--plan`, `--dry-run`, `--write-baseline` or `--format json|github`"
+            "`--structure` goes alone: not with another action, `--all`, `--scope`, `--fix`, `--plan`, `--dry-run`, `--write-baseline` or `--format github`"
                 .to_owned(),
         ));
     }

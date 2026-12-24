@@ -76,6 +76,20 @@ pub struct Unit {
     pub kind: UnitKind,
 }
 
+/// The words that set a file aside: a folder of that name, or `prototype` in the name of a file,
+/// whatever the case. Scenes there are judged, and told after the others.
+const ASIDE_FOLDERS: [&str; 6] = ["test", "tests", "example", "examples", "prototype", "prototypes"];
+const ASIDE_FILE_WORD: &str = "prototype";
+
+/// Whether `path` is a test, an example or a prototype.
+#[must_use]
+pub fn is_aside(path: &str) -> bool {
+    let (folders, file) = path.rsplit_once('/').map_or(("", path), |(folders, file)| (folders, file));
+    let folders = folders.split('/').map(str::to_lowercase);
+    folders.into_iter().any(|folder| ASIDE_FOLDERS.contains(&folder.as_str()))
+        || file.to_lowercase().contains(ASIDE_FILE_WORD)
+}
+
 /// A scene and the units of the files it reaches (their numbers).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneMap {
@@ -83,6 +97,12 @@ pub struct SceneMap {
     pub scene: usize,
     /// The other units it reaches.
     pub reached: Vec<usize>,
+    /// The files it reaches, its own included, from the root of the project.
+    pub files: Vec<String>,
+    /// The paths it joins that are not among the files of the project, as `file:line: path`.
+    pub missing: Vec<String>,
+    /// A test, an example or a prototype, in a project that has other scenes.
+    pub aside: bool,
 }
 
 /// What kind of thing is not known.
@@ -107,6 +127,62 @@ pub struct Doubt {
     pub kind: DoubtKind,
 }
 
+/// How many scenes, components and parts a map has, and the components by role.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    /// Scenes.
+    pub scenes: usize,
+    /// Components.
+    pub components: usize,
+    /// Parts.
+    pub parts: usize,
+    /// Components with two callers or more and no state.
+    pub generic: usize,
+    /// Components with two callers or more and some state.
+    pub shared: usize,
+    /// Components with one caller.
+    pub own: usize,
+    /// Components without a caller.
+    pub never_called: usize,
+}
+
+impl Construction {
+    /// The counts of the map.
+    #[must_use]
+    pub fn totals(&self) -> Totals {
+        let mut totals = Totals { scenes: self.scenes.len(), ..Totals::default() };
+        for unit in &self.units {
+            match &unit.kind {
+                UnitKind::Component(role) => {
+                    totals.components += 1;
+                    match role {
+                        Role::Generic { .. } => totals.generic += 1,
+                        Role::Shared { .. } => totals.shared += 1,
+                        Role::Own { .. } => totals.own += 1,
+                        Role::NeverCalled(_) => totals.never_called += 1,
+                    }
+                }
+                UnitKind::Part { .. } => totals.parts += 1,
+                UnitKind::Scene => {}
+            }
+        }
+        totals
+    }
+
+    /// How many doubts there are of this kind.
+    #[must_use]
+    pub fn doubts_of(&self, kind: DoubtKind) -> usize {
+        self.doubts.iter().filter(|doubt| doubt.kind == kind).count()
+    }
+
+    /// The names that several units have.
+    #[must_use]
+    pub fn repeated_names(&self) -> BTreeSet<&str> {
+        let mut seen = BTreeSet::new();
+        self.units.iter().map(|unit| unit.name.as_str()).filter(|name| !seen.insert(*name)).collect()
+    }
+}
+
 /// The map of a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Construction {
@@ -118,6 +194,8 @@ pub struct Construction {
     pub unreached: Vec<usize>,
     /// What could not be resolved.
     pub doubts: Vec<Doubt>,
+    /// The files that a `mount` brings: they see only their own names, imports and parameters.
+    pub mounted: BTreeSet<String>,
 }
 
 /// The files a file reaches, by each way of joining.
@@ -391,9 +469,15 @@ impl<'files> Project<'files> {
         }
     }
 
-    /// The state of the scenes that the component `name` of `file` uses, among the names it
-    /// `mentions`.
-    fn uses_of(&self, name: &str, file: usize, mentions: &[&str], state: &BTreeSet<&str>) -> Vec<String> {
+    /// The state of the other libraries that `context` joins, under the name of each library
+    /// (`Clock.seconds`): for a component of `file`, the state of its own library does not count.
+    fn library_state(&self, context: &Reach, file: usize) -> impl Iterator<Item = String> {
+        let others = self.scenes.state.iter().filter(move |(of, _)| *of != file && context.files.contains(of));
+        others.filter_map(|(of, name)| self.scenes.library_names.get(of).map(|library| format!("{library}.{name}")))
+    }
+
+    /// The state that the component `name` of `file` uses, among the names it `mentions`.
+    fn uses_of(&self, name: &str, file: usize, mentions: &[&str], state: &BTreeSet<String>) -> Vec<String> {
         let Some(declared) = self.scenes.components.get(name).and_then(|files| files.get(&file)) else {
             return Vec::new();
         };
@@ -414,7 +498,7 @@ impl<'files> Project<'files> {
         let uses: BTreeSet<&str> = mentions
             .iter()
             .filter(|used| !prefixes(used).any(is_own))
-            .filter_map(|used| prefixes(used).find(|one| state.contains(one)))
+            .filter_map(|used| prefixes(used).find(|one| state.contains(*one)))
             .collect();
         uses.into_iter().map(str::to_owned).collect()
     }
@@ -442,7 +526,12 @@ impl<'files> Project<'files> {
                 UnitKind::Part { .. } => UnitKind::Part { includers: callers },
                 UnitKind::Component(_) => {
                     let reaching = scenes.iter().zip(&states).filter(|(context, _)| context.files.contains(file));
-                    let state = reaching.flat_map(|(_, state)| state.iter().copied()).collect();
+                    let state = reaching
+                        .flat_map(|(context, state)| {
+                            let own = state.iter().map(|name| (*name).to_owned());
+                            own.chain(self.library_state(context, *file))
+                        })
+                        .collect();
                     let body = Body { component: Some(unit.name.clone()), file: *file };
                     let mentioned = mentions.get(&body).map_or(&[][..], Vec::as_slice);
                     let uses = self.uses_of(&unit.name, *file, mentioned, &state);
@@ -469,6 +558,58 @@ impl<'files> Project<'files> {
             unit.kind = kind;
         }
     }
+
+    /// The files that some `mount` brings.
+    fn mounted_files(&self) -> BTreeSet<String> {
+        let mounts = self.scenes.mounts.iter();
+        let found = mounts.flat_map(|mount| self.links.found(mount.from.file, &mount.path));
+        found.map(|file| self.path_of(file).to_owned()).collect()
+    }
+
+    /// The paths a scene joins that are not among the files of the project.
+    fn missing_from(&self, context: &Reach) -> Vec<String> {
+        let joined = self.scenes.links.iter().map(|link| (link.file, link.line, link.path.as_str()));
+        let mounted = self.scenes.mounts.iter().map(|mount| (mount.from.file, mount.line, mount.path.as_str()));
+        let missing: BTreeSet<String> = joined
+            .chain(mounted)
+            .filter(|(file, _, path)| {
+                context.files.contains(file)
+                    && engine_library(path).is_none()
+                    && self.links.found(*file, path).is_empty()
+            })
+            .map(|(file, line, path)| format!("{}:{line}: {path}", self.path_of(file)))
+            .collect();
+        missing.into_iter().collect()
+    }
+
+    /// The path of a file.
+    fn path_of(&self, file: usize) -> &str {
+        self.sources.get(file).map_or("", |source| source.path)
+    }
+
+    /// The map of each scene: the main ones first, the one that reaches the most first.
+    fn scene_maps(&self, roots: &[usize], contexts: &[&Reach]) -> Vec<SceneMap> {
+        let aside = |unit: usize| self.units.get(unit).is_some_and(|unit| is_aside(&unit.path));
+        let has_main = roots.iter().any(|&root| !aside(root));
+        let mut scenes: Vec<SceneMap> = roots
+            .iter()
+            .zip(contexts)
+            .map(|(&scene, context)| {
+                let reached = self.files.iter().enumerate();
+                let reached = reached.filter(|(unit, file)| *unit != scene && context.files.contains(file));
+                SceneMap {
+                    scene,
+                    reached: reached.map(|(unit, _)| unit).collect(),
+                    files: context.files.iter().map(|&file| self.path_of(file).to_owned()).collect(),
+                    missing: self.missing_from(context),
+                    aside: has_main && aside(scene),
+                }
+            })
+            .collect();
+        // Units are sorted by file: a stable sort keeps that order between scenes of one size.
+        scenes.sort_by_key(|scene| (scene.aside, std::cmp::Reverse(scene.reached.len())));
+        scenes
+    }
 }
 
 /// The map of the project whose scene files are `sources`; `libraries` are the folders that hold a
@@ -487,23 +628,15 @@ pub fn construction(sources: &[Source<'_>], libraries: &BTreeSet<String>) -> Con
     project.other_calls(&mut callers);
     project.give_roles(&starts, callers, libraries);
     let contexts: Vec<&Reach> = starts.iter().filter_map(|file| project.reach.get(*file)).collect();
-    let mut scenes: Vec<SceneMap> = roots
-        .iter()
-        .zip(&contexts)
-        .map(|(&scene, context)| {
-            let reached = project.files.iter().enumerate();
-            let reached = reached.filter(|(unit, file)| *unit != scene && context.files.contains(file));
-            SceneMap { scene, reached: reached.map(|(unit, _)| unit).collect() }
-        })
-        .collect();
-    // Units are sorted by file: a stable sort keeps that order between scenes of one size.
-    scenes.sort_by_key(|scene| std::cmp::Reverse(scene.reached.len()));
+    let scenes = project.scene_maps(&roots, &contexts);
     let unreached = (0..project.units.len())
         .filter(|unit| {
             project.files.get(*unit).is_some_and(|file| !contexts.iter().any(|context| context.files.contains(file)))
         })
         .collect();
-    Construction { units: project.units, scenes, unreached, doubts: project.doubts.into_iter().collect() }
+    let mounted = project.mounted_files();
+    let doubts = project.doubts.into_iter().collect();
+    Construction { units: project.units, scenes, unreached, doubts, mounted }
 }
 
 /// The dotted `name`, then what remains of it with one part less each time: `a.b.c`, `a.b`, `a`.

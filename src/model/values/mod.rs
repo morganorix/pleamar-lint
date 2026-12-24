@@ -1,0 +1,359 @@
+//! The common values of a project: the colours, durations and text sizes written three times or
+//! more in the files a scene reaches, and whether names for them exist. Nothing is read here.
+
+mod literals;
+
+pub use literals::Sort;
+
+use crate::model::rule::Source;
+use crate::model::structure::{Construction, SceneMap, UnitKind};
+use literals::{Key, Literal, Written, is_neutral, written_by};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How many times a value is written to be a common value.
+pub const COMMON: usize = 3;
+
+/// What is to be done for a sort of values. The order is that of gravity: the last one wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Answer {
+    /// Nothing repeated and nothing named.
+    #[default]
+    NotNeeded,
+    /// Named, nothing repeated.
+    Present,
+    /// Names exist and code repeats values all the same.
+    Bypassed,
+    /// Values are repeated and nothing names any.
+    Absent,
+    /// A missing or generated file may change the answer.
+    ToCheck,
+}
+
+impl Answer {
+    /// Its words in the output.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NotNeeded => "not needed",
+            Self::Present => "present",
+            Self::Bypassed => "bypassed",
+            Self::Absent => "absent",
+            Self::ToCheck => "to check",
+        }
+    }
+}
+
+/// A place that writes a value.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    /// The file, from the root of the project.
+    pub path: String,
+    /// Its line.
+    pub line: usize,
+    /// The value as written there.
+    pub written: String,
+    /// The property or call that holds it.
+    pub role: String,
+    /// The component it is in.
+    pub component: Option<String>,
+}
+
+/// A name that a `let` gives to a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    /// The name.
+    pub name: String,
+    /// The file that declares it.
+    pub path: String,
+    /// Its line.
+    pub line: usize,
+}
+
+/// A value written often enough to be common.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Value {
+    /// Its sort.
+    pub sort: Sort,
+    /// The value in one way of writing it.
+    pub text: String,
+    /// Where it is written.
+    pub places: Vec<Place>,
+    /// The name it already has.
+    pub named: Option<Name>,
+}
+
+/// The judgement of one sort of values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SortReport {
+    /// The sort.
+    pub sort: Sort,
+    /// What is to be done.
+    pub answer: Answer,
+    /// The common values, the most repeated first.
+    pub common: Vec<Value>,
+    /// The names of this sort that exist.
+    pub names: BTreeSet<String>,
+}
+
+impl SortReport {
+    /// How many places write the common values.
+    #[must_use]
+    pub fn places(&self) -> usize {
+        self.common.iter().map(|value| value.places.len()).sum()
+    }
+}
+
+/// The judgement of one scene.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneReport {
+    /// Its name.
+    pub name: String,
+    /// Its file.
+    pub path: String,
+    /// A test, an example or a prototype.
+    pub aside: bool,
+    /// One report for each sort.
+    pub sorts: Vec<SortReport>,
+    /// What it joins and that is not there.
+    pub missing: Vec<String>,
+    /// The generated files whose values could make a value common.
+    pub generated: Vec<String>,
+}
+
+/// A duration repeated where the language takes no name: only told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unnameable {
+    /// The duration.
+    pub text: String,
+    /// How many times it is written.
+    pub count: usize,
+}
+
+/// The judgement of a project: that of its main scenes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Judgement {
+    /// Every scene, the main ones first.
+    pub scenes: Vec<SceneReport>,
+    /// One report for each sort, over the main scenes.
+    pub sorts: Vec<SortReport>,
+    /// The gravest answer of the sorts.
+    pub answer: Answer,
+    /// Durations that cannot be named, over the main scenes.
+    pub unnameable: Vec<Unnameable>,
+}
+
+/// What the files of a project write, under their paths.
+pub(in crate::model) struct Files<'files> {
+    pub by_path: BTreeMap<&'files str, Written>,
+}
+
+/// A value in one way of writing it.
+fn shown(sort: Sort, key: Key) -> String {
+    let decimals = |thousandths: Key| match thousandths % 1000 {
+        0 => (thousandths / 1000).to_string(),
+        rest => format!("{}.{}", thousandths / 1000, format!("{rest:03}").trim_end_matches('0')),
+    };
+    match sort {
+        Sort::Colour => {
+            let full = format!("#{key:08x}");
+            full.strip_suffix("ff").map_or_else(|| full.clone(), str::to_owned)
+        }
+        Sort::Duration => format!("{}ms", decimals(key)),
+        Sort::TextSize => decimals(key),
+    }
+}
+
+impl<'files> Files<'files> {
+    pub(in crate::model) fn new(sources: &'files [Source<'files>], map: &Construction) -> Self {
+        let components: BTreeSet<&str> = map
+            .units
+            .iter()
+            .filter(|unit| matches!(unit.kind, UnitKind::Component(_)))
+            .map(|unit| unit.name.as_str())
+            .collect();
+        let by_path = sources.iter().map(|source| (source.path, written_by(source.text, &components))).collect();
+        Self { by_path }
+    }
+
+    /// The files of `paths` with what they write.
+    fn of<'files_of>(
+        &'files_of self,
+        paths: &'files_of [String],
+    ) -> impl Iterator<Item = (&'files_of str, &'files_of Written)> {
+        paths.iter().filter_map(|path| self.by_path.get_key_value(path.as_str())).map(|(path, found)| (*path, found))
+    }
+
+    /// The name each value has in a scene. A `let` of the scene's own file wins over an imported one
+    /// of the same name.
+    fn names(&self, paths: &[String], scene: &str) -> BTreeMap<(Sort, Key), Name> {
+        let own = self.by_path.get(scene);
+        let read: BTreeSet<&str> =
+            self.of(paths).flat_map(|(_, found)| found.sizes_read.iter().map(String::as_str)).collect();
+        let mut names = BTreeMap::new();
+        for (path, found) in self.of(paths) {
+            for named in &found.named {
+                let is_size_name = named.sort != Sort::TextSize || read.contains(named.name.as_str());
+                let is_overridden = path != scene
+                    && own.is_some_and(|own| {
+                        own.declared.get(&named.name).is_some_and(|value| *value != Some((named.sort, named.key)))
+                    });
+                if is_size_name && !is_overridden {
+                    let name = Name { name: named.name.clone(), path: path.to_owned(), line: named.line };
+                    names.entry((named.sort, named.key)).or_insert(name);
+                }
+            }
+        }
+        names
+    }
+
+    /// The literals of the files of `paths`, by value; `generated` chooses the files.
+    fn literals<'of>(
+        &'of self,
+        paths: &'of [String],
+        generated: bool,
+        nameable: bool,
+    ) -> BTreeMap<(Sort, Key), Vec<(&'of str, &'of Literal)>> {
+        let mut found: BTreeMap<(Sort, Key), Vec<(&str, &Literal)>> = BTreeMap::new();
+        for (path, written) in self.of(paths).filter(|(_, written)| written.is_generated == generated) {
+            let wanted = written
+                .literals
+                .iter()
+                .filter(|literal| literal.nameable == nameable && !is_neutral(literal.sort, literal.key));
+            for literal in wanted {
+                found.entry((literal.sort, literal.key)).or_default().push((path, literal));
+            }
+        }
+        found
+    }
+
+    /// The judgement of one scene.
+    fn scene(&self, scene: &SceneMap, name: &str, path: &str) -> SceneReport {
+        let names = self.names(&scene.files, path);
+        let written = self.literals(&scene.files, false, true);
+        let generated = self.literals(&scene.files, true, true);
+        let mut involved = BTreeSet::new();
+        let mut hidden = BTreeSet::new();
+        for (value, places) in &generated {
+            let others = written.get(value).map_or(0, Vec::len);
+            if others < COMMON && others + places.len() >= COMMON {
+                hidden.insert(value.0);
+                involved.extend(places.iter().map(|(path, _)| (*path).to_owned()));
+            }
+        }
+        let sorts = Sort::ALL
+            .into_iter()
+            .map(|sort| {
+                let mut common: Vec<Value> = written
+                    .iter()
+                    .filter(|((of, _), places)| *of == sort && places.len() >= COMMON)
+                    .map(|(&(_, key), places)| value(sort, key, places, names.get(&(sort, key))))
+                    .collect();
+                sort_values(&mut common);
+                let of_sort = names.iter().filter(|((of, _), _)| *of == sort);
+                let declared: BTreeSet<String> = of_sort.map(|(_, name)| name.name.clone()).collect();
+                let mut answer = match (common.is_empty(), declared.is_empty()) {
+                    (false, false) => Answer::Bypassed,
+                    (false, true) => Answer::Absent,
+                    (true, false) => Answer::Present,
+                    (true, true) => Answer::NotNeeded,
+                };
+                // What is missing may hold names; what is generated may hold repetitions.
+                let is_open = !scene.missing.is_empty() && matches!(answer, Answer::Absent | Answer::NotNeeded);
+                if is_open || (hidden.contains(&sort) && answer != Answer::Bypassed) {
+                    answer = Answer::ToCheck;
+                }
+                SortReport { sort, answer, common, names: declared }
+            })
+            .collect();
+        SceneReport {
+            name: name.to_owned(),
+            path: path.to_owned(),
+            aside: scene.aside,
+            sorts,
+            missing: scene.missing.clone(),
+            generated: involved.into_iter().collect(),
+        }
+    }
+
+    /// The durations written three times or more where no name can stand for them.
+    fn unnameable(&self, paths: &[String]) -> Vec<Unnameable> {
+        let written = self.literals(paths, false, false);
+        let mut found: Vec<Unnameable> = written
+            .iter()
+            .filter(|((sort, _), places)| *sort == Sort::Duration && places.len() >= COMMON)
+            .map(|(&(sort, key), places)| Unnameable { text: shown(sort, key), count: places.len() })
+            .collect();
+        found.sort_by(|first, second| second.count.cmp(&first.count).then_with(|| first.text.cmp(&second.text)));
+        found
+    }
+}
+
+/// The value written at `places`.
+fn value(sort: Sort, key: Key, places: &[(&str, &Literal)], named: Option<&Name>) -> Value {
+    let mut places: Vec<Place> = places
+        .iter()
+        .map(|(path, literal)| Place {
+            path: (*path).to_owned(),
+            line: literal.line,
+            written: literal.written.clone(),
+            role: literal.role.clone(),
+            component: literal.component.clone(),
+        })
+        .collect();
+    places.sort();
+    Value { sort, text: shown(sort, key), places, named: named.cloned() }
+}
+
+/// The most repeated first.
+fn sort_values(values: &mut [Value]) {
+    values.sort_by(|first, second| {
+        second
+            .places
+            .len()
+            .cmp(&first.places.len())
+            .then_with(|| (first.sort, &first.text).cmp(&(second.sort, &second.text)))
+    });
+}
+
+/// The report of `sort` over several scenes: the gravest answer, the values of all, each place once.
+fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
+    let reports = || scenes.iter().flat_map(|scene| scene.sorts.iter().filter(|report| report.sort == sort));
+    let mut values: BTreeMap<&str, Value> = BTreeMap::new();
+    for value in reports().flat_map(|report| &report.common) {
+        let merged = values.entry(&value.text).or_insert_with(|| Value { places: Vec::new(), ..value.clone() });
+        // Two scenes that reach a file find the same places in it: they are told once.
+        let known: BTreeSet<String> = merged.places.iter().map(|place| place.path.clone()).collect();
+        merged.places.extend(value.places.iter().filter(|place| !known.contains(&place.path)).cloned());
+        merged.places.sort();
+        merged.named = merged.named.take().or_else(|| value.named.clone());
+    }
+    let mut common: Vec<Value> = values.into_values().collect();
+    sort_values(&mut common);
+    SortReport {
+        sort,
+        answer: gravest(reports().map(|report| report.answer)),
+        names: reports().flat_map(|report| report.names.iter().cloned()).collect(),
+        common,
+    }
+}
+
+/// The most serious of the answers.
+fn gravest(answers: impl Iterator<Item = Answer>) -> Answer {
+    answers.fold(Answer::default(), |worst, next| if next > worst { next } else { worst })
+}
+
+/// The judgement of the project whose map is `map` and whose files write `files`.
+pub(in crate::model) fn judgement(files: &Files<'_>, map: &Construction) -> Judgement {
+    let scenes: Vec<SceneReport> = map
+        .scenes
+        .iter()
+        .filter_map(|scene| map.units.get(scene.scene).map(|unit| files.scene(scene, &unit.name, &unit.path)))
+        .collect();
+    let main: Vec<&SceneReport> = scenes.iter().filter(|scene| !scene.aside).collect();
+    let sorts: Vec<SortReport> = Sort::ALL.into_iter().map(|sort| merged(sort, &main)).collect();
+    let answer = gravest(sorts.iter().map(|report| report.answer));
+    let paths: BTreeSet<String> =
+        map.scenes.iter().filter(|scene| !scene.aside).flat_map(|scene| scene.files.iter().cloned()).collect();
+    let unnameable = files.unnameable(&paths.into_iter().collect::<Vec<_>>());
+    Judgement { scenes, sorts, answer, unnameable }
+}

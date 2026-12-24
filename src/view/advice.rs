@@ -2,7 +2,7 @@
 //! so that a person or a program without any other context can follow it.
 
 use crate::model::instruction::{Entry, Instruction, Target};
-use crate::model::values::{Judgement, Local, Place, SceneReport, Sort, SortReport};
+use crate::model::values::{Answer, Judgement, Local, Place, SceneReport, Sort, SortReport};
 use std::collections::BTreeMap;
 
 /// The words for a test, an example or a prototype.
@@ -60,11 +60,18 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
     }
 }
 
-/// A main scene that is left out of the answers, with what it lacks.
+/// A main scene that is left out of some answers, with what it lacks.
 fn unchecked_line(scene: &SceneReport) -> String {
     let mut lacks: Vec<String> = scene.missing.iter().map(|missing| format!("not found {missing}")).collect();
     lacks.extend(scene.generated.iter().map(|path| format!("generated {path}")));
-    format!("to check, not judged: scene {} ({}): {}", scene.name, scene.path, lacks.join(", "))
+    let open: Vec<&str> =
+        scene.sorts.iter().filter(|report| report.answer == Answer::ToCheck).map(|report| report.sort.name()).collect();
+    let (name, path, lacks) = (&scene.name, &scene.path, lacks.join(", "));
+    if open.len() == scene.sorts.len() {
+        format!("to check, not judged: scene {name} ({path}): {lacks}")
+    } else {
+        format!("to check for {}: scene {name} ({path}), its other sorts are judged: {lacks}", open.join(" and "))
+    }
 }
 
 fn kind(local: &Local) -> &'static str {
@@ -284,7 +291,11 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     let mut lines = vec![
         title,
         "before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator".to_owned(),
-        "goal: each repeated value has one name in one place, so that it changes in one place".to_owned(),
+        if step.entries.is_empty() {
+            "goal: no local `let` or `spring` repeats a common name that it already sees".to_owned()
+        } else {
+            "goal: each repeated value has one name in one place, so that it changes in one place".to_owned()
+        },
         "reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified".to_owned(),
     ];
     if !step.entries.is_empty() {
@@ -306,8 +317,8 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     lines.push("- the images taken after are those taken before".to_owned());
     lines.push("- pleamar-lint --structure".to_owned());
     lines.push("- the checks that the project documents (this linter does not know them)".to_owned());
-    lines
-        .push("done when the checks pass, the images are unchanged and the values above are no longer told".to_owned());
+    let told = if step.entries.is_empty() { "duplicates" } else { "values" };
+    lines.push(format!("done when the checks pass, the images are unchanged and the {told} above are no longer told"));
     lines
 }
 
@@ -320,7 +331,7 @@ pub fn advice_lines(judgement: &Judgement, step: Option<&Instruction>) -> Vec<St
         lines.extend(step_lines(step));
     } else {
         lines.push("nothing to propose".to_owned());
-        if judgement.sorts.iter().any(|report| report.answer.name() == "to check") {
+        if judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
             lines.push("  to check first: give the files that are not found, or read what generates the generated ones, then run again".to_owned());
         }
     }

@@ -48,8 +48,26 @@ impl<'files> Links<'files> {
         Self { files, numbers: files.iter().enumerate().map(|(number, source)| (source.path, number)).collect() }
     }
 
-    /// `start` and the files reached from it by the paths that `paths` gives for each file; a circle
-    /// is walked once.
+    /// `start` and the files reached from it by the paths that `paths` gives for each file, the
+    /// nearest first; a circle is walked once. The only walk of the imports.
+    pub(in crate::model) fn walk<'paths, Paths>(&self, start: usize, paths: impl Fn(usize) -> Paths) -> Vec<usize>
+    where
+        Paths: IntoIterator<Item = &'paths str>,
+    {
+        let mut reached = vec![start];
+        let mut next = 0;
+        while let Some(&file) = reached.get(next) {
+            next += 1;
+            for found in paths(file).into_iter().flat_map(|path| self.found(file, path)) {
+                if !reached.contains(&found) {
+                    reached.push(found);
+                }
+            }
+        }
+        reached
+    }
+
+    /// The files of `walk`, without their order.
     pub(in crate::model) fn closure<'paths, Paths>(
         &self,
         start: usize,
@@ -58,14 +76,12 @@ impl<'files> Links<'files> {
     where
         Paths: IntoIterator<Item = &'paths str>,
     {
-        let mut reached = BTreeSet::new();
-        let mut waiting = vec![start];
-        while let Some(file) = waiting.pop() {
-            if reached.insert(file) {
-                waiting.extend(paths(file).into_iter().flat_map(|path| self.found(file, path)));
-            }
-        }
-        reached
+        self.walk(start, paths).into_iter().collect()
+    }
+
+    /// The number of the file `path`.
+    pub(in crate::model) fn number(&self, path: &str) -> Option<usize> {
+        self.numbers.get(path).copied()
     }
 
     /// How to name the file that `path`, written in the file `from`, means when it is not given to

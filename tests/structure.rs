@@ -364,3 +364,14 @@ fn state_of_another_library_of_the_scene_is_a_use() {
     // The state of its own library never counts.
     assert!(group_of(&map, "Face").starts_with("generic"), "{map}");
 }
+
+#[test]
+fn state_of_a_library_the_component_imports_itself_is_no_use() {
+    let scene = "import \"w.plm\"\nimport \"clock.plm\"\nscene App {\n  One()\n  Two()\n}\n";
+    let library = "import \"mid.plm\"\nlibrary W {\n  component Subject() { box { size: Clock.seconds, 1 } }\n  component One() { Subject() }\n  component Two() { Subject() }\n}\n";
+    let mid = "import \"clock.plm\"\nlibrary Mid { }\n";
+    let clock = "library Clock {\n  fact seconds = 0\n}\n";
+    let files = [("app.plm", scene), ("w.plm", library), ("mid.plm", mid), ("clock.plm", clock)];
+    let map = Project::new("own-import-state", &files).map();
+    assert!(group_of(&map, "Subject").starts_with("generic"), "{map}");
+}

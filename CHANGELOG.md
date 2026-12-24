@@ -17,7 +17,8 @@ All notable changes to this project are written here. The format follows
 
 ### Fixed
 
-- In the map, a state declared by another library that the scene imports counts as state used by a component.
+- In the map, a state declared by another library that the scene imports, and that the component's file does not
+  import itself, counts as state used by a component.
 
 - The line after an event of the logic (`event NAME ->`) is read on its own: it was taken as its continuation.
 

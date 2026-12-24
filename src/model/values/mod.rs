@@ -3,6 +3,7 @@
 
 mod literals;
 mod overrides;
+mod visibility;
 
 pub use literals::Sort;
 pub use overrides::{Local, Shadows};
@@ -164,12 +165,13 @@ pub struct Judgement {
 /// What the files of a project write, under their paths.
 pub(in crate::model) struct Files<'files> {
     pub by_path: BTreeMap<&'files str, Written>,
-    /// The files each one imports without a surname.
-    pub imports: BTreeMap<&'files str, Vec<&'files str>>,
+    links: Links<'files>,
+    /// The files that a `mount` brings.
+    mounted: BTreeSet<String>,
 }
 
 /// A value in one way of writing it.
-fn shown(sort: Sort, key: Key) -> String {
+pub(in crate::model) fn shown(sort: Sort, key: Key) -> String {
     let decimals = |thousandths: Key| match thousandths % 1000 {
         0 => (thousandths / 1000).to_string(),
         rest => format!("{}.{}", thousandths / 1000, format!("{rest:03}").trim_end_matches('0')),
@@ -194,15 +196,7 @@ impl<'files> Files<'files> {
             .collect();
         let by_path: BTreeMap<&str, Written> =
             sources.iter().map(|source| (source.path, written_by(source.text, &components))).collect();
-        let links = Links::new(sources);
-        let imports = sources.iter().enumerate().map(|(number, source)| {
-            let written = by_path.get(source.path).into_iter().flat_map(|file| &file.imports);
-            let found = written.flat_map(|path| links.found(number, path));
-            let paths = found.filter_map(|file| sources.get(file).map(|source| source.path));
-            (source.path, paths.collect())
-        });
-        let imports = imports.collect();
-        Self { by_path, imports }
+        Self { by_path, links: Links::new(sources), mounted: map.mounted.clone() }
     }
 
     /// The files of `paths` with what they write.
@@ -215,10 +209,22 @@ impl<'files> Files<'files> {
 
     /// The name each value has in a scene: that of a library before any other.
     fn names(&self, paths: &[String], scene: &str) -> BTreeMap<(Sort, Key), Name> {
+        let mut names: BTreeMap<(Sort, Key), Name> = BTreeMap::new();
+        for (value, name) in self.every_name(paths, scene) {
+            let held = names.entry(value).or_insert_with(|| name.clone());
+            if name.in_library && !held.in_library {
+                *held = name;
+            }
+        }
+        names
+    }
+
+    /// Every name that the files of `paths` give to a value, in the scene of file `scene`.
+    pub(in crate::model) fn every_name(&self, paths: &[String], scene: &str) -> Vec<((Sort, Key), Name)> {
         let own = self.by_path.get(scene);
         let read: BTreeSet<&str> =
             self.of(paths).flat_map(|(_, found)| found.sizes_read.iter().map(String::as_str)).collect();
-        let mut names: BTreeMap<(Sort, Key), Name> = BTreeMap::new();
+        let mut names = Vec::new();
         for (path, found) in self.of(paths) {
             for named in &found.named {
                 if named.sort == Sort::TextSize && !read.contains(named.name.as_str()) {
@@ -235,10 +241,7 @@ impl<'files> Files<'files> {
                     in_library: found.is_library,
                     is_overridden,
                 };
-                let held = names.entry((named.sort, named.key)).or_insert_with(|| name.clone());
-                if name.in_library && !held.in_library {
-                    *held = name;
-                }
+                names.push(((named.sort, named.key), name));
             }
         }
         names
@@ -315,7 +318,7 @@ impl<'files> Files<'files> {
             sorts,
             missing: scene.missing.clone(),
             generated: involved.into_iter().collect(),
-            shadows: self.shadows(&scene.files, path),
+            shadows: self.shadows(&scene.files),
         }
     }
 
@@ -412,5 +415,18 @@ pub(in crate::model) fn judgement(files: &Files<'_>, map: &Construction) -> Judg
     let judged = main.iter().filter(|scene| scene.sorts.iter().any(|report| report.answer != Answer::ToCheck));
     let proposed = Shadows::merged(judged.map(|scene| &scene.shadows)).duplicates;
     shadows.duplicates.retain(|local| proposed.contains(local));
+    // A `let` is deleted only when every scene that reads its file sees the common name.
+    shadows.duplicates.retain(|local| {
+        let readers = map.scenes.iter().filter(|scene| scene.files.contains(&local.path));
+        let mut readers = readers.filter_map(|scene| map.units.get(scene.scene));
+        readers.all(|unit| {
+            let report = scenes.iter().find(|report| report.path == unit.path);
+            report.is_some_and(|report| {
+                let found = &report.shadows.duplicates;
+                found.iter().any(|other| other.path == local.path && other.line == local.line)
+            })
+        })
+    });
+    shadows.duplicates.dedup_by(|next, first| next.path == first.path && next.line == first.line);
     Judgement { scenes, sorts, answer, unnameable, shadows }
 }

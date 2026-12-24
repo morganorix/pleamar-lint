@@ -18,7 +18,7 @@ line saying that components, assembled pieces and pages will be judged later, th
 ## Tests, examples and prototypes
 
 A file is set aside when one of its folders is named `test`, `tests`, `example`, `examples`, `prototype` or
-`prototypes`, or when `prototype` is in its name, whatever the case. Its scenes are judged and shown after the
+`prototypes`, or ends with `-example`, `-examples`, `-test`, `-tests` or `-prototype`, or when `prototype` is in its name, whatever the case. Its scenes are judged and shown after the
 others, labelled, and do not change the answers of the project. When a project has no other scene, they are its main
 scenes.
 
@@ -36,22 +36,32 @@ parameter default; a text size; a duration **in a calculation** (`t > 200ms`, `m
 `after`, `for`, `every`, `hold`, `wait`, `keep` or in a range, the language takes only a written duration: those
 repeated are told in one line, with their counts and no places, and change no answer.
 
+## Which names a file sees
+
+One rule answers for the names, the duplicates and the destinations. An `import … as Name` gives other names and is
+not counted.
+
+- **A scene and its parts**: their own names, then what they import.
+- **A library**, `strict` or not: its own names and what it imports. What the step proposes never counts on the names
+  of the scene that uses it.
+- **A file brought by `mount`**: its own names and its imports (and its parameters), never those of the scene.
+
+The name proposed for a value is one that the file of each of its places sees, the file's own first; a library's name
+is preferred to a scene's. When no existing name is seen by all, the step gives the `import` that makes one visible.
+When that import would close a circle, the name moves to another destination instead.
+
 ## Names and local overrides
 
 A common value is a default that what uses it may replace, in its own file. A `let` or `spring` of a scene (its parts
-included) or of a component, with the name and the kind of one declared by a library visible from there, is:
+included) or of a component, with the name and the kind of one declared by a library that its file sees, is:
 
 - **a duplicate** when both are the same written value: the step asks to delete it (`file:line` of both), even if no
-  value is repeated three times;
+  value is repeated three times. In a file that several scenes read, only when every one of them sees the common name;
 - **an override** when the value differs: listed apart (`local overrides, kept`), never deleted, never counted as a
   repetition or as a name being ignored. Two computed values written alike are neither.
 
-Visible from a component are its library and what that imports, plus what the scene imports when the library is not
-`strict`. An `import … as Name` gives other names and is not counted. A parameter whose default is the common value
-(`component Tile(ink: color = INK)`) is neither a duplicate nor an override.
-
-A value written in a library only takes a name of a library: that one or one it imports. A library's name is preferred
-to a scene's.
+A parameter whose default is the common value (`component Tile(ink: color = INK)`) is neither a duplicate nor an
+override.
 
 A file whose first ten lines hold a comment saying `generated` or `do not edit` is never edited: its values are not
 proposed. The names it declares exist.
@@ -68,7 +78,8 @@ proposed. The names it declares exist.
 
 Each sort has its answer, for each scene and for the project (its main scenes). A scene `to check` for a sort is left
 out of the project's answer for that sort, and told apart with what it lacks; a sort is `to check` for the project only
-when no main scene can judge it. The answer of the project is the gravest of the sorts, in the order of the table,
+when no main scene can judge it. A scene `to check` for some sorts only is told so, with those sorts: its other sorts
+are judged. The answer of the project is the gravest of the sorts, in the order of the table,
 `to check` only when all three are.
 
 ## The first step
@@ -79,12 +90,15 @@ provisional one, the files to create or complete and who imports them, the gestu
 language that matter, the questions of meaning each with its default answer, and the checks.
 
 - **Destination.** A value stays in its scene when that scene alone reads it, and in its library when only one library
-  writes it. A library is created or completed when two scenes, a shared component or several files read it: the one
-  that already names such values first, else `theme.plm`, created beside the library of another sort when there is one.
+  writes it. A library is created or completed when two scenes, a shared component or several files read it: one that
+  already names such values, first one that the reading scenes already import, then the one that names the most; else
+  `theme.plm`, created beside the library of another sort when there is one.
 - **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
-  the scene reads go there too.
+  the scene reads go there too. This is decided over all the values, before the list is cut to ten.
 - **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.
   The step asks to name each after the role its places share, in the form of the project's names (three are cited).
+- **Duplicates alone.** When no value is to be named, the goal, the steps and the end criterion speak of the
+  duplicates.
 - **Scenes to check.** A file of the step that such a scene reads too is said so.
 
 The references given (ISO/IEC 5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter
@@ -127,7 +141,8 @@ and it has `duplicates`, `known_names` and `unchecked`, the files that a scene t
 that changes: `fact`, `prop`, `pose`, `model`, `text`, `image`, `event`, `measure`, `hints`, `pages`, `gesture`, a
 zone, `windows`, a `service` (its name after `as`, else the name of the service: `bluetooth.on`,
 `audio.level.level`), a `mount` with `as`, and a `let` that reads one of these. A constant `let`, a name of the
-component's own library and a name that always exists are not state.
+component's own library and a name that always exists are not state. The state of another library that the scene joins
+(`Clock.seconds`) is state too, unless the component's file imports that library itself, directly or not.
 
 **Using it** is any of these, and one is enough for a component not to be generic:
 

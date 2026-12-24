@@ -327,9 +327,11 @@ fn a_library_keeps_its_own_name_before_that_of_the_scene() {
 #[test]
 fn a_place_in_a_library_takes_no_name_of_the_scene() {
     let kit = "library Kit {\n  component Card() {\n    box { color: #123456 }\n    box { color: #123456 }\n    box { color: #123456 }\n  }\n}\n";
-    let scene = "import \"kit.plm\"\nscene App {\n  Card()\n}\n";
+    let scene = "import \"kit.plm\"\nscene App {\n  let INK = #123456\n  Card()\n}\n";
     let project = Project::new("in-library", &[("app.plm", scene), ("kit.plm", kit)]);
     let map = project.map();
+    assert!(!step(&map).contains("use `INK`, declared in app.plm"), "{map}");
+    assert!(step(&map).contains("move `INK` from app.plm:3 to kit.plm"), "{map}");
     assert!(step(&map).contains("complete kit.plm"), "{map}");
     assert!(json_of(&project).contains("\"destination\":\"kit.plm\""));
 }
@@ -418,4 +420,124 @@ fn an_override_is_told_even_in_a_scene_to_check() {
     let scene = "import \"theme.plm\"\nimport \"gone.plm\"\nscene App {\n  let INK = max (1, 2)\n}\n";
     let map = Project::new("over-unchecked", &[("app.plm", scene), ("theme.plm", THEME)]).map();
     assert!(map.contains("`INK` at app.plm:4: max(1, 2) here"), "{map}");
+}
+
+/// A library that declares `names` and, when `boxes` is not zero, a component writing `#123456`.
+fn kit(name: &str, head: &str, names: &str, boxes: usize) -> String {
+    let inside = "    box { color: #123456 }\n".repeat(boxes);
+    format!("{head}library {name} {{\n{names}  component {name}Card() {{\n{inside}  }}\n}}\n")
+}
+
+const APP_AB: &str = "import \"a.plm\"\nimport \"b.plm\"\nscene App {\n  ACard()\n  BCard()\n}\n";
+
+#[test]
+fn the_name_of_the_file_of_the_place_comes_first() {
+    let first = kit("A", "", "  let A_INK = #123456\n", 0);
+    let second = kit("B", "", "  let B_INK = #123456\n", 3);
+    let map = Project::new("own-name", &[("app.plm", APP_AB), ("a.plm", &first), ("b.plm", &second)]).map();
+    assert!(step(&map).contains("use `B_INK`, declared in b.plm:2"), "{map}");
+    assert!(!step(&map).contains("b.plm adds"), "{map}");
+}
+
+#[test]
+fn a_name_no_place_sees_comes_with_its_import() {
+    let first = kit("A", "", "  let A_INK = #123456\n", 0);
+    let second = kit("B", "", "", 3);
+    let map = Project::new("import-name", &[("app.plm", APP_AB), ("a.plm", &first), ("b.plm", &second)]).map();
+    assert!(step(&map).contains("use `A_INK`, declared in a.plm:2"), "{map}");
+    assert!(step(&map).contains("b.plm adds `import \"a.plm\"`"), "{map}");
+}
+
+#[test]
+fn an_import_that_would_close_a_circle_is_not_proposed() {
+    let first = kit("A", "import \"b.plm\"\n", "  let A_INK = #123456\n", 0);
+    let second = kit("B", "", "", 3);
+    let map = Project::new("circle", &[("app.plm", APP_AB), ("a.plm", &first), ("b.plm", &second)]).map();
+    assert!(!step(&map).contains("b.plm adds `import \"a.plm\"`"), "{map}");
+    assert!(step(&map).contains("move `A_INK` from a.plm:3 to b.plm"), "{map}");
+}
+
+#[test]
+fn a_library_the_readers_import_comes_before_the_one_that_names_more() {
+    let big = "library Big {\n  let one = #000001\n  let two = #000002\n  let three = #000003\n}\n";
+    let small = "library Small {\n  let four = #000004\n}\n";
+    let scene = |name: &str, more: &str| {
+        boxes(3, "#445566").replace("App", name).replacen("scene", &format!("import \"small.plm\"\n{more}scene"), 1)
+    };
+    let files = [
+        ("one.plm", scene("One", "import \"big.plm\"\n")),
+        ("two.plm", scene("Two", "")),
+        ("big.plm", big.to_owned()),
+        ("small.plm", small.to_owned()),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, content)| (*path, content.as_str())).collect();
+    let map = Project::new("imported-first", &files).map();
+    assert!(step(&map).contains("in small.plm"), "{map}");
+}
+
+#[test]
+fn a_folder_named_after_an_example_is_aside() {
+    for folder in ["theme-example", "theme-examples", "a-test", "a-tests", "a-prototype"] {
+        let path = format!("{folder}/other.plm");
+        let files = [("app.plm", boxes(1, "#111111")), (path.as_str(), boxes(3, "#222222"))];
+        let files: Vec<(&str, &str)> = files.iter().map(|(path, content)| (*path, content.as_str())).collect();
+        let map = Project::new(&format!("suffix-{folder}"), &files).map();
+        assert_eq!(answer(&map, "colour"), "not needed", "{map}");
+    }
+}
+
+#[test]
+fn a_mounted_file_sees_no_import_of_the_scene() {
+    let unit = "library Unit {\n  component Piece() {\n    let INK = #f5f7f5\n    box { color: INK }\n  }\n}\n";
+    let scene = themed("  mount \"unit.plm\" Piece()\n");
+    let map = Project::new("mounted-dup", &[("app.plm", &scene), ("theme.plm", THEME), ("unit.plm", unit)]).map();
+    assert!(!map.contains("delete the local"), "{map}");
+}
+
+#[test]
+fn a_part_of_two_scenes_loses_a_let_only_when_both_see_the_name() {
+    let part = "part Shared {\n  let INK = #f5f7f5\n  box { color: INK }\n}\n";
+    let one = "import \"theme.plm\"\nscene One {\n  include \"shared.plm\"\n}\n";
+    let two = "scene Two {\n  include \"shared.plm\"\n}\n";
+    let files = [("one.plm", one), ("two.plm", two), ("shared.plm", part), ("theme.plm", THEME)];
+    let map = Project::new("part-dup", &files).map();
+    assert!(!map.contains("delete the local"), "{map}");
+
+    let two = "import \"theme.plm\"\nscene Two {\n  include \"shared.plm\"\n}\n";
+    let files = [("one.plm", one), ("two.plm", two), ("shared.plm", part), ("theme.plm", THEME)];
+    let map = Project::new("part-dup-both", &files).map();
+    assert!(step(&map).contains("delete the local `let INK` at shared.plm:2"), "{map}");
+}
+
+#[test]
+fn a_sort_is_not_scattered_by_a_value_beyond_the_cited_ones() {
+    let many: String = (1..=10).map(|number| format!("  box {{ color: #0000{number:02} }}\n").repeat(4)).collect();
+    let part = "part Shared {\n  box { color: #445566 }\n  box { color: #445566 }\n  box { color: #445566 }\n}\n";
+    let one = format!("scene One {{\n  include \"shared.plm\"\n{many}}}\n");
+    let two = "scene Two {\n  include \"shared.plm\"\n}\n";
+    let files = [("one.plm", one.as_str()), ("two.plm", two), ("shared.plm", part)];
+    let map = Project::new("beyond", &files).map();
+    let cited: Vec<&str> = step(&map).lines().filter(|line| line.starts_with("- #")).collect();
+    assert_eq!(cited.len(), 10, "{map}");
+    assert!(cited.iter().all(|line| line.contains("in theme.plm")), "{map}");
+}
+
+#[test]
+fn a_scene_to_check_for_one_sort_is_not_told_unjudged() {
+    let library = "// Generated by make.py: do not edit.\nlibrary Lang {\n  component Mark() {\n    box { color: #abcdef }\n    box { color: #abcdef }\n  }\n}\n";
+    let scene = "import \"lang.plm\"\nscene App {\n  Mark()\n  box { color: #abcdef }\n}\n";
+    let map = Project::new("one-sort", &[("app.plm", scene), ("lang.plm", library)]).map();
+    assert!(!map.contains("not judged: scene App"), "{map}");
+    assert!(map.contains("to check for colour: scene App (app.plm)"), "{map}");
+}
+
+#[test]
+fn a_step_of_duplicates_alone_speaks_of_duplicates() {
+    let scene = themed("  let INK = #f5f7f5\n  box { color: INK }\n");
+    let map = Project::new("dup-only", &[("app.plm", &scene), ("theme.plm", THEME)]).map();
+    let step = step(&map);
+    assert!(!step.contains("values above"), "{map}");
+    assert!(!step.contains("each repeated value"), "{map}");
+    assert!(step.contains("goal: no local `let` or `spring` repeats a common name"), "{map}");
+    assert!(step.contains("the duplicates above are no longer told"), "{map}");
 }

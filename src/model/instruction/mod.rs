@@ -6,7 +6,7 @@ mod destination;
 use crate::model::rule::Source;
 use crate::model::structure::Construction;
 use crate::model::values::{Answer, Files, Judgement, Local, Sort, Value, judgement};
-use destination::Project;
+use destination::Placement;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many values an instruction cites.
@@ -72,7 +72,7 @@ pub struct Instruction {
     pub unchecked: Vec<(String, Vec<String>)>,
 }
 
-impl Project<'_> {
+impl Placement<'_> {
     /// The names the project gives, those of libraries first.
     fn known_names(&self) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
@@ -118,16 +118,18 @@ impl Project<'_> {
     }
 
     fn instruction(&self) -> Option<Instruction> {
-        let (sorts, mut values) = self.wanted();
+        let (sorts, values) = self.wanted();
         let duplicates = self.judgement.shadows.duplicates.clone();
         if sorts.is_empty() && duplicates.is_empty() {
             return None;
         }
         let more = values.len().saturating_sub(CITED);
-        values.truncate(CITED);
         let mut taken = BTreeSet::new();
         let mut entries: Vec<Entry> = values.into_iter().map(|value| self.entry(value, &mut taken)).collect();
+        // Every destination is decided before the list is cut: a sort is not scattered by a value
+        // that is not cited.
         self.gather(&mut entries);
+        entries.truncate(CITED);
         let paths: BTreeSet<&str> = entries.iter().map(|entry| entry.destination.as_str()).collect();
         let targets: Vec<Target> = paths
             .into_iter()
@@ -165,7 +167,7 @@ impl Project<'_> {
 pub fn advice(sources: &[Source<'_>], map: &Construction) -> (Judgement, Option<Instruction>) {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
-    let project = Project { files, map, judgement: &judgement };
+    let project = Placement { files, map, judgement: &judgement };
     let instruction = project.instruction();
     (judgement, instruction)
 }

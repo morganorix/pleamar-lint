@@ -79,6 +79,8 @@ pub struct Unit {
 /// The words that set a file aside: a folder of that name, or `prototype` in the name of a file,
 /// whatever the case. Scenes there are judged, and told after the others.
 const ASIDE_FOLDERS: [&str; 6] = ["test", "tests", "example", "examples", "prototype", "prototypes"];
+/// How the name of such a folder may end too.
+const ASIDE_ENDINGS: [&str; 5] = ["-example", "-examples", "-test", "-tests", "-prototype"];
 const ASIDE_FILE_WORD: &str = "prototype";
 
 /// Whether `path` is a test, an example or a prototype.
@@ -86,7 +88,9 @@ const ASIDE_FILE_WORD: &str = "prototype";
 pub fn is_aside(path: &str) -> bool {
     let (folders, file) = path.rsplit_once('/').map_or(("", path), |(folders, file)| (folders, file));
     let folders = folders.split('/').map(str::to_lowercase);
-    folders.into_iter().any(|folder| ASIDE_FOLDERS.contains(&folder.as_str()))
+    folders
+        .into_iter()
+        .any(|folder| ASIDE_FOLDERS.contains(&folder.as_str()) || ASIDE_ENDINGS.iter().any(|end| folder.ends_with(end)))
         || file.to_lowercase().contains(ASIDE_FILE_WORD)
 }
 
@@ -470,9 +474,13 @@ impl<'files> Project<'files> {
     }
 
     /// The state of the other libraries that `context` joins, under the name of each library
-    /// (`Clock.seconds`): for a component of `file`, the state of its own library does not count.
+    /// (`Clock.seconds`): for a component of `file`, that of its own library and of those it
+    /// imports, directly or not, does not count.
     fn library_state(&self, context: &Reach, file: usize) -> impl Iterator<Item = String> {
-        let others = self.scenes.state.iter().filter(move |(of, _)| *of != file && context.files.contains(of));
+        let own = self.reach.get(file).map(|reach| &reach.imported);
+        let others = self.scenes.state.iter().filter(move |(of, _)| {
+            *of != file && !own.is_some_and(|own| own.contains(of)) && context.files.contains(of)
+        });
         others.filter_map(|(of, name)| self.scenes.library_names.get(of).map(|library| format!("{library}.{name}")))
     }
 

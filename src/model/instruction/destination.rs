@@ -2,7 +2,7 @@
 
 use super::Entry;
 use crate::model::structure::{Construction, Role, UnitKind, is_aside};
-use crate::model::values::{Files, Judgement, Sort, Value};
+use crate::model::values::{Files, Judgement, Name, Sort, Value, shown};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const THEME: &str = "theme";
 
 /// What is known of the project while the values get a place.
-pub(super) struct Project<'files> {
+pub(super) struct Placement<'files> {
     pub files: Files<'files>,
     pub map: &'files Construction,
     pub judgement: &'files Judgement,
@@ -56,7 +56,7 @@ fn main_role(value: &Value) -> &str {
     ranked.first().map_or("", |&(role, _)| role)
 }
 
-impl Project<'_> {
+impl Placement<'_> {
     /// The path of the unit numbered `unit`.
     pub(super) fn path_of(&self, unit: usize) -> Option<&str> {
         self.map.units.get(unit).map(|unit| unit.path.as_str())
@@ -112,19 +112,70 @@ impl Project<'_> {
         scenes.flat_map(|scene| scene.files.iter().map(String::as_str)).collect()
     }
 
-    /// The library that already names the most values of `sort`, among those that may be edited.
-    fn naming_library(&self, sort: Sort) -> Option<&str> {
+    /// The files of the scene of file `scene`.
+    fn files_of(&self, scene: &str) -> &[String] {
+        let map = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene));
+        map.map_or(&[], |map| map.files.as_slice())
+    }
+
+    /// Whether `file` sees the names of `target` in every scene that reads it.
+    fn sees(&self, file: &str, target: &str) -> bool {
+        let scenes = self.scenes_reading(file);
+        if scenes.is_empty() {
+            return self.files.sees(file, &[]).contains(&target);
+        }
+        scenes.into_iter().all(|scene| self.files.sees(file, self.files_of(scene)).contains(&target))
+    }
+
+    /// The library that values of `sort` already have: one that the scenes reading `value` see,
+    /// then the one that names the most such values; among those that may be edited.
+    fn naming_library(&self, value: &Value) -> Option<&str> {
         let reached = self.reached();
+        let readers = self.readers(value);
         let libraries =
             self.files.by_path.iter().filter(|(path, file)| {
                 reached.contains(*path) && file.is_library && !file.is_generated && !is_aside(path)
             });
-        let mut ranked: Vec<(usize, &str)> = libraries
-            .map(|(path, file)| (file.named.iter().filter(|named| named.sort == sort).count(), *path))
-            .filter(|&(count, _)| count > 0)
+        let mut ranked: Vec<(usize, usize, &str)> = libraries
+            .map(|(path, file)| {
+                let count = file.named.iter().filter(|named| named.sort == value.sort).count();
+                let seeing = readers.iter().filter(|scene| self.sees(scene, path)).count();
+                (seeing, count, *path)
+            })
+            .filter(|&(_, count, _)| count > 0)
             .collect();
-        ranked.sort_by_key(|&(count, path)| (Reverse(count), path));
-        ranked.first().map(|&(_, path)| path)
+        ranked.sort_by_key(|&(seeing, count, path)| (Reverse(seeing), Reverse(count), path));
+        ranked.first().map(|&(_, _, path)| path)
+    }
+
+    /// Whether some place of `value` that does not see `library` is imported by it.
+    fn is_a_circle(&self, library: &str, value: &Value) -> bool {
+        let imported = self.files.reached_by(library);
+        value.places.iter().any(|place| {
+            place.path != library && imported.contains(&place.path.as_str()) && !self.sees(&place.path, library)
+        })
+    }
+
+    /// The names that exist for `value` in the scenes that read it, the best first: one that every
+    /// place sees, of a library, declared in the file of a place.
+    fn candidates(&self, value: &Value) -> Vec<Name> {
+        let all_in_libraries = value.places.iter().all(|place| self.is_library(&place.path));
+        let mut found: Vec<Name> = Vec::new();
+        for scene in self.readers(value) {
+            for ((sort, key), name) in self.files.every_name(self.files_of(scene), scene) {
+                let is_it = sort == value.sort && shown(sort, key) == value.text;
+                let is_known = found.iter().any(|one| one.path == name.path && one.line == name.line);
+                if is_it && !is_known && (!name.is_overridden || all_in_libraries) {
+                    found.push(name);
+                }
+            }
+        }
+        found.sort_by_cached_key(|name| {
+            let blind = value.places.iter().filter(|place| !self.sees(&place.path, &name.path)).count();
+            let is_own = value.places.iter().any(|place| place.path == name.path);
+            (blind > 0, !name.in_library, !is_own, blind, name.path.clone(), name.line)
+        });
+        found
     }
 
     /// The file of values to create, or the one of that name.
@@ -184,40 +235,40 @@ impl Project<'_> {
         name
     }
 
-    /// The library that a value of `sort` goes to: one that names such values, else the theme. Never
-    /// one that imports a library that would then have to import it.
+    /// The library that a value goes to: one that names such values, else the theme. Never one that
+    /// imports a library that would then have to import it.
     fn library_for(&self, value: &Value) -> String {
-        let is_a_circle = |library: &str| {
-            let imported = self.files.closure(library);
-            value.places.iter().any(|place| place.path != library && imported.contains(&place.path.as_str()))
-        };
-        let named = self.naming_library(value.sort).filter(|path| !is_a_circle(path));
+        let named = self.naming_library(value).filter(|path| !self.is_a_circle(path, value));
         named.map_or_else(|| self.theme(), str::to_owned)
     }
 
     /// The file that the `let` of a value without a name belongs to, when one file is enough.
     fn home_of(&self, value: &Value) -> String {
-        let library = self.naming_library(value.sort);
+        let library = self.naming_library(value);
         if let Some(own) = value.places.iter().map(|place| place.path.as_str()).find(|path| self.is_library(path)) {
-            let seen = self.files.closure(own);
-            return library.filter(|path| seen.contains(path)).unwrap_or(own).to_owned();
+            return library.filter(|path| self.sees(own, path)).unwrap_or(own).to_owned();
         }
         let scene = self.readers(value).first().copied().unwrap_or_default();
-        let reached = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene));
-        let library = library.filter(|path| reached.is_some_and(|map| map.files.iter().any(|file| file == path)));
+        let library = library.filter(|path| self.files_of(scene).iter().any(|file| file == path));
         library.unwrap_or(scene).to_owned()
     }
 
     /// Where the value goes and under which name.
-    pub(super) fn entry(&self, value: Value, taken: &mut BTreeSet<String>) -> Entry {
+    pub(super) fn entry(&self, mut value: Value, taken: &mut BTreeSet<String>) -> Entry {
         let needs_library = self.needs_library(&value);
+        let candidates = self.candidates(&value);
+        // A name of a library that a place would have to import in a circle is passed over.
+        let usable = candidates.iter().find(|name| !name.in_library || !self.is_a_circle(&name.path, &value));
+        value.named = usable.or_else(|| candidates.first()).cloned();
+        let is_reachable = usable.is_some();
         let (destination, moved_from, is_declared) = match &value.named {
-            Some(named) if named.in_library || !needs_library && !self.holds_library(&value) => {
+            Some(named) if is_reachable && (named.in_library || !needs_library && !self.holds_library(&value)) => {
                 (named.path.clone(), None, true)
             }
             Some(named) => {
                 let origin = format!("{}:{}", named.path, named.line);
-                (self.library_for(&value), Some(origin), false)
+                let home = if needs_library { self.library_for(&value) } else { self.home_of(&value) };
+                (home, Some(origin), false)
             }
             None if needs_library => (self.library_for(&value), None, false),
             None => (self.home_of(&value), None, false),
@@ -281,12 +332,13 @@ impl Project<'_> {
                 self.map.mounted.contains(*path) || self.files.by_path.get(path).is_some_and(|file| file.is_library)
             });
             files.extend(own);
+            // The file a `let` leaves may read its name elsewhere.
+            let origin = entry.moved_from.as_deref().and_then(|origin| origin.rsplit_once(':'));
+            files.extend(origin.map(|(path, _)| path));
         }
         files.remove(target);
-        // A file that already joins it has nothing to add.
-        files.retain(|file| {
-            !self.files.by_path.get(file).is_some_and(|found| found.joins.contains(&relative(file, target)))
-        });
+        // A file that already sees it has nothing to add.
+        files.retain(|file| !self.sees(file, target));
         files.into_iter().map(|file| (file.to_owned(), relative(file, target))).collect()
     }
 }

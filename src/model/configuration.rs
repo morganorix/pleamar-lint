@@ -7,7 +7,7 @@ use crate::model::level::{Level, Levels};
 use crate::model::rule::{Configurable, Rule};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 use toml::de::{DeTable, DeValue, ValueDeserializer};
 
 /// Builds the rule named by its first argument from its `[rules.<name>]` table.
@@ -39,7 +39,7 @@ pub struct ConfiguredRule {
     /// Patterns of the files the rule reads to judge the others.
     pub references: Vec<String>,
     /// The rule itself.
-    pub rule: Rc<dyn Rule>,
+    pub rule: Arc<dyn Rule>,
 }
 
 impl ConfiguredRule {
@@ -57,7 +57,7 @@ impl ConfiguredRule {
             files: settings.files,
             exclude: settings.exclude,
             references: settings.references,
-            rule: Rc::new(R::configured(settings.options).map_err(|message| {
+            rule: Arc::new(R::configured(settings.options).map_err(|message| {
                 <toml::de::Error as serde::de::Error>::custom(format!("rule `{name}`: {message}"))
             })?),
         })

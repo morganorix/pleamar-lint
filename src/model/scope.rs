@@ -221,7 +221,7 @@ mod tests {
     use crate::model::configuration::ConfiguredRule;
     use crate::model::finding::LineFinding;
     use crate::model::rule::Rule;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn names(path: &str, text: &str, line: usize) -> Vec<String> {
         declared_names(path, text, &BTreeSet::from([line])).into_iter().collect()
@@ -278,7 +278,7 @@ mod tests {
         }
     }
 
-    fn rule(rule: Rc<dyn Rule>, references: &[&str]) -> ActiveRule {
+    fn rule(rule: Arc<dyn Rule>, references: &[&str]) -> ActiveRule {
         ActiveRule::new(&ConfiguredRule {
             name: "comparing",
             enabled: true,
@@ -297,10 +297,10 @@ mod tests {
             let files = BTreeSet::from([path.to_owned()]);
             Scope { files: files.clone(), touched: files }
         };
-        let comparing = rule(Rc::new(Comparing), &[]);
+        let comparing = rule(Arc::new(Comparing), &[]);
         assert_eq!(files_of_rule(&comparing, &project, Some(&changed("a.plm"))), ["a.plm", "b.plm"]);
         assert_eq!(files_of_rule(&comparing, &project, Some(&changed("x.sh"))), [] as [&str; 0]);
-        let single = rule(Rc::new(crate::model::rules::whitespace::Whitespace::default()), &["list.txt"]);
+        let single = rule(Arc::new(crate::model::rules::whitespace::Whitespace::default()), &["list.txt"]);
         assert_eq!(files_of_rule(&single, &project, Some(&changed("a.plm"))), ["a.plm"]);
         assert_eq!(files_of_rule(&single, &project, Some(&changed("list.txt"))), ["a.plm", "b.plm"]);
     }

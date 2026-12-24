@@ -16,7 +16,7 @@ pub struct Source<'text> {
 }
 
 /// A check applied to the text of one file, or to several files read together.
-pub trait Rule {
+pub trait Rule: Send + Sync {
     /// How serious the findings of the rule are, unless its `level` setting says otherwise.
     fn level(&self) -> Level {
         Level::Medium

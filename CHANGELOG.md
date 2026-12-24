@@ -4,6 +4,18 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking, for the rules of a project**: `Rule` is now `Send + Sync`. A rule that keeps an `Rc`, a `Cell` or a
+  `RefCell` must use an `Arc`, an atomic, a `OnceLock` or a `Mutex`; the others build unchanged
+  ([project-rules.md](docs/project-rules.md#several-rules-at-once)).
+- The rules run at the same time, on as many threads as the machine allows, those of one real core left free: over
+  twice as fast on four cores without `shell-check`, whose external program takes most of the time of a run that has it.
+  `shell-check` and `luau-types` keep to the same limit: they no longer take the whole machine.
+- `unused-name` and the other rules that read the names of the Luau files: these files are read faster.
+
 ## [0.1.1] - 2026-12-23
 
 ### Changed

@@ -6,6 +6,7 @@ pub mod layout;
 pub mod luau;
 pub mod luau_blocks;
 pub mod luau_mode;
+pub(crate) mod parallel;
 pub mod path;
 pub mod pattern;
 pub mod plm;

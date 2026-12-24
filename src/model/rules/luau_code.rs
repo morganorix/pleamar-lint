@@ -1,20 +1,16 @@
 //! The words of a Luau file, for the rules that look for the names it gives to the scene: which
 //! calls name what, which names are bound, and which are constants.
 
-use crate::core::luau::{Piece, constant_declarations, pieces};
+use crate::core::luau::{Piece, constant_declarations, runs};
+use crate::core::parallel::map_all;
 use crate::core::path::extension;
 use crate::model::rule::Source;
 use crate::model::rules::luau_blocks::Blocks;
-use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
 
-/// A word, a number, a mark of several characters or any other one.
-static WORD: LazyLock<Regex> = LazyLock::new(|| {
-    super::compiled(
-        r"[A-Za-z_][A-Za-z0-9_]*|[0-9][0-9A-Za-z_.]*|\.\.\.|\.\.=|//=|\.\.|==|~=|<=|>=|->|::|\+=|-=|\*=|/=|%=|\^=|//|\S",
-    )
-});
+/// The marks of several characters, the longest first.
+const MARKS: &[&str] =
+    &["...", "..=", "//=", "..", "==", "~=", "<=", ">=", "->", "::", "+=", "-=", "*=", "/=", "%=", "^=", "//"];
 
 /// The marks that write their left side.
 const ASSIGNING: &[&str] = &["=", "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..="];
@@ -57,11 +53,38 @@ fn known_ends(text: &str) -> Option<(&str, &str)> {
     Some((inside.split_once('{')?.0, inside.rsplit_once('}')?.1))
 }
 
+/// Length of the word, the number or the mark that starts `text`, whose first character is `first`.
+fn code_word_length(text: &str, first: char) -> usize {
+    let run = |accepts: fn(u8) -> bool| text.bytes().position(|byte| !accepts(byte)).unwrap_or(text.len());
+    if first.is_ascii_alphabetic() || first == '_' {
+        return run(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    }
+    if first.is_ascii_digit() {
+        return run(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.'));
+    }
+    // Most marks have one character: the second one tells it at once.
+    let may_be_long = matches!(text.as_bytes().get(1), Some(b'.' | b'=' | b'>' | b':' | b'/'));
+    let mark = MARKS.iter().filter(|_| may_be_long).find(|mark| text.starts_with(**mark));
+    let next = text.char_indices().nth(1).map_or(text.len(), |(position, _)| position);
+    mark.map_or(next, |mark| mark.len())
+}
+
+/// The words, numbers and marks of `code`, each with its place in it.
+fn code_words(code: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut position = 0;
+    std::iter::from_fn(move || {
+        let rest = code.get(position..)?;
+        let (blank, first) = rest.char_indices().find(|(_, letter)| !letter.is_whitespace())?;
+        let start = position + blank;
+        position = start + code_word_length(code.get(start..)?, first);
+        Some((start, code.get(start..position)?))
+    })
+}
+
 /// Adds the words of `code`, which starts on `line` at `start` in the file, to `found`.
 fn read_code<'text>(code: &'text str, mut start: usize, line: &mut usize, found: &mut Vec<Word<'text>>) {
     for part in code.split_inclusive('\n') {
-        let words = WORD.find_iter(part);
-        found.extend(words.map(|one| Word { line: *line, start: start + one.start(), text: one.as_str() }));
+        found.extend(code_words(part).map(|(at, text)| Word { line: *line, start: start + at, text }));
         start += part.len();
         *line += usize::from(part.ends_with('\n'));
     }
@@ -72,7 +95,7 @@ fn words(text: &str) -> Vec<Word<'_>> {
     let mut found = Vec::new();
     // `start..end` is the code read since the last string or comment.
     let (mut line, mut start, mut end) = (1, 0, 0);
-    for (kind, piece) in pieces(text) {
+    for (kind, piece) in runs(text) {
         let from = end;
         end += piece.len();
         if kind == Piece::Code && !piece.starts_with('`') {
@@ -124,7 +147,8 @@ pub(super) struct LuauCode<'text> {
 /// The code of each Luau file of `files`, with its index.
 pub(super) fn luau_codes<'text>(files: &[Source<'text>]) -> impl Iterator<Item = (usize, LuauCode<'text>)> {
     let logic = files.iter().enumerate().filter(|(_, source)| extension(source.path) == Some("luau"));
-    logic.map(|(index, source)| (index, LuauCode::new(source.text)))
+    let texts: Vec<(usize, &str)> = logic.map(|(index, source)| (index, source.text)).collect();
+    map_all(&texts, |&(index, text)| (index, LuauCode::new(text))).into_iter()
 }
 
 impl<'text> LuauCode<'text> {
@@ -183,7 +207,7 @@ impl<'text> LuauCode<'text> {
                     depth = 0;
                     // A text inside a hole may itself have holes: every word of the hole is taken.
                     let hole = inside.get(start..position).unwrap_or_default();
-                    found.extend(WORD.find_iter(hole).map(|one| one.as_str()).filter(|word| is_name(word)));
+                    found.extend(code_words(hole).map(|(_, word)| word).filter(|word| is_name(word)));
                 }
                 '}' => depth = depth.saturating_sub(1),
                 _ => {}
@@ -670,5 +694,32 @@ impl<'text> LuauCode<'text> {
                 self.is_written(index, end).then(|| (self.line(index), self.text(index), written))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_is_cut_as_a_regular_expression_describes_it() {
+        let word = crate::model::rules::compiled(
+            r"[A-Za-z_][A-Za-z0-9_]*|[0-9][0-9A-Za-z_.]*|\.\.\.|\.\.=|//=|\.\.|==|~=|<=|>=|->|::|\+=|-=|\*=|/=|%=|\^=|//|\S",
+        );
+        let pieces = [
+            "a", "_b1", "9", "0x1F", ".", "=", "/", "~", "<", ">", "-", ":", "+", "*", "%", "^", " ", "\n", "é",
+            "\u{a0}", "(",
+        ];
+        for first in pieces {
+            for second in pieces {
+                for third in pieces {
+                    for fourth in ["a", "9", ".", "=", " ", "é"] {
+                        let code = [first, second, third, fourth].concat();
+                        let described: Vec<_> = word.find_iter(&code).map(|one| (one.start(), one.as_str())).collect();
+                        assert_eq!(code_words(&code).collect::<Vec<_>>(), described, "{code:?}");
+                    }
+                }
+            }
+        }
     }
 }

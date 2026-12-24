@@ -42,7 +42,7 @@ use regex::Regex;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 /// Every kind of rule of the program: its name (the `kind` setting) and how to build it.
@@ -215,7 +215,7 @@ fn ends_inside_text(code: &str, comment: &str) -> bool {
 pub struct ActiveRule {
     name: &'static str,
     report: bool,
-    rule: Rc<dyn Rule>,
+    rule: Arc<dyn Rule>,
     references: Vec<Pattern>,
     files: Vec<Pattern>,
     exclude: Vec<Pattern>,
@@ -227,7 +227,7 @@ impl ActiveRule {
         Self {
             name: configured.name,
             report: configured.report,
-            rule: Rc::clone(&configured.rule),
+            rule: Arc::clone(&configured.rule),
             files: patterns(&configured.files),
             exclude: patterns(&configured.exclude),
             references: patterns(&configured.references),

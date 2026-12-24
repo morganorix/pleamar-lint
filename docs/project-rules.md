@@ -52,6 +52,18 @@ binary): do not run it on a project you do not trust.
 | `kind::<R>(name)`, `Kind` | a kind of rule, for `main` |
 | `main(&[Kind])` | the whole program, with these kinds besides its own |
 
+## Several rules at once
+
+The rules run at the same time, and the same rule may be called for several files at once. How many follows the machine,
+read at each run: all its threads but as many as one real core runs, so 6 on 4 cores of two threads, 3 on 4 cores of one.
+Where the system does not tell the real cores (only Linux does), one thread is left. With two threads, both work.
+
+- A rule is `Send + Sync`: a crate whose rule keeps an `Rc`, a `Cell` or a `RefCell` no longer builds. Use an `Arc`, an
+  atomic, a `OnceLock` or a `Mutex` instead; most rules only keep their options and have nothing to change.
+- A rule that writes a temporary file gives it a name of its own at each call: the process number is not enough.
+- A rule runs on a thread with a stack of 2 MB: a very deep recursion needs a loop, or a thread of its own.
+- `taskset -c 0 pleamar-lint` keeps everything on one core, for a machine that must not be loaded.
+
 ## Faults and doubts
 
 A rule that cannot tell returns `LineFinding::doubt(line, message)` instead of staying silent. The message says what
@@ -68,7 +80,7 @@ every pass. Returning `Some(parts)` promises that the result depends only on the
 its options and these `parts` (one text per other input: the content or version of the external program, the value
 of the variable). `Some(Vec::new())` says there is nothing else. This is the safest choice: a rule that launches an
 external program without declaring it is never cached wrongly; the price is one run per pass until it declares.
-The default method means a crate written before it still compiles. More: [scope.md](scope.md#rules-comparing-several-files).
+The default method means a crate need not write it. More: [scope.md](scope.md#rules-comparing-several-files).
 
 ## Baseline
 

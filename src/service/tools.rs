@@ -3,6 +3,7 @@
 //! said, faults included, so that a file that did not change does not run it again.
 
 use crate::core::fingerprint::fingerprint;
+use crate::core::parallel::map_all;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
 use crate::model::rule::Source;
@@ -13,8 +14,6 @@ use std::fmt::Write as _;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Folder of the tools, when the variable names one (tests give theirs); else `vendor/<platform>/` of the skill.
 const VENDOR_VARIABLE: &str = "PLEAMAR_LINT_VENDOR";
@@ -278,33 +277,10 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
     Ok((path, fingerprint(&output.stdout)))
 }
 
-/// Runs `program` once for each of `jobs` (their arguments), as many at once as the machine has
-/// cores. The outputs come in the order of the jobs.
+/// Runs `program` once for each of `jobs` (their arguments), several at once within the limit
+/// of [`map_all`]. The outputs come in the order of the jobs.
 fn run_all(program: &Path, root: &Path, jobs: &[(usize, String, Vec<String>)]) -> Vec<Result<ToolOutput, String>> {
-    let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<Result<ToolOutput, String>>>> = Mutex::new(jobs.iter().map(|_| None).collect());
-    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(jobs.len());
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let position = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((_, _, arguments)) = jobs.get(position) else { break };
-                    let result = run_one(program, root, arguments);
-                    if let Ok(mut slots) = results.lock()
-                        && let Some(slot) = slots.get_mut(position)
-                    {
-                        *slot = Some(result);
-                    }
-                }
-            });
-        }
-    });
-    let slots = results.into_inner().unwrap_or_default();
-    jobs.iter()
-        .enumerate()
-        .map(|(position, _)| slots.get(position).cloned().flatten().unwrap_or_else(|| Err("did not run".to_owned())))
-        .collect()
+    map_all(jobs, |(_, _, arguments)| run_one(program, root, arguments))
 }
 
 /// One run: no shell, the arguments are given one by one.

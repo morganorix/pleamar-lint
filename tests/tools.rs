@@ -365,6 +365,45 @@ fn a_configuration_file_in_a_folder_above_the_project_runs_the_tool_again() {
 }
 
 #[test]
+fn errors_come_in_the_same_order_at_every_run() {
+    let project = Project::new("order", &format!("{LUAU}{SHELL}"));
+    project.write("src/a.luau", "emit(\"known\")\n");
+    project.write("bin/a.sh", "echo a\n");
+    project.script("tools/pleamar", "#!/bin/sh\nexit 3\n");
+    // The slowest to fail is still the first told: the rules without a scene come before the others.
+    project.script("tools/shellcheck", "#!/bin/sh\nsleep 0.2\nexit 3\n");
+    for _ in 0..3 {
+        let (code, shown) = project.run(&["--all"]);
+        let errors: Vec<&str> =
+            shown.lines().filter_map(|line| line.strip_prefix("pleamar-lint: error: rule `")).collect();
+        assert_eq!(code, 2, "{shown}");
+        assert!(
+            matches!(errors[..], [first, second]
+            if first.starts_with("shell-check`") && second.starts_with("luau-types`")),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn the_first_unreadable_file_is_the_one_told() {
+    let project = Project::new("unreadable", "[rules.whitespace]\nfiles = [\"bin/*.sh\"]\n");
+    for number in 10..50 {
+        project.write(&format!("bin/{number}.sh"), "echo a\n");
+    }
+    for path in ["bin/20.sh", "bin/21.sh", "bin/40.sh"] {
+        fs::set_permissions(project.0.join(path), fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    if fs::read(project.0.join("bin/20.sh")).is_ok() {
+        return; // The administrator reads everything.
+    }
+    for _ in 0..5 {
+        let (code, shown) = project.run(&["--all"]);
+        assert!(code == 2 && shown.contains("bin/20.sh") && !shown.contains("bin/21.sh"), "{code} {shown}");
+    }
+}
+
+#[test]
 fn a_tool_that_cannot_run_does_not_hide_the_other_faults() {
     let configuration = format!("{LUAU}[rules.whitespace]\nfiles = [\"bin/*.sh\"]\n");
     let project = Project::new("hidden", &configuration);

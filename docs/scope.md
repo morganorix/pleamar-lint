@@ -69,13 +69,14 @@ its file alone); `Some(parts)` adds the parts to the key. See [project-rules.md]
 
 ### Rules that run a tool
 
-`shell-check` and `luau-types` run one process per file, as many at once as the machine has cores. What the tool said
-for a file is remembered **even when it found faults** (under `pleamar-lint/output/` of the git folder; a file the
-baseline covers does not run the tool again). The key is made of the program of the tool (its content), the options,
-the path and content of the file, and what the result depends on: the files it sources (`shell-check`), the modules it
-`require`s, transitively, and the content of the definitions (`luau-types`). Each part is written with its length. A
-remembered output that cannot be read back whole is not believed: the tool runs again. `LINT_CACHE=0` turns it off. Without
-a repository outputs are not kept (the definitions are, in the temporary folder).
+`shell-check` and `luau-types` run one process per file, several at once ([as many as the
+machine allows](project-rules.md#several-rules-at-once)). What the tool said for a file is remembered **even when it found faults**
+(under `pleamar-lint/output/` of the git folder; a file the baseline covers does not run the tool again). The key is
+made of the program of the tool (its content), the options, the path and content of the file, and what the result
+depends on: the files it sources (`shell-check`), the modules it `require`s, transitively, and the content of the
+definitions (`luau-types`). Each part is written with its length. A remembered output that cannot be read back whole is
+not believed: the tool runs again. `LINT_CACHE=0` turns it off. Without a repository outputs are not kept (the
+definitions are, in the temporary folder).
 
 For `luau-types` the key also holds the `.luaurc`, `.config.luau` and `.robloxrc` files that luau-lsp looks for in the
 folder of each file and in every folder above it, up to `/`, whether they exist or not (`tests/declared_reads.rs` checks

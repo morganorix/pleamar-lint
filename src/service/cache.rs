@@ -9,6 +9,7 @@ use crate::model::tool::ToolOutput;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Clean results kept: each changed content adds one, and none is removed one by one.
 const CLEAN_LIMIT: usize = 10_000;
@@ -195,11 +196,39 @@ impl Cache {
     }
 }
 
+/// Two rules may write the same entry at once: each write has a temporary file of its own.
 fn write(folder: &Path, name: &str, text: &str) {
-    let temporary = folder.join(format!("{name}.{}.temporary", std::process::id()));
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
+    let number = WRITES.fetch_add(1, Ordering::Relaxed);
+    let temporary = folder.join(format!("{name}.{}.{number}.temporary", std::process::id()));
     let written = fs::create_dir_all(folder).and_then(|()| fs::write(&temporary, text));
     if written.and_then(|()| fs::rename(&temporary, folder.join(name))).is_err() {
         // Nothing to do: the next run checks again.
         let _ = fs::remove_file(&temporary);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_of_the_same_entry_at_once_leave_one_whole_text() {
+        let folder = std::env::temp_dir().join(format!("pleamar-lint-cache-{}", std::process::id()));
+        let texts: Vec<String> = ('a'..='h').map(|letter| letter.to_string().repeat(100_000)).collect();
+        std::thread::scope(|threads| {
+            for text in &texts {
+                threads.spawn(|| {
+                    for _ in 0..50 {
+                        write(&folder, "entry", text);
+                        let read = fs::read_to_string(folder.join("entry")).unwrap();
+                        assert!(texts.contains(&read), "{} bytes of a mixed text", read.len());
+                    }
+                });
+            }
+        });
+        let left: Vec<_> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(left, ["entry"]);
     }
 }

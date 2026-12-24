@@ -3,6 +3,7 @@
 use crate::controller::arguments::{Request, Selection};
 use crate::controller::scope::decide;
 use crate::core::fingerprint::fingerprint;
+use crate::core::parallel::{map_all, use_real_cores};
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::{Configuration, Ignored};
 use crate::model::error::Error;
@@ -15,6 +16,7 @@ use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, c
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, LastRun};
+use crate::service::cores::real_cores;
 use crate::service::files::{
     is_folder, project_files_without, read_text, read_text_if_present, running_program, write_text_atomically,
 };
@@ -139,6 +141,9 @@ pub(super) fn configuration_of(request: &Request, project: &[Kind]) -> Result<(S
 pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     if !is_folder(&request.root) {
         return Err(Error::Read { path: request.root.display().to_string(), message: "not a folder".to_owned() });
+    }
+    if let Some(count) = real_cores() {
+        use_real_cores(count);
     }
     let (text, configuration) = configuration_of(request, project)?;
     let baseline_path = request.root.join(baseline::FILE);
@@ -354,9 +359,10 @@ fn check(
         .iter()
         .flat_map(|(path, file_rules)| file_rules.iter().map(|rule| (rule.name().to_owned(), (*path).to_owned())))
         .collect();
-    for (relative_path, mut file_rules) in files {
+    let files: Vec<(&str, Vec<ActiveRule>)> = files.into_iter().collect();
+    let checked = map_all(&files, |(relative_path, file_rules)| {
+        let relative_path = *relative_path;
         let text = read_text(&request.root.join(relative_path))?;
-        report.file_count += 1;
         let key = cache.map(|(cache, current)| {
             let mut parts = vec![current.binary.clone(), current.configuration.clone(), relative_path.to_owned()];
             parts.push(fingerprint(text.as_bytes()));
@@ -376,24 +382,23 @@ fn check(
             let names: Vec<&'static str> = file_rules.iter().map(ActiveRule::name).collect();
             cache.doubts(key, &names)
         });
-        let is_known = known.is_some();
-        if let Some(doubts) = known {
-            report.findings.extend(doubts);
-            file_rules.retain(|rule| rule.rule().several_files());
-            if file_rules.is_empty() {
-                continue;
+        // `check_file` leaves the rules comparing several files out: their findings come later.
+        let found = known.unwrap_or_else(|| {
+            let findings = check_file(relative_path, &text, file_rules, context);
+            // A run of the failed rules only says nothing of the others.
+            if let Some((cache, key)) = key.filter(|_| every_rule) {
+                cache.remember_faultless(&key, &findings);
             }
-        }
-        let findings = check_file(relative_path, &text, &file_rules, context);
-        // A run of the failed rules only says nothing of the others.
-        if let Some((cache, key)) = key.filter(|_| every_rule && !is_known) {
-            // `check_file` leaves the rules comparing several files out: their findings come later.
-            cache.remember_faultless(&key, &findings);
-        }
-        report.findings.extend(findings);
-        if file_rules.iter().any(|rule| rule.rule().several_files()) {
-            together.insert(relative_path, text);
-        }
+            findings
+        });
+        let kept = file_rules.iter().any(|rule| rule.rule().several_files()).then_some((relative_path, text));
+        Ok((found, kept))
+    });
+    for one in checked {
+        let (found, kept) = one?;
+        report.file_count += 1;
+        report.findings.extend(found);
+        together.extend(kept);
     }
     let comparison = Comparison {
         project,
@@ -453,6 +458,19 @@ struct Comparison<'run> {
     every_rule: bool,
 }
 
+/// What is done before the rules that need the definitions of a scene.
+enum First<'run> {
+    /// Making the definitions of this scene.
+    Scene(&'run str),
+    Rule(&'run ActiveRule),
+}
+
+/// What a [`First`] gave.
+enum FirstDone<'run> {
+    Scene(&'run str, Definitions),
+    Rule(Result<Vec<Finding>, Error>),
+}
+
 impl Comparison<'_> {
     /// The findings of those of `rules` that compare several files. The definitions of a scene take
     /// seconds, as may a rule of the project that runs a program: both at once, then the rules that
@@ -475,22 +493,25 @@ impl Comparison<'_> {
             Ok(more) => findings.extend(more),
             Err(error) => errors.push(error),
         };
-        let definitions = std::thread::scope(|threads| {
-            let making: Vec<_> = scenes
-                .iter()
-                .map(|scene| (scene.as_str(), threads.spawn(move || tools::prepare(scene, environment))))
-                .collect();
-            for (rule, _) in others {
-                collect(self.findings_of(rule, None));
+        // The definitions first, being the longest.
+        let first: Vec<First<'_>> = scenes
+            .iter()
+            .map(|scene| First::Scene(scene))
+            .chain(others.iter().map(|(rule, _)| First::Rule(rule)))
+            .collect();
+        let mut definitions: BTreeMap<&str, Definitions> = BTreeMap::new();
+        for done in map_all(&first, |one| match one {
+            First::Scene(scene) => FirstDone::Scene(scene, tools::prepare(scene, environment)),
+            First::Rule(rule) => FirstDone::Rule(self.findings_of(rule, None)),
+        }) {
+            match done {
+                FirstDone::Scene(scene, made) => _ = definitions.insert(scene, made),
+                FirstDone::Rule(found) => collect(found),
             }
-            let made = making.into_iter().map(|(scene, thread)| {
-                (scene, thread.join().unwrap_or_else(|_| Err("internal: the definitions stopped".to_owned())))
-            });
-            made.collect::<BTreeMap<&str, Definitions>>()
-        });
-        for (rule, scene) in with_scene {
-            collect(self.findings_of(rule, scene.and_then(|scene| definitions.get(scene))));
         }
+        map_all(&with_scene, |(rule, scene)| self.findings_of(rule, scene.and_then(|scene| definitions.get(scene))))
+            .into_iter()
+            .for_each(&mut collect);
         (findings, errors)
     }
 

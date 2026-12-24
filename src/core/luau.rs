@@ -128,6 +128,19 @@ fn masked(text: &str, hides: impl Fn(Piece) -> bool) -> String {
 /// `text` cut into comments, strings and code, in order; code comes one character at a time,
 /// interpolated strings in one piece.
 pub fn pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
+    cut(text, |rest| rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position))
+}
+
+/// Like [`pieces`], but code comes in runs, which end at the latest where a comment or a string may start.
+pub(crate) fn runs(text: &str) -> impl Iterator<Item = (Piece, &str)> {
+    cut(text, |rest| {
+        let end = rest.bytes().skip(1).position(|byte| matches!(byte, b'-' | b'[' | b'"' | b'\'' | b'`'));
+        end.map_or(rest.len(), |position| position + 1)
+    })
+}
+
+/// `text` cut into comments, strings and code; `code_length` tells how much of the code that starts a text to take.
+fn cut(text: &str, code_length: impl Fn(&str) -> usize) -> impl Iterator<Item = (Piece, &str)> {
     let mut rest = text;
     std::iter::from_fn(move || {
         let first = rest.chars().next()?;
@@ -136,7 +149,7 @@ pub fn pieces(text: &str) -> impl Iterator<Item = (Piece, &str)> {
             '[' => long_bracket_length(rest).map_or((1, Piece::Code), |length| (length, Piece::LongText)),
             '"' | '\'' => (quoted_length(rest, first), Piece::QuotedText),
             '`' => (interpolated_length(rest), Piece::Code),
-            _ => (rest.char_indices().nth(1).map_or(rest.len(), |(position, _)| position), Piece::Code),
+            _ => (code_length(rest), Piece::Code),
         };
         let (piece, after) = rest.split_at_checked(length).unwrap_or((rest, ""));
         rest = after;
@@ -210,6 +223,23 @@ fn interpolated_length(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_hold_the_same_code_as_pieces() {
+        let joined = |cut: &mut dyn Iterator<Item = (Piece, &'static str)>| {
+            let mut found: Vec<(Piece, String)> = Vec::new();
+            for (kind, piece) in cut {
+                match found.last_mut() {
+                    Some((Piece::Code, code)) if kind == Piece::Code => code.push_str(piece),
+                    _ => found.push((kind, piece.to_owned())),
+                }
+            }
+            found
+        };
+        let text = "é = a - b[1] -- é\nc = `{d}'` .. \"-\" --[[ e\n]] f[=[g]=][[h]]'i\n-";
+        assert_eq!(joined(&mut runs(text)), joined(&mut pieces(text)));
+        assert_eq!(runs("ab = c").count(), 1);
+    }
 
     #[test]
     fn strings_and_comments_become_spaces() {

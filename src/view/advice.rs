@@ -245,10 +245,17 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
     lines
         .push("questions of meaning: take the default unless you know better, and note the choice you made".to_owned());
     if step.entries.iter().any(|entry| entry.is_provisional) {
-        lines.push("- a provisional name repeats the value, so it lies as soon as the value changes (this linter does not know the role). Default: read the cited places, name it after the role they share (\"muted text\", \"caption size\"), in the form of the names of the project; if they play several roles, one name per role; keep the provisional name only if no role stands out, and note it".to_owned());
+        let mut role = "- a provisional name repeats the value, so it lies as soon as the value changes (this linter does not know the role). Default: read the cited places, name it after the role they share (\"muted text\", \"caption size\"), in the form of the names of the project; if they play several roles, one name per role; keep the provisional name only if no role stands out, and note it".to_owned();
+        if step.entries.iter().any(|entry| entry.is_provisional && entry.value.sort == Sort::TextSize) {
+            role.push_str(". For a text size that serves many close roles, a shared scale is accepted instead (`font.body`, `font.caption`…)");
+        }
+        lines.push(role);
         if !step.known_names.is_empty() {
             let names: Vec<String> = step.known_names.iter().map(|name| format!("`{name}`")).collect();
-            lines.push(format!("  names the project already uses: {}", names.join(", ")));
+            lines.push(format!(
+                "  names the project already uses (these are only examples: search the whole project for the name you choose before taking it): {}",
+                names.join(", ")
+            ));
         }
     }
     for entry in &step.entries {
@@ -281,12 +288,13 @@ fn unchecked_files(step: &Instruction) -> Vec<String> {
 fn image_lines(step: &Instruction, lines: &mut Vec<String>) {
     lines.push("- images, before any change and after, the same frames both times:".to_owned());
     lines
-        .extend(step.scenes.iter().map(|scene| format!("    pleamar --scene {scene} --film <new folder> --seconds 2")));
+        .extend(step.filmed.iter().map(|scene| format!("    pleamar --scene {scene} --film <new folder> --seconds 2")));
     lines.push(
         "  a film is not a sandbox: the logic of the scene really runs (it may launch programs or write files)"
             .to_owned(),
     );
     lines.push("  a scene at rest shows neither its pages nor its menus: open those whose values change (`--mouse \"emit:name@300 click@900\"`), or note what was not seen".to_owned());
+    lines.push("  an image that shows the time or live data may differ without a fault: then film both versions at the same time".to_owned());
 }
 
 /// The lines of the first step.
@@ -312,7 +320,11 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
         lines.push("files".to_owned());
         lines.extend(step.targets.iter().map(target_line));
         lines.push("values, the most repeated first".to_owned());
-        lines.push("  at each place, only the written value is replaced by the name; only a `let` whose whole value is one literal may be moved, and only when its value line says `move`".to_owned());
+        let mut replaced = "  at each place, only the written value is replaced by the name".to_owned();
+        if step.entries.iter().any(|entry| entry.moved_from.is_some()) {
+            replaced.push_str("; only a `let` whose whole value is one literal may be moved, and only when its value line says `move`");
+        }
+        lines.push(replaced);
         lines.extend(step.entries.iter().flat_map(value_lines));
     }
     for (file, places) in &step.left_aside {
@@ -329,14 +341,17 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     rule_lines(step, &mut lines);
     question_lines(step, &mut lines);
     lines.push("checks".to_owned());
+    if !step.entries.is_empty() {
+        lines.push("- text first: put each value back where its name now stands in the changed files: you get the original text again, apart from the `let` lines the steps add or delete, the added `import` lines and the spelling (`#fff` or `#ffffff`). This is the surest check; the images complete it".to_owned());
+    }
     lines.extend(step.scenes.iter().map(|scene| format!("- pleamar --check {scene}")));
     image_lines(step, &mut lines);
     lines.push("- pleamar-lint --structure".to_owned());
     lines.push("- the checks that the project documents (this linter does not know them)".to_owned());
-    let told = if step.entries.is_empty() { "duplicates" } else { "values" };
-    lines.push(format!("done when the checks pass, the images are unchanged and the {told} above are no longer told"));
+    let cited = if step.entries.is_empty() { "duplicates above" } else { "values cited above" };
+    lines.push(format!("this step is done when the checks pass and the {cited} are no longer told"));
     if !step.entries.is_empty() {
-        lines.push("then run `pleamar-lint --structure` again: step 1 comes back with the next values; stop when no value is told any more (none is written three times or more where a name can stand)".to_owned());
+        lines.push("then run `pleamar-lint --structure` again: it gives a new step 1 with the next values; the work is done when no value is told any more".to_owned());
     }
     lines
 }

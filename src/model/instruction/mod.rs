@@ -56,8 +56,10 @@ pub struct Instruction {
     pub entries: Vec<Entry>,
     /// How many common values are left out.
     pub more: usize,
-    /// The scenes to check.
+    /// The scenes to check: those that read a value, and those that reach a file of the step.
     pub scenes: Vec<String>,
+    /// The scenes to film: those that read a value.
+    pub filmed: Vec<String>,
     /// Whether some file involved is a `strict` library.
     pub has_strict: bool,
     /// Whether some file involved is brought by `mount`.
@@ -85,6 +87,13 @@ impl Placement<'_> {
             }
         }
         found
+    }
+
+    /// The scenes, set aside or not, that reach a file of `touched`.
+    fn reaching(&self, touched: &BTreeSet<&str>) -> impl Iterator<Item = &str> {
+        let scenes =
+            self.map.scenes.iter().filter(|scene| scene.files.iter().any(|file| touched.contains(file.as_str())));
+        scenes.filter_map(|scene| self.path_of(scene.scene))
     }
 
     /// The files of `touched` that a scene to check reaches too.
@@ -164,10 +173,13 @@ impl Placement<'_> {
         touched.extend(duplicates.iter().map(|local| local.path.as_str()));
         touched.extend(targets.iter().map(|target| target.path.as_str()));
         touched.extend(targets.iter().flat_map(|target| target.importers.iter().map(|(file, _)| file.as_str())));
+        let mut checked = scenes.clone();
+        checked.extend(self.reaching(&touched));
         Some(Instruction {
             sorts,
             more,
-            scenes: scenes.into_iter().map(str::to_owned).collect(),
+            scenes: checked.into_iter().map(str::to_owned).collect(),
+            filmed: scenes.into_iter().map(str::to_owned).collect(),
             has_strict: places().any(|place| self.is_strict(&place.path)),
             has_mounted: places().any(|place| self.map.mounted.contains(&place.path)),
             known_names: self.known_names(),

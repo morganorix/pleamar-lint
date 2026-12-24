@@ -51,9 +51,9 @@ one.
 - **A file brought by `mount`**: its own names and its imports (and its parameters), never those of the scene.
 
 The name attached to a value (`named` in JSON) is one that every place of it sees: a name of a file loaded by
-`mount` or imported with `as` is not attached to a place that does not see it. Among the names every place sees, a
-library's comes first, then that of the file of a place. When the step finds no such name, it gives the `import` that
-makes one visible. When that import would close a circle, the name moves to another destination instead: the other
+`mount` or imported with `as` is not attached to a place that does not see it. The names of a value are ranked in one
+way, for `named` and for the step alike: seen by every place, then of a library, then declared in the file of a place,
+then by file and line. When the step finds no name that every place sees, it gives the `import` that makes one visible. When that import would close a circle, the name moves to another destination instead: the other
 libraries that name such values, then the theme, each only if it closes no circle, else a new file that imports
 nothing.
 
@@ -105,20 +105,27 @@ language that matter, the questions of meaning each with its default answer, and
 - **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
   the scene reads go there too. This is decided over all the values, before the list is cut to ten.
 - **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.
-  The step asks to name each after the role its places share, in the form of the project's names (three are cited).
+  The step asks to name each after the role its places share, in the form of the project's names (three are cited, as
+  examples: the chosen name is first searched in the whole project). One name for each role; for a text size that
+  serves many close roles, a shared scale (`font.body`, `font.caption`) is accepted.
 - **What moves and what is replaced.** At each place only the written value is replaced by the name, even inside a
   calculation, which stays where it is. Only a `let` whose whole value is one literal may be moved, when its value line
-  says `move`.
+  says `move`; the step speaks of it only then.
 - **Left aside.** A test, example or prototype file that writes a cited value too is told in one line with its count of
   places: it does not count and no step changes it.
-- **Images.** The step gives one `pleamar --scene X.plm --film <folder> --seconds 2` for each scene to check. The logic
-  of a filmed scene really runs, and a scene at rest shows neither its pages nor its menus: they are opened with
+- **Text first.** The surest check: each value put back where its name stands gives the original text again, apart from
+  the `let` lines added or deleted, the added `import` lines and the spelling (`#fff`, `#ffffff`).
+- **Images.** They complete it. An image that shows the time or live data may differ without a fault: both versions are
+  then filmed at the same time. The step gives one `pleamar --scene X.plm --film <folder> --seconds 2` for each scene
+  that reads a value. The logic of a filmed scene really runs, and a scene at rest shows neither its pages nor its menus: they are opened with
   `--mouse` (`emit:`), or what was not seen is noted.
-- **Again.** Once the step is done, `--structure` is run again: step 1 comes back with the next values, until no value
-  is written three times or more where a name can stand.
+- **Again.** A step is done when the checks pass and the values it cites are no longer told. `--structure` run again
+  gives a new step 1 with the next values; the work is done when no value is told any more.
 - **Duplicates alone.** When no value is to be named, the goal, the steps and the end criterion speak of the
   duplicates.
-- **Scenes to check.** A file of the step that such a scene reads too is said so.
+- **Scenes to check.** Each scene that reads a value of the step, and each one, set aside or not, that imports or
+  includes a file the step changes, has its `pleamar --check` line (a name added to a library may clash there). A file
+  of the step that a scene to check reads too is said so.
 
 The references given (ISO/IEC 5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter
 nor a project that follows it is certified or conform.

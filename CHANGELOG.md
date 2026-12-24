@@ -18,6 +18,9 @@ All notable changes to this project are written here. The format follows
   the files left aside and when to run it again; the answers are explained under the summary. A literal inside a
   calculated `let` is counted. The name attached to a value is one that all its places see, and no `import` of a circle
   is proposed, the theme included. The question about a value written for several properties is gone.
+- The name of a value is ranked in one way in the judgement and in the first step. The step tells the text check
+  before the images, checks every scene that reaches a file it changes, says once when a step and when the work are
+  done, speaks of `move` only when a value moves, and accepts a shared scale for text sizes.
 
 ### Fixed
 

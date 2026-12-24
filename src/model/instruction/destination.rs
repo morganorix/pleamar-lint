@@ -2,7 +2,7 @@
 
 use super::Entry;
 use crate::model::structure::{Construction, Role, UnitKind, is_aside};
-use crate::model::values::{Files, Judgement, Name, Sort, Value, shown};
+use crate::model::values::{Files, Judgement, Name, Sort, Value, name_rank, shown};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -157,8 +157,7 @@ impl Placement<'_> {
         })
     }
 
-    /// The names that exist for `value` in the scenes that read it, the best first: one that every
-    /// place sees, of a library, declared in the file of a place.
+    /// The names that exist for `value` in the scenes that read it, the best ranked first.
     fn candidates(&self, value: &Value) -> Vec<Name> {
         let all_in_libraries = value.places.iter().all(|place| self.is_library(&place.path));
         let mut found: Vec<Name> = Vec::new();
@@ -171,11 +170,9 @@ impl Placement<'_> {
                 }
             }
         }
-        found.sort_by_cached_key(|name| {
-            let blind = value.places.iter().filter(|place| !self.sees(&place.path, &name.path)).count();
-            let is_own = value.places.iter().any(|place| place.path == name.path);
-            (blind > 0, !name.in_library, !is_own, blind, name.path.clone(), name.line)
-        });
+        let places: Vec<&str> = value.places.iter().map(|place| place.path.as_str()).collect();
+        found
+            .sort_by_cached_key(|name| name_rank(name, places.iter().all(|path| self.sees(path, &name.path)), &places));
         found
     }
 

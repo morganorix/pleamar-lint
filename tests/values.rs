@@ -203,15 +203,19 @@ fn every_cited_place_holds_the_value() {
     let project = Project::new("places", &files);
     let map = project.map();
     let mut cited = 0;
-    let mut value = "";
+    let mut value = None;
     for line in step(&map).lines() {
-        // `- #101010 ... at`, then `    app.plm:6 (written #111)` for each file.
+        // `- #101010 ... at`, then `    app.plm:6 (written #111)` for each file of that value.
         if let Some(head) = line.strip_prefix("- ").and_then(|line| line.strip_suffix(" at")) {
-            value = head.split_whitespace().next().unwrap();
+            value = head.split_whitespace().next();
             continue;
         }
-        let Some((path, numbers)) = line.strip_prefix("    ").and_then(|file| file.split_once(':')) else { continue };
-        let Some((_, content)) = files.iter().find(|(name, _)| *name == path) else { continue };
+        let Some(file) = line.strip_prefix("    ").filter(|_| value.is_some()) else {
+            value = None;
+            continue;
+        };
+        let (value, (path, numbers)) = (value.unwrap(), file.split_once(':').unwrap());
+        let content = files.iter().find(|(name, _)| *name == path).unwrap_or_else(|| panic!("{line}: {map}")).1;
         for number in numbers.split(',') {
             let number: String = number.chars().take_while(char::is_ascii_digit).collect();
             let written = content.lines().nth(number.parse::<usize>().unwrap() - 1).unwrap();
@@ -560,7 +564,11 @@ fn a_move_and_a_replacement_in_place_are_told_apart() {
     let step = step(&map);
     assert!(!step.contains("whose value is a literal)"), "{map}");
     assert!(step.contains("a calculation that holds it stays where it is"), "{map}");
-    assert!(step.contains("only a `let` whose whole value is one literal may be moved"), "{map}");
+    assert!(step.contains("only the written value is replaced by the name"), "{map}");
+    let first = kit("A", "import \"b.plm\"\n", "  let A_INK = #123456\n", 0);
+    let second = kit("B", "", "", 3);
+    let map = Project::new("apart-move", &[("app.plm", APP_AB), ("a.plm", &first), ("b.plm", &second)]).map();
+    assert!(map.contains("only a `let` whose whole value is one literal may be moved"), "{map}");
 }
 
 #[test]
@@ -594,8 +602,8 @@ fn a_property_is_not_asked_as_a_role() {
 fn the_step_says_it_comes_back_and_when_to_stop() {
     let map = Project::new("again", &[("app.plm", &boxes(3, "#123456"))]).map();
     let step = step(&map);
-    assert!(step.contains("step 1 comes back with the next values"), "{map}");
-    assert!(step.contains("stop when no value is told any more"), "{map}");
+    assert!(step.contains("it gives a new step 1 with the next values"), "{map}");
+    assert!(step.contains("the work is done when no value is told any more"), "{map}");
 }
 
 #[test]
@@ -642,4 +650,86 @@ fn a_name_that_a_place_does_not_see_is_not_attached_to_the_value() {
     let json = json_of(&project);
     let judged = json.split("\"instruction\"").next().unwrap();
     assert!(judged.contains("\"value\":\"#123456\",\"named\":null"), "{json}");
+}
+
+#[test]
+fn both_parts_of_the_json_attach_the_name_of_the_file_of_the_places() {
+    let part = "part P {\n  let b = #123456\n  box { color: #123456 }\n  box { color: #123456 }\n  box { color: #123456 }\n}\n";
+    let scene = "scene App {\n  let a = #123456\n  include \"p.plm\"\n}\n";
+    let project = Project::new("one-ranking", &[("app.plm", scene), ("p.plm", part)]);
+    let json = json_of(&project);
+    let (judged, told) = json.split_once("\"instruction\"").unwrap();
+    assert!(judged.contains("\"named\":{\"name\":\"b\""), "{json}");
+    assert!(!judged.contains("\"named\":{\"name\":\"a\""), "{json}");
+    assert!(told.contains("\"values\":[{\"name\":\"b\""), "{json}");
+}
+
+#[test]
+fn another_library_of_the_sort_is_tried_before_the_theme_when_one_closes_a_circle() {
+    let first = kit("A", "import \"b.plm\"\n", "  let A_INK = #000001\n  let A_PAPER = #000002\n", 0);
+    let second = kit("B", "", "", 3);
+    let third = "library C {\n  let C_INK = #000003\n}\n";
+    let scene = "import \"a.plm\"\nimport \"b.plm\"\nimport \"c.plm\"\nscene App {\n  ACard()\n  BCard()\n}\n";
+    let two = "import \"b.plm\"\nscene Two {\n  BCard()\n}\n";
+    let files = [("app.plm", scene), ("two.plm", two), ("a.plm", &first), ("b.plm", &second), ("c.plm", third)];
+    let map = Project::new("circle-next", &files).map();
+    assert!(step(&map).contains("in c.plm"), "{map}");
+    assert!(!step(&map).contains("theme"), "{map}");
+}
+
+#[test]
+fn a_scene_that_imports_a_changed_file_is_checked() {
+    let scene = themed("  box { color: #123456 }\n  box { color: #123456 }\n  box { color: #123456 }\n");
+    let other = "import \"theme.plm\"\nscene Other {\n  box { color: INK }\n}\n";
+    let files = [("app.plm", scene.as_str()), ("theme.plm", THEME), ("ball-prototype.plm", other)];
+    let project = Project::new("importer-checked", &files);
+    let map = project.map();
+    assert!(step(&map).contains("- pleamar --check ball-prototype.plm"), "{map}");
+    assert!(!step(&map).contains("--scene ball-prototype.plm"), "{map}");
+}
+
+#[test]
+fn the_text_check_comes_first_and_the_images_complete_it() {
+    let map = Project::new("text-check", &[("app.plm", &boxes(3, "#123456"))]).map();
+    let step = step(&map);
+    let checks = step.split("\nchecks\n").nth(1).unwrap();
+    assert!(checks.starts_with("- text first: put each value back"), "{map}");
+    assert!(checks.contains("#fff"), "{map}");
+    assert!(checks.contains("film both versions at the same time"), "{map}");
+}
+
+#[test]
+fn the_end_of_a_step_and_of_the_work_are_said_once() {
+    let map = Project::new("end", &[("app.plm", &boxes(3, "#123456"))]).map();
+    let step = step(&map);
+    assert!(
+        step.contains("this step is done when the checks pass and the values cited above are no longer told"),
+        "{map}"
+    );
+    assert!(step.contains("it gives a new step 1"), "{map}");
+    assert!(step.contains("the work is done when no value is told any more"), "{map}");
+    assert_eq!(step.matches("done when").count(), 2, "{map}");
+}
+
+#[test]
+fn a_move_is_spoken_of_only_when_a_value_says_move() {
+    let map = Project::new("no-move", &[("app.plm", &boxes(3, "#123456"))]).map();
+    assert!(!step(&map).contains("says `move`"), "{map}");
+}
+
+#[test]
+fn a_shared_scale_is_accepted_for_text_sizes() {
+    let sizes = "  text \"x\" { size: 12 }\n".repeat(3);
+    let map = Project::new("scale", &[("app.plm", &format!("scene App {{\n{sizes}}}\n"))]).map();
+    assert!(step(&map).contains("`font.body`, `font.caption`"), "{map}");
+    let map = Project::new("no-scale", &[("app.plm", &boxes(3, "#123456"))]).map();
+    assert!(!step(&map).contains("`font.caption`"), "{map}");
+}
+
+#[test]
+fn the_names_cited_are_told_as_examples() {
+    let scene = "scene App {\n  let ink = #000001\n  box { color: #8b8f95 }\n  box { color: #8b8f95 }\n  box { color: #8b8f95 }\n}\n";
+    let map = Project::new("examples", &[("app.plm", scene)]).map();
+    assert!(step(&map).contains("these are only examples"), "{map}");
+    assert!(step(&map).contains("search the whole project for the name you choose"), "{map}");
 }

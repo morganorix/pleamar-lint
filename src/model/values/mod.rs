@@ -84,6 +84,8 @@ pub struct Value {
     pub sort: Sort,
     /// The value in one way of writing it.
     pub text: String,
+    /// The same value as the files are read: what names are matched with.
+    pub(in crate::model) key: Key,
     /// Where it is written.
     pub places: Vec<Place>,
     /// The name it already has.
@@ -170,6 +172,17 @@ pub(in crate::model) struct Files<'files> {
     mounted: BTreeSet<String>,
 }
 
+/// The rank of a name that exists for a value written at `places`, the lowest first: seen by all
+/// of them, then of a library, then declared in the file of one, then by file and line.
+pub(in crate::model) fn name_rank(
+    name: &Name,
+    is_seen_by_all: bool,
+    places: &[&str],
+) -> (bool, bool, bool, String, usize) {
+    let is_of_a_place = places.contains(&name.path.as_str());
+    (!is_seen_by_all, !name.in_library, !is_of_a_place, name.path.clone(), name.line)
+}
+
 /// A value in one way of writing it.
 pub(in crate::model) fn shown(sort: Sort, key: Key) -> String {
     let decimals = |thousandths: Key| match thousandths % 1000 {
@@ -220,9 +233,9 @@ impl<'files> Files<'files> {
         found
     }
 
-    /// The name to attach to a value written at `places`, among `names`: one that every place
-    /// sees, of a library before any other. A name the scene's own file gives to another value only
-    /// serves places that are all in libraries.
+    /// The name to attach to a value written at `places`, among `names`: the best ranked of those
+    /// that every place sees. A name the scene's own file gives to another value only serves places
+    /// that are all in libraries.
     fn attached<'of>(
         &self,
         names: impl Iterator<Item = &'of ((Sort, Key), Name)>,
@@ -231,17 +244,14 @@ impl<'files> Files<'files> {
         scenes: &[&SceneMap],
     ) -> Option<Name> {
         let all_in_libraries = places.iter().all(|path| self.by_path.get(path).is_some_and(|file| file.is_library));
-        let mut found: Option<&Name> = None;
-        for (_, name) in names.filter(|(of, _)| *of == value) {
-            let is_better = found.is_none_or(|held| name.in_library && !held.in_library);
-            if is_better
-                && (!name.is_overridden || all_in_libraries)
-                && self.is_seen_by_all(&name.path, places.iter().copied(), scenes)
-            {
-                found = Some(name);
-            }
-        }
-        found.cloned()
+        names
+            .filter(|(of, name)| *of == value && (!name.is_overridden || all_in_libraries))
+            .map(|(_, name)| name)
+            .filter(|name| self.is_seen_by_all(&name.path, places.iter().copied(), scenes))
+            .reduce(
+                |best, name| if name_rank(name, true, places) < name_rank(best, true, places) { name } else { best },
+            )
+            .cloned()
     }
 
     /// Every name that the files of `paths` give to a value, in the scene of file `scene`.
@@ -358,11 +368,7 @@ impl<'files> Files<'files> {
             .collect();
         for value in sorts.iter_mut().flat_map(|report| &mut report.common) {
             let paths: Vec<&str> = value.places.iter().map(|place| place.path.as_str()).collect();
-            let key = names
-                .iter()
-                .map(|(of, _)| *of)
-                .find(|(sort, key)| *sort == value.sort && shown(*sort, *key) == value.text);
-            value.named = key.and_then(|key| self.attached(names.iter(), key, &paths, &scenes));
+            value.named = self.attached(names.iter(), (value.sort, value.key), &paths, &scenes);
         }
     }
 
@@ -399,7 +405,7 @@ fn value(sort: Sort, key: Key, places: &[(&str, &Literal)], named: Option<&Name>
         })
         .collect();
     places.sort();
-    Value { sort, text: shown(sort, key), places, named: named.cloned() }
+    Value { sort, text: shown(sort, key), key, places, named: named.cloned() }
 }
 
 /// The most repeated first.

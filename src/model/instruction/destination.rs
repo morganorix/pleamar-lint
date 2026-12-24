@@ -1,72 +1,19 @@
-//! What to do for the common values: which files to create or complete, which values to name, and
-//! where. Data only: the words are written by the view. Only the first step is told.
+//! Where each value goes, under which name, and who has to import it.
 
-use crate::model::rule::Source;
+use super::Entry;
 use crate::model::structure::{Construction, Role, UnitKind, is_aside};
-use crate::model::values::{Answer, Files, Judgement, Sort, Value, judgement};
+use crate::model::values::{Files, Judgement, Sort, Value};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// How many values an instruction cites.
-pub const CITED: usize = 10;
 
 /// The name of the file of values when the project has none.
 const THEME: &str = "theme";
 
-/// A value to name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    /// The value and its places.
-    pub value: Value,
-    /// The name it has, or the one proposed.
-    pub name: String,
-    /// The file the `let` belongs to.
-    pub destination: String,
-    /// The `let` to delete once it has moved, as `file:line`.
-    pub moved_from: Option<String>,
-    /// Whether the destination already declares it.
-    pub is_declared: bool,
-    /// The roles it is written for, when there are several.
-    pub roles: Vec<String>,
-}
-
-/// A file that the step creates or completes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Target {
-    /// Its path.
-    pub path: String,
-    /// Whether it does not exist yet.
-    pub is_new: bool,
-    /// Whether it is a library (and not a scene).
-    pub is_library: bool,
-    /// The files that have to import it, with the path to write.
-    pub importers: Vec<(String, String)>,
-}
-
-/// The first step to take.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Instruction {
-    /// The sorts it is about.
-    pub sorts: Vec<Sort>,
-    /// The files to create or complete.
-    pub targets: Vec<Target>,
-    /// The values, the most repeated first.
-    pub entries: Vec<Entry>,
-    /// How many common values are left out.
-    pub more: usize,
-    /// The scenes to check.
-    pub scenes: Vec<String>,
-    /// Whether some file involved is a `strict` library.
-    pub has_strict: bool,
-    /// Whether some file involved is brought by `mount`.
-    pub has_mounted: bool,
-}
-
 /// What is known of the project while the values get a place.
-struct Project<'files> {
-    files: Files<'files>,
-    map: &'files Construction,
-    judgement: &'files Judgement,
+pub(super) struct Project<'files> {
+    pub files: Files<'files>,
+    pub map: &'files Construction,
+    pub judgement: &'files Judgement,
 }
 
 /// The folder of `path`, with its last `/`; empty at the root.
@@ -110,18 +57,33 @@ fn main_role(value: &Value) -> &str {
 }
 
 impl Project<'_> {
-    /// The scenes whose files hold a place of the value, the main ones first.
-    fn readers(&self, value: &Value) -> Vec<&str> {
-        let reads = |files: &[String]| value.places.iter().any(|place| files.contains(&place.path));
-        let scenes = self.map.scenes.iter().filter(|scene| reads(&scene.files));
-        scenes.filter_map(|scene| self.map.units.get(scene.scene)).map(|unit| unit.path.as_str()).collect()
+    /// The path of the unit numbered `unit`.
+    pub(super) fn path_of(&self, unit: usize) -> Option<&str> {
+        self.map.units.get(unit).map(|unit| unit.path.as_str())
     }
 
-    fn is_strict(&self, path: &str) -> bool {
+    /// The scenes that reach `path`, the main ones first.
+    pub(super) fn scenes_reading(&self, path: &str) -> Vec<&str> {
+        let scenes = self.map.scenes.iter().filter(|scene| scene.files.iter().any(|file| file == path));
+        scenes.filter_map(|scene| self.path_of(scene.scene)).collect()
+    }
+
+    /// The scenes whose files hold a place of the value, the main ones first.
+    pub(super) fn readers(&self, value: &Value) -> Vec<&str> {
+        let reads = |files: &[String]| value.places.iter().any(|place| files.contains(&place.path));
+        let scenes = self.map.scenes.iter().filter(|scene| reads(&scene.files));
+        scenes.filter_map(|scene| self.path_of(scene.scene)).collect()
+    }
+
+    pub(super) fn is_strict(&self, path: &str) -> bool {
         self.files.by_path.get(path).is_some_and(|file| file.is_strict)
     }
 
-    /// Whether a `let` of a scene cannot serve every place of the value.
+    fn is_library(&self, path: &str) -> bool {
+        self.files.by_path.get(path).is_some_and(|file| file.is_library)
+    }
+
+    /// Whether a `let` of one file cannot serve every place of the value.
     fn needs_library(&self, value: &Value) -> bool {
         let is_shared_component = |name: &str, path: &str| {
             self.map.units.iter().any(|unit| {
@@ -130,7 +92,13 @@ impl Project<'_> {
                     && matches!(unit.kind, UnitKind::Component(Role::Generic { .. } | Role::Shared { .. }))
             })
         };
-        self.readers(value).len() > 1
+        // A place in a library only takes a name of a library: one `let` there serves it alone.
+        let in_libraries: BTreeSet<&str> =
+            value.places.iter().map(|place| place.path.as_str()).filter(|path| self.is_library(path)).collect();
+        let is_mixed = !in_libraries.is_empty()
+            && (in_libraries.len() > 1 || value.places.iter().any(|place| !self.is_library(&place.path)));
+        is_mixed
+            || self.readers(value).len() > 1
             || value.places.iter().any(|place| {
                 self.is_strict(&place.path)
                     || self.map.mounted.contains(&place.path)
@@ -138,15 +106,15 @@ impl Project<'_> {
             })
     }
 
+    /// The files that the main scenes reach.
+    fn reached(&self) -> BTreeSet<&str> {
+        let scenes = self.map.scenes.iter().filter(|scene| !scene.aside);
+        scenes.flat_map(|scene| scene.files.iter().map(String::as_str)).collect()
+    }
+
     /// The library that already names the most values of `sort`, among those that may be edited.
     fn naming_library(&self, sort: Sort) -> Option<&str> {
-        let reached: BTreeSet<&str> = self
-            .map
-            .scenes
-            .iter()
-            .filter(|scene| !scene.aside)
-            .flat_map(|scene| scene.files.iter().map(String::as_str))
-            .collect();
+        let reached = self.reached();
         let libraries =
             self.files.by_path.iter().filter(|(path, file)| {
                 reached.contains(*path) && file.is_library && !file.is_generated && !is_aside(path)
@@ -170,6 +138,17 @@ impl Project<'_> {
         if let Some(path) = existing {
             return path.to_owned();
         }
+        // Else beside the library that names the most values.
+        let reached: BTreeSet<&str> = self.reached();
+        let mut libraries: Vec<_> = paths()
+            .filter(|path| reached.contains(path))
+            .filter_map(|path| {
+                let file = self.files.by_path.get(path).filter(|file| file.is_library && !file.is_generated)?;
+                (!file.named.is_empty()).then_some((Reverse(file.named.len()), path))
+            })
+            .collect();
+        libraries.sort();
+        let beside = libraries.first().map(|&(_, path)| folder_of(path));
         let names = paths().filter_map(|path| path.rsplit('/').next());
         let capitals = names.clone().filter(|name| name.starts_with(char::is_uppercase)).count();
         let name = if capitals * 2 > names.count() { "Theme" } else { THEME };
@@ -184,7 +163,7 @@ impl Project<'_> {
             let length = same.take_while(|(one, other)| one == other).map(|(one, _)| one.len()).sum();
             first.get(..length).unwrap_or_default()
         });
-        format!("{}{name}.plm", inside.or(common).unwrap_or_default())
+        format!("{}{name}.plm", beside.or(inside).or(common).unwrap_or_default())
     }
 
     /// A name that no file declares and no other value got.
@@ -205,29 +184,45 @@ impl Project<'_> {
         name
     }
 
+    /// The library that a value of `sort` goes to: one that names such values, else the theme. Never
+    /// one that imports a library that would then have to import it.
+    fn library_for(&self, value: &Value) -> String {
+        let is_a_circle = |library: &str| {
+            let imported = self.files.closure(library);
+            value.places.iter().any(|place| place.path != library && imported.contains(&place.path.as_str()))
+        };
+        let named = self.naming_library(value.sort).filter(|path| !is_a_circle(path));
+        named.map_or_else(|| self.theme(), str::to_owned)
+    }
+
+    /// The file that the `let` of a value without a name belongs to, when one file is enough.
+    fn home_of(&self, value: &Value) -> String {
+        let library = self.naming_library(value.sort);
+        if let Some(own) = value.places.iter().map(|place| place.path.as_str()).find(|path| self.is_library(path)) {
+            let seen = self.files.closure(own);
+            return library.filter(|path| seen.contains(path)).unwrap_or(own).to_owned();
+        }
+        let scene = self.readers(value).first().copied().unwrap_or_default();
+        let reached = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene));
+        let library = library.filter(|path| reached.is_some_and(|map| map.files.iter().any(|file| file == path)));
+        library.unwrap_or(scene).to_owned()
+    }
+
     /// Where the value goes and under which name.
-    fn entry(&self, value: Value, taken: &mut BTreeSet<String>) -> Entry {
+    pub(super) fn entry(&self, value: Value, taken: &mut BTreeSet<String>) -> Entry {
         let needs_library = self.needs_library(&value);
-        let is_library = |path: &str| self.files.by_path.get(path).is_some_and(|file| file.is_library);
-        let library = self.naming_library(value.sort).map(str::to_owned);
         let (destination, moved_from, is_declared) = match &value.named {
-            Some(named) if !needs_library || is_library(&named.path) => (named.path.clone(), None, true),
+            Some(named) if named.in_library || !needs_library && !self.holds_library(&value) => {
+                (named.path.clone(), None, true)
+            }
             Some(named) => {
                 let origin = format!("{}:{}", named.path, named.line);
-                (library.unwrap_or_else(|| self.theme()), Some(origin), false)
+                (self.library_for(&value), Some(origin), false)
             }
-            None if needs_library => (library.unwrap_or_else(|| self.theme()), None, false),
-            None => {
-                let scene = self.readers(&value).first().map(|path| (*path).to_owned()).unwrap_or_default();
-                let reached = self
-                    .map
-                    .scenes
-                    .iter()
-                    .find(|map| self.map.units.get(map.scene).is_some_and(|unit| unit.path == scene));
-                let library = library.filter(|path| reached.is_some_and(|map| map.files.contains(path)));
-                (library.unwrap_or(scene), None, false)
-            }
+            None if needs_library => (self.library_for(&value), None, false),
+            None => (self.home_of(&value), None, false),
         };
+        let is_provisional = value.named.is_none();
         let name = value.named.as_ref().map_or_else(|| self.free_name(&value, taken), |named| named.name.clone());
         // `colors:` of particles is the same role as `color:`.
         let role = |role: &str| if role == "colors" { "color".to_owned() } else { role.to_owned() };
@@ -237,11 +232,47 @@ impl Project<'_> {
         if roles.len() < 2 {
             roles.clear();
         }
-        Entry { value, name, destination, moved_from, is_declared, roles }
+        Entry { value, name, destination, moved_from, is_declared, roles, is_provisional }
+    }
+
+    fn holds_library(&self, value: &Value) -> bool {
+        value.places.iter().any(|place| self.is_library(&place.path))
+    }
+
+    /// Keeps a sort of values of a scene together: once one of them goes to a library, the others
+    /// that the scene reads go there too.
+    pub(super) fn gather(&self, entries: &mut [Entry]) {
+        let shared: Vec<(Sort, String, Vec<String>)> = entries
+            .iter()
+            .filter(|entry| self.is_library(&entry.destination) || self.is_new(&entry.destination))
+            .map(|entry| {
+                let readers = self.readers(&entry.value).into_iter().map(str::to_owned).collect();
+                (entry.value.sort, entry.destination.clone(), readers)
+            })
+            .collect();
+        for entry in entries {
+            if self.is_library(&entry.destination) || self.is_new(&entry.destination) {
+                continue;
+            }
+            let readers = self.readers(&entry.value);
+            let library = shared.iter().find(|(sort, _, scenes)| {
+                *sort == entry.value.sort && scenes.iter().any(|scene| readers.contains(&scene.as_str()))
+            });
+            let Some((_, library, _)) = library else { continue };
+            if entry.is_declared {
+                entry.moved_from = entry.value.named.as_ref().map(|named| format!("{}:{}", named.path, named.line));
+                entry.is_declared = false;
+            }
+            entry.destination.clone_from(library);
+        }
+    }
+
+    fn is_new(&self, path: &str) -> bool {
+        !self.files.by_path.contains_key(path)
     }
 
     /// The files that have to import `target`, a library, and the path each one writes.
-    fn importers(&self, target: &str, entries: &[Entry]) -> Vec<(String, String)> {
+    pub(super) fn importers(&self, target: &str, entries: &[Entry]) -> Vec<(String, String)> {
         let mut files: BTreeSet<&str> = BTreeSet::new();
         for entry in entries.iter().filter(|entry| entry.destination == target) {
             files.extend(self.readers(&entry.value));
@@ -258,57 +289,4 @@ impl Project<'_> {
         });
         files.into_iter().map(|file| (file.to_owned(), relative(file, target))).collect()
     }
-
-    fn instruction(&self) -> Option<Instruction> {
-        if !matches!(self.judgement.answer, Answer::Bypassed | Answer::Absent) {
-            return None;
-        }
-        let mut sorts = Vec::new();
-        let mut values: Vec<Value> = Vec::new();
-        for report in &self.judgement.sorts {
-            if matches!(report.answer, Answer::Bypassed | Answer::Absent) {
-                sorts.push(report.sort);
-                values.extend(report.common.iter().cloned());
-            }
-        }
-        values.sort_by(|first, second| {
-            let counts = second.places.len().cmp(&first.places.len());
-            counts.then_with(|| (first.sort, &first.text).cmp(&(second.sort, &second.text)))
-        });
-        let more = values.len().saturating_sub(CITED);
-        values.truncate(CITED);
-        let mut taken = BTreeSet::new();
-        let entries: Vec<Entry> = values.into_iter().map(|value| self.entry(value, &mut taken)).collect();
-        let paths: BTreeSet<&str> = entries.iter().map(|entry| entry.destination.as_str()).collect();
-        let targets: Vec<Target> = paths
-            .into_iter()
-            .map(|path| {
-                let file = self.files.by_path.get(path);
-                let is_library = file.is_none_or(|file| file.is_library);
-                let importers = if is_library { self.importers(path, &entries) } else { Vec::new() };
-                Target { path: path.to_owned(), is_new: file.is_none(), is_library, importers }
-            })
-            .collect();
-        let places = || entries.iter().flat_map(|entry| &entry.value.places);
-        let scenes: BTreeSet<&str> = entries.iter().flat_map(|entry| self.readers(&entry.value)).collect();
-        Some(Instruction {
-            sorts,
-            more,
-            scenes: scenes.into_iter().map(str::to_owned).collect(),
-            has_strict: places().any(|place| self.is_strict(&place.path)),
-            has_mounted: places().any(|place| self.map.mounted.contains(&place.path)),
-            targets,
-            entries,
-        })
-    }
-}
-
-/// The judgement of the values of a project and, when something is to be done, the first step.
-#[must_use]
-pub fn advice(sources: &[Source<'_>], map: &Construction) -> (Judgement, Option<Instruction>) {
-    let files = Files::new(sources, map);
-    let judgement = judgement(&files, map);
-    let project = Project { files, map, judgement: &judgement };
-    let instruction = project.instruction();
-    (judgement, instruction)
 }

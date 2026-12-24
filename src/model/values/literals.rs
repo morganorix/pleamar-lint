@@ -79,6 +79,22 @@ pub(in crate::model) struct Named {
     pub line: usize,
 }
 
+/// A `let` or a `spring`, wherever it is written.
+#[derive(Debug, Clone)]
+pub(in crate::model) struct Declaration {
+    pub name: String,
+    pub line: usize,
+    /// The component it is in.
+    pub component: Option<String>,
+    pub is_spring: bool,
+    /// What it holds, as written.
+    pub shown: String,
+    /// What it holds in one way of writing it.
+    pub canonical: String,
+    /// Whether only written values make it: two of them that look alike are alike.
+    pub is_literal: bool,
+}
+
 /// What one file writes.
 #[derive(Debug, Default)]
 pub(in crate::model) struct Written {
@@ -88,6 +104,10 @@ pub(in crate::model) struct Written {
     pub sizes_read: BTreeSet<String>,
     /// Every name a `let` outside components declares, with its value when it is one literal.
     pub declared: BTreeMap<String, Option<(Sort, Key)>>,
+    /// Every `let` and `spring`, those of components included.
+    pub declarations: Vec<Declaration>,
+    /// The paths it imports without a surname: their names are read as written there.
+    pub imports: BTreeSet<String>,
     /// Its header says that a program writes it.
     pub is_generated: bool,
     /// `library Name strict`.
@@ -140,6 +160,44 @@ fn size_of(token: &Token) -> Option<(Key, &str)> {
     match &token.kind {
         Kind::Number(written) => Some((thousandths(written.strip_suffix("px").unwrap_or(written))?, written.as_str())),
         _ => None,
+    }
+}
+
+/// A token as written.
+fn text_of(token: &Token) -> String {
+    match &token.kind {
+        Kind::Name(text) | Kind::Colour(text) | Kind::Number(text) => text.clone(),
+        Kind::Text { written, .. } => format!("\"{written}\""),
+        Kind::Mark(mark) => (*mark).to_owned(),
+        Kind::Line => String::new(),
+    }
+}
+
+/// Tokens as one would write them: no space inside a call.
+fn shown_of(value: &[Token]) -> String {
+    let mut shown = String::new();
+    let mut before: Option<&Token> = None;
+    for token in value {
+        let is_call = is_mark(Some(token), "(") && name_of(before).is_some();
+        let sticks = is_call || is_mark(before, "(") || is_mark(Some(token), ")") || is_mark(Some(token), ",");
+        if before.is_some() && !sticks {
+            shown.push(' ');
+        }
+        shown.push_str(&text_of(token));
+        before = Some(token);
+    }
+    shown
+}
+
+/// A token in one way of writing it.
+fn canonical_of(token: &Token) -> String {
+    match &token.kind {
+        Kind::Colour(written) => colour_key(written).map_or_else(|| written.clone(), |key| format!("#{key:08x}")),
+        Kind::Number(written) => duration_key(written)
+            .map(|key| format!("{key}us"))
+            .or_else(|| size_of(token).map(|(key, _)| format!("{key}m")))
+            .unwrap_or_else(|| written.clone()),
+        _ => text_of(token),
     }
 }
 
@@ -221,6 +279,30 @@ impl Walk<'_> {
         }
     }
 
+    /// `let name = …` or `spring name = …`, in a component or not.
+    fn record(&mut self, statement: &[Token], is_spring: bool) {
+        let Some(name) = name_of(statement.get(1)) else { return };
+        if !is_mark(statement.get(2), "=") {
+            return;
+        }
+        let value = statement.get(3..).unwrap_or_default();
+        let shown = shown_of(value);
+        let canonical: Vec<String> = value.iter().map(canonical_of).collect();
+        let is_literal = !value.is_empty()
+            && value
+                .iter()
+                .all(|token| matches!(token.kind, Kind::Colour(_) | Kind::Number(_) | Kind::Mark("," | "-")));
+        self.found.declarations.push(Declaration {
+            name: name.to_owned(),
+            line: statement.first().map_or(0, |token| token.line),
+            component: self.component(),
+            is_spring,
+            shown,
+            canonical: canonical.join(" "),
+            is_literal,
+        });
+    }
+
     /// The literals of a statement whose first word is `head`.
     fn literals(&mut self, head: &str, statement: &[Token]) {
         let property = is_mark(statement.get(1), ":");
@@ -277,12 +359,16 @@ impl Walk<'_> {
         let property = is_mark(statement.get(1), ":");
         match head {
             "let" if !property => {
+                self.record(statement, false);
                 if self.component().is_none() {
                     self.declare(statement);
                 }
             }
-            "spring" if !property => {}
+            "spring" if !property => self.record(statement, true),
             "import" if !property => {
+                if name_of(statement.get(2)) != Some("as") {
+                    self.found.imports.extend(written(statement.get(1)).map(str::to_owned));
+                }
                 self.found.joins.extend(written(statement.get(1)).map(str::to_owned));
             }
             "library" if !property => {

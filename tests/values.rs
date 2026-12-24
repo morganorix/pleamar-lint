@@ -112,9 +112,7 @@ fn code_that_ignores_a_name_is_bypassed_and_the_name_is_cited() {
     assert_eq!(answer(&map, "colour"), "bypassed");
     let step = step(&map);
     assert!(step.contains("ink"), "{map}");
-    for place in ["app.plm:3", "app.plm:4", "app.plm:5"] {
-        assert!(step.contains(place), "{place}: {map}");
-    }
+    assert!(step.contains("at app.plm:3 (written #FFF),4,5 (written #FFFFFFFF)"), "{map}");
 }
 
 #[test]
@@ -206,19 +204,35 @@ fn every_cited_place_holds_the_value() {
     let map = project.map();
     let mut cited = 0;
     for line in step(&map).lines() {
-        // `- #101010 ... written #101010: app.plm:6, kit/a.plm:3`
+        // `- #101010 ... at app.plm:6 (written #111); kit/a.plm:3,4×2`
         let Some((value, places)) = line.strip_prefix("- ").and_then(|line| line.split_once(" at ")) else { continue };
         let value = value.split_whitespace().next().unwrap();
-        for place in places.split(", ") {
-            let place = place.split_whitespace().next().unwrap();
-            let (path, number) = place.rsplit_once(':').unwrap();
+        for file in places.split("; ") {
+            let (path, numbers) = file.split_once(':').unwrap();
             let content = files.iter().find(|(name, _)| *name == path).unwrap().1;
-            let written = content.lines().nth(number.parse::<usize>().unwrap() - 1).unwrap();
-            assert!(written.contains(value), "{value} {place}: {written}");
-            cited += 1;
+            for number in numbers.split(',') {
+                let number: String = number.chars().take_while(char::is_ascii_digit).collect();
+                let written = content.lines().nth(number.parse::<usize>().unwrap() - 1).unwrap();
+                assert!(written.contains(value), "{value} {path}:{number}: {written}");
+                cited += 1;
+            }
         }
     }
     assert!(cited >= 9, "{map}");
+    let json = project.told(&["--structure", "--format", "json"]);
+    let mut listed = 0;
+    for place in json.split("{\"path\":\"").skip(1) {
+        let Some((path, rest)) = place.split_once("\",\"line\":") else { continue };
+        let Some((number, rest)) = rest.split_once(",\"written\":\"") else { continue };
+        let written = rest.split('"').next().unwrap();
+        let content = files.iter().find(|(name, _)| *name == path).unwrap().1;
+        assert!(
+            content.lines().nth(number.parse::<usize>().unwrap() - 1).unwrap().contains(written),
+            "{path}:{number}"
+        );
+        listed += 1;
+    }
+    assert!(listed >= 9, "{json}");
 }
 
 #[test]
@@ -238,4 +252,170 @@ fn json_says_what_the_text_says_twice_alike_and_writes_nothing() {
         assert!(json.contains(&line), "{line}: {json}");
     }
     assert_eq!(project.run(&["--structure", "--format", "github"]).status.code(), Some(2));
+}
+
+const THEME: &str = "library Theme {\n  let INK = #f5f7f5\n}\n";
+
+/// A scene that imports the theme, with `body` from its line 3.
+fn themed(body: &str) -> String {
+    format!("import \"theme.plm\"\nscene App {{\n{body}}}\n")
+}
+
+fn json_of(project: &Project) -> String {
+    project.told(&["--structure", "--format", "json"])
+}
+
+#[test]
+fn a_local_let_of_the_same_value_is_a_duplicate_to_delete() {
+    let scene = themed("  let INK = #F5F7F5\n  box { color: INK }\n");
+    let project = Project::new("dup-scene", &[("app.plm", &scene), ("theme.plm", THEME)]);
+    let map = project.map();
+    assert!(step(&map).contains("delete the local `let INK` at app.plm:3: it repeats theme.plm:2"), "{map}");
+    let json = json_of(&project);
+    assert!(json.contains("\"duplicates\":[{\"name\":\"INK\",\"path\":\"app.plm\",\"line\":3"), "{json}");
+
+    let scene = themed("  component Tile() {\n    let INK = #f5f7f5\n    box { color: INK }\n  }\n  Tile()\n");
+    let map = Project::new("dup-component", &[("app.plm", &scene), ("theme.plm", THEME)]).map();
+    assert!(step(&map).contains("delete the local `let INK` at app.plm:4: it repeats theme.plm:2"), "{map}");
+}
+
+#[test]
+fn a_local_let_of_another_value_is_kept_as_an_override() {
+    let cases = [
+        ("over-scene", themed("  let INK = #ff0000\n  box { color: INK }\n"), "app.plm:3"),
+        (
+            "over-component",
+            themed("  component Tile() {\n    let INK = #ff0000\n    box { color: INK }\n  }\n  Tile()\n"),
+            "app.plm:4",
+        ),
+    ];
+    for (name, scene, place) in cases {
+        let project = Project::new(name, &[("app.plm", &scene), ("theme.plm", THEME)]);
+        let map = project.map();
+        assert!(map.contains("local overrides, kept"), "{map}");
+        assert!(map.contains(&format!("`INK` at {place}: #ff0000 here, #f5f7f5 in theme.plm:2")), "{map}");
+        assert!(step(&map).contains("nothing to propose"), "{map}");
+        assert_eq!(answer(&map, "colour"), "present", "{map}");
+        let json = json_of(&project);
+        assert!(json.contains("\"overrides\":[{\"name\":\"INK\""), "{json}");
+        assert!(json.contains("\"duplicates\":[]"), "{json}");
+    }
+}
+
+#[test]
+fn a_parameter_whose_default_is_the_common_value_is_neither() {
+    let scene = themed("  component Tile(ink: color = INK) { box { color: ink } }\n  Tile()\n  Tile(ink: #ff0000)\n");
+    let project = Project::new("param", &[("app.plm", &scene), ("theme.plm", THEME)]);
+    let map = project.map();
+    assert!(!map.contains("local overrides"), "{map}");
+    assert!(!map.contains("delete the local"), "{map}");
+    assert_eq!(answer(&map, "colour"), "present", "{map}");
+    assert!(json_of(&project).contains("\"overrides\":[]"));
+}
+
+#[test]
+fn a_library_keeps_its_own_name_before_that_of_the_scene() {
+    let kit = "library Kit {\n  let INK = #f5f7f5\n  component Card() {\n    box { color: #f5f7f5 }\n    box { color: #f5f7f5 }\n    box { color: #f5f7f5 }\n  }\n}\n";
+    let scene = "import \"kit.plm\"\nscene App {\n  let INK = #f5f7f5\n  Card()\n}\n";
+    let project = Project::new("visible", &[("app.plm", scene), ("kit.plm", kit)]);
+    let map = project.map();
+    assert!(step(&map).contains("use `INK`, declared in kit.plm:2"), "{map}");
+    assert!(step(&map).contains("delete the local `let INK` at app.plm:3"), "{map}");
+    assert!(json_of(&project).contains("\"destination\":\"kit.plm\""));
+}
+
+#[test]
+fn a_place_in_a_library_takes_no_name_of_the_scene() {
+    let kit = "library Kit {\n  component Card() {\n    box { color: #123456 }\n    box { color: #123456 }\n    box { color: #123456 }\n  }\n}\n";
+    let scene = "import \"kit.plm\"\nscene App {\n  Card()\n}\n";
+    let project = Project::new("in-library", &[("app.plm", scene), ("kit.plm", kit)]);
+    let map = project.map();
+    assert!(step(&map).contains("complete kit.plm"), "{map}");
+    assert!(json_of(&project).contains("\"destination\":\"kit.plm\""));
+}
+
+#[test]
+fn a_scene_to_check_blocks_no_other() {
+    let part = "part Boxes {\n  box { color: #445566 }\n  box { color: #445566 }\n  box { color: #445566 }\n}\n";
+    let app = "scene App {\n  include \"boxes.plm\"\n}\n";
+    let bench = "import \"gone.plm\"\nscene Bench {\n  include \"boxes.plm\"\n}\n";
+    let project = Project::new("blocked", &[("app.plm", app), ("bench.plm", bench), ("boxes.plm", part)]);
+    let map = project.map();
+    assert_eq!(answer(&map, "colour"), "absent", "{map}");
+    assert!(map.contains("values of the project: absent"), "{map}");
+    assert!(map.contains("to check, not judged: scene Bench (bench.plm): not found bench.plm:1: gone.plm"), "{map}");
+    assert!(step(&map).contains("also read by bench.plm, which is to check: bench.plm, boxes.plm"), "{map}");
+    let json = json_of(&project);
+    assert!(json.contains("\"answer\":\"absent\""), "{json}");
+    assert!(json.contains("{\"file\":\"boxes.plm\",\"scenes\":[\"bench.plm\"]}"), "{json}");
+}
+
+#[test]
+fn a_sort_of_a_scene_is_not_scattered() {
+    let part =
+        "part Shared {\n  text \"a\" { size: 11.5 }\n  text \"b\" { size: 11.5 }\n  text \"c\" { size: 11.5 }\n}\n";
+    let one = "scene One {\n  include \"shared.plm\"\n  text \"d\" { size: 13 }\n  text \"e\" { size: 13 }\n  text \"f\" { size: 13 }\n}\n";
+    let two = "scene Two {\n  include \"shared.plm\"\n}\n";
+    let other = "scene Three {\n  text \"g\" { size: 17 }\n  text \"h\" { size: 17 }\n  text \"i\" { size: 17 }\n}\n";
+    let files = [("one.plm", one), ("two.plm", two), ("shared.plm", part), ("three.plm", other)];
+    let project = Project::new("scattered", &files);
+    let map = project.map();
+    let line = |value: &str| step(&map).lines().find(|line| line.starts_with(value)).unwrap().to_owned();
+    assert!(line("- 11.5 ").contains("in theme.plm"), "{map}");
+    assert!(line("- 13 ").contains("in theme.plm"), "{map}");
+    assert!(line("- 17 ").contains("in three.plm"), "{map}");
+    assert!(step(&map).contains("one.plm adds `import \"theme.plm\"`"), "{map}");
+    assert!(json_of(&project).contains("\"destination\":\"three.plm\""));
+}
+
+#[test]
+fn a_new_file_goes_beside_the_library_of_another_sort() {
+    let palette = "library Palette {\n  let INK = #010203\n}\n";
+    let scene = |name: &str| {
+        format!(
+            "import \"common/palette.plm\"\nscene {name} {{\n  text \"a\" {{ size: 13; color: INK }}\n  text \"b\" {{ size: 13 }}\n  text \"c\" {{ size: 13 }}\n}}\n"
+        )
+    };
+    let project = Project::new(
+        "beside",
+        &[("one.plm", &scene("One")), ("two.plm", &scene("Two")), ("common/palette.plm", palette)],
+    );
+    let map = project.map();
+    assert!(step(&map).contains("create common/theme.plm"), "{map}");
+    assert!(json_of(&project).contains("\"path\":\"common/theme.plm\""));
+}
+
+#[test]
+fn a_proposed_name_is_told_provisional_and_the_project_names_are_cited() {
+    let scene = "scene App {\n  let ink = #000001\n  let paper = #000002\n  let edge = #000003\n  let last = #000004\n  box { color: #8b8f95 }\n  box { color: #8b8f95 }\n  box { border: 1, #8b8f95 }\n}\n";
+    let project = Project::new("provisional", &[("app.plm", scene)]);
+    let map = project.map();
+    let step = step(&map);
+    assert!(step.contains("provisional name `tint_8b8f95`"), "{map}");
+    assert!(step.contains("name it after the role"), "{map}");
+    assert!(step.contains("keep the provisional name only if no role stands out"), "{map}");
+    assert!(step.contains("Default: one name per role"), "{map}");
+    let names = step.lines().find(|line| line.contains("names the project already uses")).unwrap();
+    assert_eq!(names.matches('`').count(), 6, "{map}");
+    let json = json_of(&project);
+    assert!(json.contains("\"provisional\":true"), "{json}");
+    assert!(json.contains("\"known_names\":[\""), "{json}");
+}
+
+#[test]
+fn places_are_grouped_by_file_in_the_text_only() {
+    let project = Project::new("grouped", &[("app.plm", &boxes(3, "#123456"))]);
+    let map = project.map();
+    assert!(step(&map).contains("at app.plm:2,3,4"), "{map}");
+    let json = json_of(&project);
+    for line in [2, 3, 4] {
+        assert!(json.contains(&format!("{{\"path\":\"app.plm\",\"line\":{line},")), "{json}");
+    }
+}
+
+#[test]
+fn an_override_is_told_even_in_a_scene_to_check() {
+    let scene = "import \"theme.plm\"\nimport \"gone.plm\"\nscene App {\n  let INK = max (1, 2)\n}\n";
+    let map = Project::new("over-unchecked", &[("app.plm", scene), ("theme.plm", THEME)]).map();
+    assert!(map.contains("`INK` at app.plm:4: max(1, 2) here"), "{map}");
 }

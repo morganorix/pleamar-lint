@@ -12,6 +12,8 @@ All notable changes to this project are written here. The format follows
   (docs/structure.md).
 - `--structure` tells whether the common values of a project (colours, durations, text sizes) have names, for each
   scene and for the project, and gives the first step to take; `--format json` gives the same.
+- `--structure` tells apart a local `let` or `spring` that takes the name of a common one: a duplicate to delete, or an
+  override that is kept. Proposed names are told provisional; a scene to check no longer blocks the others.
 
 ### Fixed
 

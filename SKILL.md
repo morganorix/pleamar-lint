@@ -32,6 +32,8 @@ To follow the step it gives:
 - ask before changing a project that nobody asked you to change;
 - do the gestures in the order given, one step only, then run its checks;
 - where it asks a question, take the default unless you know better, and say which you chose;
+- a proposed name is provisional: read the cited places and name the value after the role they share;
+- delete only the duplicates it lists; a local override is meant, keep it;
 - never edit a file marked as generated; if the step cannot be followed as written, say so instead of adapting it
   silently.
 

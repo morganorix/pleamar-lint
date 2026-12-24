@@ -36,6 +36,23 @@ parameter default; a text size; a duration **in a calculation** (`t > 200ms`, `m
 `after`, `for`, `every`, `hold`, `wait`, `keep` or in a range, the language takes only a written duration: those
 repeated are told in one line, with their counts and no places, and change no answer.
 
+## Names and local overrides
+
+A common value is a default that what uses it may replace, in its own file. A `let` or `spring` of a scene (its parts
+included) or of a component, with the name and the kind of one declared by a library visible from there, is:
+
+- **a duplicate** when both are the same written value: the step asks to delete it (`file:line` of both), even if no
+  value is repeated three times;
+- **an override** when the value differs: listed apart (`local overrides, kept`), never deleted, never counted as a
+  repetition or as a name being ignored. Two computed values written alike are neither.
+
+Visible from a component are its library and what that imports, plus what the scene imports when the library is not
+`strict`. An `import … as Name` gives other names and is not counted. A parameter whose default is the common value
+(`component Tile(ink: color = INK)`) is neither a duplicate nor an override.
+
+A value written in a library only takes a name of a library: that one or one it imports. A library's name is preferred
+to a scene's.
+
 A file whose first ten lines hold a comment saying `generated` or `do not edit` is never edited: its values are not
 proposed. The names it declares exist.
 
@@ -49,26 +66,38 @@ proposed. The names it declares exist.
 | absent | values are repeated and nothing names any |
 | to check | an import is not found (where the answer would be absent or not needed), or generated files hide a repetition |
 
-Each sort has its answer, for each scene and for the project (its main scenes). The answer of the project is the
-gravest, in the order of the table (`to check` is the gravest).
+Each sort has its answer, for each scene and for the project (its main scenes). A scene `to check` for a sort is left
+out of the project's answer for that sort, and told apart with what it lacks; a sort is `to check` for the project only
+when no main scene can judge it. The answer of the project is the gravest of the sorts, in the order of the table,
+`to check` only when all three are.
 
 ## The first step
 
-Given when the answer of the project is `bypassed` or `absent`, for the sorts that are: at most ten values, the most
-repeated first, with every `file:line` and the name they have or a proposed one (`tint_ff0000`, `text_size_14`,
-`duration_600ms`), the files to create or complete and who imports them, the gestures in order, the rules of the
-language that matter, the questions of meaning each with its default answer, and the checks. A value stays in its
-scene when that scene alone reads it; a library is created or completed when two scenes or a shared component read
-it, with the library that already names such values first, else `theme.plm`. The references given (ISO/IEC
-5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter nor a project that follows it
-is certified or conform.
+Given when a sort of the project is `bypassed` or `absent`, or when there is a duplicate to delete: at most ten values,
+the most repeated first, with the places of each grouped by file (`card.plm:335,336×2`), the name they have or a
+provisional one, the files to create or complete and who imports them, the gestures in order, the rules of the
+language that matter, the questions of meaning each with its default answer, and the checks.
+
+- **Destination.** A value stays in its scene when that scene alone reads it, and in its library when only one library
+  writes it. A library is created or completed when two scenes, a shared component or several files read it: the one
+  that already names such values first, else `theme.plm`, created beside the library of another sort when there is one.
+- **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
+  the scene reads go there too.
+- **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.
+  The step asks to name each after the role its places share, in the form of the project's names (three are cited).
+- **Scenes to check.** A file of the step that such a scene reads too is said so.
+
+The references given (ISO/IEC 5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter
+nor a project that follows it is certified or conform.
 
 ## JSON
 
 `--structure --format json` writes one object on one line: `format_version` (1; raised when a field is removed,
 renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and common values with their places),
-`scenes`, `unnameable`, `instruction` (`null` when there is nothing to propose), `units`, `doubts`, and `text`: every
-line of the text output, without its indentation.
+`scenes`, `duplicates` and `overrides` (`name`, `path`, `line`, `spring`, `value`, `common_path`, `common_line`,
+`common_value`), `unnameable`, `instruction` (`null` when there is nothing to propose; its values carry `provisional`,
+and it has `duplicates`, `known_names` and `unchecked`, the files that a scene to check reads), `units`, `doubts`, and
+`text`: every line of the text output, without its indentation. Places are one entry each, not grouped.
 
 ## What the map says
 

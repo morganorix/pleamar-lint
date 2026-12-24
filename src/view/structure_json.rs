@@ -4,7 +4,7 @@
 use crate::core::quote::quoted;
 use crate::model::instruction::{Entry, Instruction, Target};
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
-use crate::model::values::{Judgement, Place, SortReport, Value};
+use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
@@ -30,6 +30,20 @@ fn place(place: &Place) -> String {
         quoted(&place.written),
         quoted(&place.role),
         optional(place.component.as_deref()),
+    )
+}
+
+fn local(local: &Local) -> String {
+    format!(
+        "{{\"name\":{},\"path\":{},\"line\":{},\"spring\":{},\"value\":{},\"common_path\":{},\"common_line\":{},\"common_value\":{}}}",
+        quoted(&local.name),
+        quoted(&local.path),
+        local.line,
+        local.is_spring,
+        quoted(&local.value),
+        quoted(&local.common_path),
+        local.common_line,
+        quoted(&local.common_value),
     )
 }
 
@@ -74,8 +88,9 @@ fn scenes(judgement: &Judgement) -> String {
 
 fn entry(entry: &Entry) -> String {
     format!(
-        "{{\"name\":{},\"destination\":{},\"declared\":{},\"moved_from\":{},\"value\":{}}}",
+        "{{\"name\":{},\"provisional\":{},\"destination\":{},\"declared\":{},\"moved_from\":{},\"value\":{}}}",
         quoted(&entry.name),
+        entry.is_provisional,
         quoted(&entry.destination),
         entry.is_declared,
         optional(entry.moved_from.as_deref()),
@@ -102,12 +117,20 @@ fn instruction(step: Option<&Instruction>) -> String {
         || "null".to_owned(),
         |step| {
             format!(
-                "{{\"sorts\":{},\"files\":{},\"values\":{},\"more\":{},\"check\":{}}}",
+                "{{\"sorts\":{},\"files\":{},\"values\":{},\"more\":{},\"check\":{},\"duplicates\":{},\
+                 \"known_names\":{},\"unchecked\":{}}}",
                 list(step.sorts.iter().map(|sort| quoted(sort.name()))),
                 list(step.targets.iter().map(target)),
                 list(step.entries.iter().map(entry)),
                 step.more,
                 strings(&step.scenes),
+                list(step.duplicates.iter().map(local)),
+                strings(&step.known_names),
+                list(
+                    step.unchecked.iter().map(|(file, scenes)| {
+                        format!("{{\"file\":{},\"scenes\":{}}}", quoted(file), strings(scenes))
+                    })
+                ),
             )
         },
     )
@@ -157,11 +180,13 @@ pub fn structure_json(map: &Construction, judgement: &Judgement, step: Option<&I
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         list(judgement.sorts.iter().map(sort)),
         scenes(judgement),
+        list(judgement.shadows.duplicates.iter().map(local)),
+        list(judgement.shadows.overrides.iter().map(local)),
         list(unnameable),
         instruction(step),
         units(map),

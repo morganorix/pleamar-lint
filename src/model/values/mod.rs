@@ -2,10 +2,13 @@
 //! more in the files a scene reaches, and whether names for them exist. Nothing is read here.
 
 mod literals;
+mod overrides;
 
 pub use literals::Sort;
+pub use overrides::{Local, Shadows};
 
 use crate::model::rule::Source;
+use crate::model::rules::links::Links;
 use crate::model::structure::{Construction, SceneMap, UnitKind};
 use literals::{Key, Literal, Written, is_neutral, written_by};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +70,10 @@ pub struct Name {
     pub path: String,
     /// Its line.
     pub line: usize,
+    /// Whether that file is a library.
+    pub in_library: bool,
+    /// Whether the scene's own file gives the name to another value.
+    pub is_overridden: bool,
 }
 
 /// A value written often enough to be common.
@@ -118,6 +125,16 @@ pub struct SceneReport {
     pub missing: Vec<String>,
     /// The generated files whose values could make a value common.
     pub generated: Vec<String>,
+    /// Its duplicates and overrides.
+    pub shadows: Shadows,
+}
+
+impl SceneReport {
+    /// Whether some sort of its values cannot be judged.
+    #[must_use]
+    pub fn is_to_check(&self) -> bool {
+        self.sorts.iter().any(|report| report.answer == Answer::ToCheck)
+    }
 }
 
 /// A duration repeated where the language takes no name: only told.
@@ -140,11 +157,15 @@ pub struct Judgement {
     pub answer: Answer,
     /// Durations that cannot be named, over the main scenes.
     pub unnameable: Vec<Unnameable>,
+    /// Duplicates and overrides of the main scenes.
+    pub shadows: Shadows,
 }
 
 /// What the files of a project write, under their paths.
 pub(in crate::model) struct Files<'files> {
     pub by_path: BTreeMap<&'files str, Written>,
+    /// The files each one imports without a surname.
+    pub imports: BTreeMap<&'files str, Vec<&'files str>>,
 }
 
 /// A value in one way of writing it.
@@ -171,8 +192,17 @@ impl<'files> Files<'files> {
             .filter(|unit| matches!(unit.kind, UnitKind::Component(_)))
             .map(|unit| unit.name.as_str())
             .collect();
-        let by_path = sources.iter().map(|source| (source.path, written_by(source.text, &components))).collect();
-        Self { by_path }
+        let by_path: BTreeMap<&str, Written> =
+            sources.iter().map(|source| (source.path, written_by(source.text, &components))).collect();
+        let links = Links::new(sources);
+        let imports = sources.iter().enumerate().map(|(number, source)| {
+            let written = by_path.get(source.path).into_iter().flat_map(|file| &file.imports);
+            let found = written.flat_map(|path| links.found(number, path));
+            let paths = found.filter_map(|file| sources.get(file).map(|source| source.path));
+            (source.path, paths.collect())
+        });
+        let imports = imports.collect();
+        Self { by_path, imports }
     }
 
     /// The files of `paths` with what they write.
@@ -183,23 +213,31 @@ impl<'files> Files<'files> {
         paths.iter().filter_map(|path| self.by_path.get_key_value(path.as_str())).map(|(path, found)| (*path, found))
     }
 
-    /// The name each value has in a scene. A `let` of the scene's own file wins over an imported one
-    /// of the same name.
+    /// The name each value has in a scene: that of a library before any other.
     fn names(&self, paths: &[String], scene: &str) -> BTreeMap<(Sort, Key), Name> {
         let own = self.by_path.get(scene);
         let read: BTreeSet<&str> =
             self.of(paths).flat_map(|(_, found)| found.sizes_read.iter().map(String::as_str)).collect();
-        let mut names = BTreeMap::new();
+        let mut names: BTreeMap<(Sort, Key), Name> = BTreeMap::new();
         for (path, found) in self.of(paths) {
             for named in &found.named {
-                let is_size_name = named.sort != Sort::TextSize || read.contains(named.name.as_str());
+                if named.sort == Sort::TextSize && !read.contains(named.name.as_str()) {
+                    continue;
+                }
                 let is_overridden = path != scene
                     && own.is_some_and(|own| {
                         own.declared.get(&named.name).is_some_and(|value| *value != Some((named.sort, named.key)))
                     });
-                if is_size_name && !is_overridden {
-                    let name = Name { name: named.name.clone(), path: path.to_owned(), line: named.line };
-                    names.entry((named.sort, named.key)).or_insert(name);
+                let name = Name {
+                    name: named.name.clone(),
+                    path: path.to_owned(),
+                    line: named.line,
+                    in_library: found.is_library,
+                    is_overridden,
+                };
+                let held = names.entry((named.sort, named.key)).or_insert_with(|| name.clone());
+                if name.in_library && !held.in_library {
+                    *held = name;
                 }
             }
         }
@@ -246,7 +284,12 @@ impl<'files> Files<'files> {
                 let mut common: Vec<Value> = written
                     .iter()
                     .filter(|((of, _), places)| *of == sort && places.len() >= COMMON)
-                    .map(|(&(_, key), places)| value(sort, key, places, names.get(&(sort, key))))
+                    .map(|(&(_, key), places)| {
+                        let is_library = |path: &str| self.by_path.get(path).is_some_and(|file| file.is_library);
+                        let all_in_libraries = places.iter().all(|(path, _)| is_library(path));
+                        let usable = names.get(&(sort, key)).filter(|name| !name.is_overridden || all_in_libraries);
+                        value(sort, key, places, usable)
+                    })
                     .collect();
                 sort_values(&mut common);
                 let of_sort = names.iter().filter(|((of, _), _)| *of == sort);
@@ -272,6 +315,7 @@ impl<'files> Files<'files> {
             sorts,
             missing: scene.missing.clone(),
             generated: involved.into_iter().collect(),
+            shadows: self.shadows(&scene.files, path),
         }
     }
 
@@ -316,8 +360,11 @@ fn sort_values(values: &mut [Value]) {
 }
 
 /// The report of `sort` over several scenes: the gravest answer, the values of all, each place once.
+/// A scene that cannot be judged for the sort is left out, unless no scene can.
 fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
-    let reports = || scenes.iter().flat_map(|scene| scene.sorts.iter().filter(|report| report.sort == sort));
+    let all = || scenes.iter().flat_map(|scene| scene.sorts.iter().filter(|report| report.sort == sort));
+    let is_judged = all().any(|report| report.answer != Answer::ToCheck);
+    let reports = || all().filter(move |report| !is_judged || report.answer != Answer::ToCheck);
     let mut values: BTreeMap<&str, Value> = BTreeMap::new();
     for value in reports().flat_map(|report| &report.common) {
         let merged = values.entry(&value.text).or_insert_with(|| Value { places: Vec::new(), ..value.clone() });
@@ -325,7 +372,9 @@ fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
         let known: BTreeSet<String> = merged.places.iter().map(|place| place.path.clone()).collect();
         merged.places.extend(value.places.iter().filter(|place| !known.contains(&place.path)).cloned());
         merged.places.sort();
-        merged.named = merged.named.take().or_else(|| value.named.clone());
+        if merged.named.as_ref().is_none_or(|held| !held.in_library) {
+            merged.named = value.named.clone().or_else(|| merged.named.take());
+        }
     }
     let mut common: Vec<Value> = values.into_values().collect();
     sort_values(&mut common);
@@ -351,9 +400,17 @@ pub(in crate::model) fn judgement(files: &Files<'_>, map: &Construction) -> Judg
         .collect();
     let main: Vec<&SceneReport> = scenes.iter().filter(|scene| !scene.aside).collect();
     let sorts: Vec<SortReport> = Sort::ALL.into_iter().map(|sort| merged(sort, &main)).collect();
-    let answer = gravest(sorts.iter().map(|report| report.answer));
+    // `to check` for the project only when no sort of any scene could be judged.
+    let judged = sorts.iter().map(|report| report.answer).filter(|answer| *answer != Answer::ToCheck);
+    let answer =
+        if sorts.iter().all(|report| report.answer == Answer::ToCheck) { Answer::ToCheck } else { gravest(judged) };
     let paths: BTreeSet<String> =
         map.scenes.iter().filter(|scene| !scene.aside).flat_map(|scene| scene.files.iter().cloned()).collect();
     let unnameable = files.unnameable(&paths.into_iter().collect::<Vec<_>>());
-    Judgement { scenes, sorts, answer, unnameable }
+    // Every override is told; a duplicate is only proposed by a scene that is judged for some sort.
+    let mut shadows = Shadows::merged(main.iter().map(|scene| &scene.shadows));
+    let judged = main.iter().filter(|scene| scene.sorts.iter().any(|report| report.answer != Answer::ToCheck));
+    let proposed = Shadows::merged(judged.map(|scene| &scene.shadows)).duplicates;
+    shadows.duplicates.retain(|local| proposed.contains(local));
+    Judgement { scenes, sorts, answer, unnameable, shadows }
 }

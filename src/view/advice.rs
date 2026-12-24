@@ -2,7 +2,7 @@
 //! so that a person or a program without any other context can follow it.
 
 use crate::model::instruction::{Entry, Instruction, Target};
-use crate::model::values::{Judgement, Place, Sort, SortReport};
+use crate::model::values::{Judgement, Local, Place, SceneReport, Sort, SortReport};
 use std::collections::BTreeMap;
 
 /// The words for a test, an example or a prototype.
@@ -48,6 +48,11 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
         lines.extend(scene.missing.iter().map(|missing| format!("    not found: {missing}")));
         lines.extend(scene.generated.iter().map(|path| format!("    generated, its values are not proposed: {path}")));
     }
+    lines.extend(judgement.scenes.iter().filter(|scene| !scene.aside && scene.is_to_check()).map(unchecked_line));
+    if !judgement.shadows.overrides.is_empty() {
+        lines.push("local overrides, kept (the common value stays the default)".to_owned());
+        lines.extend(judgement.shadows.overrides.iter().map(override_line));
+    }
     if !judgement.unnameable.is_empty() {
         let each: Vec<String> = judgement.unnameable.iter().map(|one| format!("{} ×{}", one.text, one.count)).collect();
         lines.push(format!("repeated, but the language takes no name here: {}", each.join(", ")));
@@ -55,29 +60,53 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
     }
 }
 
-/// `path:line`, with how the value is written there when it differs, and how many times.
+/// A main scene that is left out of the answers, with what it lacks.
+fn unchecked_line(scene: &SceneReport) -> String {
+    let mut lacks: Vec<String> = scene.missing.iter().map(|missing| format!("not found {missing}")).collect();
+    lacks.extend(scene.generated.iter().map(|path| format!("generated {path}")));
+    format!("to check, not judged: scene {} ({}): {}", scene.name, scene.path, lacks.join(", "))
+}
+
+fn kind(local: &Local) -> &'static str {
+    if local.is_spring { "spring" } else { "let" }
+}
+
+fn override_line(local: &Local) -> String {
+    format!(
+        "- `{}` at {}:{}: {} here, {} in {}:{}",
+        local.name, local.path, local.line, local.value, local.common_value, local.common_path, local.common_line
+    )
+}
+
+/// The places by file, `path:line,line×2 (written x); path:line`.
 fn places(entry: &Entry) -> String {
-    let mut found: BTreeMap<(&str, usize), Vec<&Place>> = BTreeMap::new();
+    let mut found: BTreeMap<&str, BTreeMap<usize, Vec<&Place>>> = BTreeMap::new();
     for place in &entry.value.places {
-        found.entry((&place.path, place.line)).or_default().push(place);
+        found.entry(&place.path).or_default().entry(place.line).or_default().push(place);
     }
-    let each: Vec<String> = found
+    let files: Vec<String> = found
         .into_iter()
-        .map(|((path, line), on_line)| {
-            let mut told = format!("{path}:{line}");
-            if on_line.len() > 1 {
-                told = format!("{told} ×{}", on_line.len());
-            }
-            let mut written: Vec<&str> =
-                on_line.iter().map(|place| place.written.as_str()).filter(|one| *one != entry.value.text).collect();
-            written.dedup();
-            if !written.is_empty() {
-                told = format!("{told} (written {})", written.join(" and "));
-            }
-            told
+        .map(|(path, lines)| {
+            let each: Vec<String> = lines.into_iter().map(|(line, on_line)| line_of(entry, line, &on_line)).collect();
+            format!("{path}:{}", each.join(","))
         })
         .collect();
-    each.join(", ")
+    files.join("; ")
+}
+
+/// One line of a file: how many times, and how the value is written there when it differs.
+fn line_of(entry: &Entry, line: usize, on_line: &[&Place]) -> String {
+    let mut told = line.to_string();
+    if on_line.len() > 1 {
+        told = format!("{told}×{}", on_line.len());
+    }
+    let mut written: Vec<&str> =
+        on_line.iter().map(|place| place.written.as_str()).filter(|one| *one != entry.value.text).collect();
+    written.dedup();
+    if !written.is_empty() {
+        told = format!("{told} (written {})", written.join(" and "));
+    }
+    told
 }
 
 /// The line of one value: what it is, its name, then every place that writes it.
@@ -87,7 +116,7 @@ fn value_line(entry: &Entry) -> String {
     let wanted = match (&entry.moved_from, &entry.value.named) {
         (Some(origin), _) => format!("move `{name}` from {origin} to {file}"),
         (None, Some(named)) => format!("use `{name}`, declared in {}:{}", named.path, named.line),
-        (None, None) => format!("new name `{name}` in {file}"),
+        (None, None) => format!("provisional name `{name}` in {file}"),
     };
     format!(
         "- {} ({}, {}; {wanted}) at {}",
@@ -140,7 +169,9 @@ fn gesture_lines(step: &Instruction, lines: &mut Vec<String>) {
     if step.targets.iter().any(|target| !target.importers.is_empty()) {
         gestures.push("add the `import` lines told under files".to_owned());
     }
-    gestures.push("at each place of the values above, replace the written value with its name".to_owned());
+    if !step.entries.is_empty() {
+        gestures.push("at each place of the values above, replace the written value with its name".to_owned());
+    }
     for entry in &step.entries {
         if let Some(origin) = &entry.moved_from {
             gestures.push(format!(
@@ -149,6 +180,18 @@ fn gesture_lines(step: &Instruction, lines: &mut Vec<String>) {
             ));
         }
     }
+    gestures.extend(step.duplicates.iter().map(|local| {
+        format!(
+            "delete the local `{} {}` at {}:{}: it repeats {}:{} ({}), which it sees without it",
+            kind(local),
+            local.name,
+            local.path,
+            local.line,
+            local.common_path,
+            local.common_line,
+            local.common_value
+        )
+    }));
     gestures.push("run the checks below".to_owned());
     lines.push("steps, in this order".to_owned());
     lines.extend(gestures.iter().enumerate().map(|(number, gesture)| format!("{}. {gesture}", number + 1)));
@@ -166,6 +209,7 @@ fn rule_lines(step: &Instruction, lines: &mut Vec<String>) {
         lines.push("- a library holds only `let`, `spring` and components".to_owned());
         lines.push("- a `let` of the scene wins over an imported `let` of the same name".to_owned());
     }
+    lines.push("- a local value may replace the common one where the context asks for it: in a component, a parameter whose default is the common value (`component Tile(ink: color = INK)`, replaced by `Tile(ink: #ff0000)`) or a `let` of the component; in a scene, pleamar notices a `let` that takes an imported name: take another name".to_owned());
     if step.has_strict {
         lines.push(
             "- a component of a `strict` library reads no name of the scene: its file imports the values".to_owned(),
@@ -183,41 +227,74 @@ fn rule_lines(step: &Instruction, lines: &mut Vec<String>) {
 }
 
 fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
+    if step.entries.is_empty() {
+        return;
+    }
     lines
         .push("questions of meaning: take the default unless you know better, and note the choice you made".to_owned());
-    lines.push("- does each proposed name say what its value is for? Default: keep the proposed name".to_owned());
+    if step.entries.iter().any(|entry| entry.is_provisional) {
+        lines.push("- a provisional name repeats the value, so it lies as soon as the value changes (this linter does not know the role). Default: read the cited places, name it after the role they share (\"muted text\", \"caption size\"), in the form of the names of the project; keep the provisional name only if no role stands out, and note it".to_owned());
+        if !step.known_names.is_empty() {
+            let names: Vec<String> = step.known_names.iter().map(|name| format!("`{name}`")).collect();
+            lines.push(format!("  names the project already uses: {}", names.join(", ")));
+        }
+    }
     for entry in &step.entries {
         if !entry.roles.is_empty() {
             lines.push(format!(
-                "- {} is written for {}: one role or several? Default: one name, `{}`",
+                "- {} is written for {}: one role or several? Default: one name per role, not a single name by force",
                 entry.value.text,
                 entry.roles.join(" and "),
-                entry.name
             ));
         }
         if entry.value.named.is_some() {
             lines.push(format!(
-                "- `{}` exists: does it mean what each place of {} means? Default: yes, use it",
+                "- `{}` exists: does it mean what each place of {} means? Default: yes where the role is the same, else another name for that role",
                 entry.name, entry.value.text
             ));
         }
     }
 }
 
+/// The files of the step that a scene to check reads, one line for those scenes.
+fn unchecked_files(step: &Instruction) -> Vec<String> {
+    let mut found: BTreeMap<&[String], Vec<&str>> = BTreeMap::new();
+    for (file, scenes) in &step.unchecked {
+        found.entry(scenes).or_default().push(file);
+    }
+    let lines = found.into_iter().map(|(scenes, files)| {
+        format!(
+            "- also read by {}, which is to check: {} (verify that scene once what it lacks is there)",
+            scenes.join(" and "),
+            files.join(", ")
+        )
+    });
+    lines.collect()
+}
+
 /// The lines of the first step.
 #[must_use]
 pub fn step_lines(step: &Instruction) -> Vec<String> {
     let sorts: Vec<&str> = step.sorts.iter().map(|sort| sort.name()).collect();
+    let title = if sorts.is_empty() {
+        "instruction, step 1: delete the duplicates of common values".to_owned()
+    } else {
+        format!("instruction, step 1: name the common values ({})", sorts.join(", "))
+    };
     let mut lines = vec![
-        format!("instruction, step 1: name the common values ({})", sorts.join(", ")),
+        title,
         "before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator".to_owned(),
         "goal: each repeated value has one name in one place, so that it changes in one place".to_owned(),
         "reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified".to_owned(),
-        "files".to_owned(),
     ];
-    lines.extend(step.targets.iter().map(target_line));
-    lines.push("values, the most repeated first (move only `let` and `spring` whose value is a literal)".to_owned());
-    lines.extend(step.entries.iter().map(value_line));
+    if !step.entries.is_empty() {
+        lines.push("files".to_owned());
+        lines.extend(step.targets.iter().map(target_line));
+        lines
+            .push("values, the most repeated first (move only `let` and `spring` whose value is a literal)".to_owned());
+        lines.extend(step.entries.iter().map(value_line));
+    }
+    lines.extend(unchecked_files(step));
     if step.more > 0 {
         lines.push(format!("and {} more: run `pleamar-lint --structure` again after this step", step.more));
     }

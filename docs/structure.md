@@ -25,7 +25,9 @@ scenes.
 ## Common values
 
 A **common value** is a colour, a duration or a text size written three times or more in the files one scene reaches,
-outside `let` and `spring`. Two ways of writing one colour (`#FFF`, `#ffffff`) are one value; two opacities are two.
+outside `spring` and outside a `let` whose whole value is one literal (that one is the name of the value). A literal
+inside a calculated `let` (`let faint = mix(#8b8f95, ink, t)`) is counted like any other; a bare number there is no
+text size. Two ways of writing one colour (`#FFF`, `#ffffff`) are one value; two opacities are two.
 A text size is the `size:` of a `text` or an `input`.
 
 **Never counted** (they are no choice of design): `0ms` (no time), a fully transparent colour, a text size of 0.
@@ -38,17 +40,22 @@ repeated are told in one line, with their counts and no places, and change no an
 
 ## Which names a file sees
 
-One rule answers for the names, the duplicates and the destinations. An `import … as Name` gives other names and is
-not counted.
+One rule answers for the name attached to a value, the duplicates and the destinations. An `import … as Name` gives
+other names and is not counted. The list of the names of the project, which decides between `bypassed` and `absent`
+(and is told as a count), is another thing: an inventory of every name the files of a scene declare, whoever sees each
+one.
 
 - **A scene and its parts**: their own names, then what they import.
 - **A library**, `strict` or not: its own names and what it imports. What the step proposes never counts on the names
   of the scene that uses it.
 - **A file brought by `mount`**: its own names and its imports (and its parameters), never those of the scene.
 
-The name proposed for a value is one that the file of each of its places sees, the file's own first; a library's name
-is preferred to a scene's. When no existing name is seen by all, the step gives the `import` that makes one visible.
-When that import would close a circle, the name moves to another destination instead.
+The name attached to a value (`named` in JSON) is one that every place of it sees: a name of a file loaded by
+`mount` or imported with `as` is not attached to a place that does not see it. Among the names every place sees, a
+library's comes first, then that of the file of a place. When the step finds no such name, it gives the `import` that
+makes one visible. When that import would close a circle, the name moves to another destination instead: the other
+libraries that name such values, then the theme, each only if it closes no circle, else a new file that imports
+nothing.
 
 ## Names and local overrides
 
@@ -68,6 +75,8 @@ proposed. The names it declares exist.
 
 ## Answers
 
+The words are explained in the output, under the summary.
+
 | Answer | When |
 |---|---|
 | not needed | nothing repeated and nothing named |
@@ -85,7 +94,7 @@ are judged. The answer of the project is the gravest of the sorts, in the order 
 ## The first step
 
 Given when a sort of the project is `bypassed` or `absent`, or when there is a duplicate to delete: at most ten values,
-the most repeated first, with the places of each grouped by file (`card.plm:335,336×2`), the name they have or a
+the most repeated first, with the places of each grouped by file, one line for each file (`card.plm:335,336×2`), the name they have or a
 provisional one, the files to create or complete and who imports them, the gestures in order, the rules of the
 language that matter, the questions of meaning each with its default answer, and the checks.
 
@@ -97,6 +106,16 @@ language that matter, the questions of meaning each with its default answer, and
   the scene reads go there too. This is decided over all the values, before the list is cut to ten.
 - **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.
   The step asks to name each after the role its places share, in the form of the project's names (three are cited).
+- **What moves and what is replaced.** At each place only the written value is replaced by the name, even inside a
+  calculation, which stays where it is. Only a `let` whose whole value is one literal may be moved, when its value line
+  says `move`.
+- **Left aside.** A test, example or prototype file that writes a cited value too is told in one line with its count of
+  places: it does not count and no step changes it.
+- **Images.** The step gives one `pleamar --scene X.plm --film <folder> --seconds 2` for each scene to check. The logic
+  of a filmed scene really runs, and a scene at rest shows neither its pages nor its menus: they are opened with
+  `--mouse` (`emit:`), or what was not seen is noted.
+- **Again.** Once the step is done, `--structure` is run again: step 1 comes back with the next values, until no value
+  is written three times or more where a name can stand.
 - **Duplicates alone.** When no value is to be named, the goal, the steps and the end criterion speak of the
   duplicates.
 - **Scenes to check.** A file of the step that such a scene reads too is said so.
@@ -110,7 +129,8 @@ nor a project that follows it is certified or conform.
 renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and common values with their places),
 `scenes`, `duplicates` and `overrides` (`name`, `path`, `line`, `spring`, `value`, `common_path`, `common_line`,
 `common_value`), `unnameable`, `instruction` (`null` when there is nothing to propose; its values carry `provisional`,
-and it has `duplicates`, `known_names` and `unchecked`, the files that a scene to check reads), `units`, `doubts`, and
+and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
+files set aside that write cited values, each with its count of places), `units`, `doubts`, and
 `text`: every line of the text output, without its indentation. Places are one entry each, not grouped.
 
 ## What the map says

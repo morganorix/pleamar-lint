@@ -246,6 +246,18 @@ fn is_calculated(statement: &[Token], position: usize, callers: &[Option<&str>])
     is_operand || is_argument
 }
 
+/// Whether `let name = …` holds more than one written value: what it writes is then counted as
+/// anywhere else. A `let` whose whole value is one literal is the name of it.
+fn is_calculation(statement: &[Token]) -> bool {
+    let value = statement.get(3..).unwrap_or_default();
+    let one = match value {
+        [token] => Some(token),
+        [minus, token] if is_mark(Some(minus), "-") => Some(token),
+        _ => None,
+    };
+    is_mark(statement.get(2), "=") && !value.is_empty() && one.and_then(value_of).is_none()
+}
+
 /// The reading of one file.
 struct Walk<'components> {
     components: &'components BTreeSet<&'components str>,
@@ -315,7 +327,8 @@ impl Walk<'_> {
         let is_call = !property
             && (self.components.contains(last)
                 || (last.starts_with(char::is_uppercase) && is_mark(statement.get(1), "(")));
-        let takes_colour = (property && COLOUR_PROPERTIES.contains(&head)) || head == "component" || is_call;
+        let takes_colour =
+            (property && COLOUR_PROPERTIES.contains(&head)) || head == "component" || head == "let" || is_call;
         let callers = callers_of(statement);
         for (position, token) in statement.iter().enumerate() {
             let Some((sort, key, text)) = value_of(token) else { continue };
@@ -362,6 +375,9 @@ impl Walk<'_> {
                 self.record(statement, false);
                 if self.component().is_none() {
                     self.declare(statement);
+                }
+                if is_calculation(statement) {
+                    self.literals(head, statement);
                 }
             }
             "spring" if !property => self.record(statement, true),

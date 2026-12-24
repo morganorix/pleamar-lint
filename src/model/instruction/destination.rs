@@ -127,9 +127,10 @@ impl Placement<'_> {
         scenes.into_iter().all(|scene| self.files.sees(file, self.files_of(scene)).contains(&target))
     }
 
-    /// The library that values of `sort` already have: one that the scenes reading `value` see,
-    /// then the one that names the most such values; among those that may be edited.
-    fn naming_library(&self, value: &Value) -> Option<&str> {
+    /// The libraries that values of `sort` already have, the best first: one that the scenes
+    /// reading `value` see, then the one that names the most such values; among those that may be
+    /// edited.
+    fn naming_libraries(&self, value: &Value) -> Vec<&str> {
         let reached = self.reached();
         let readers = self.readers(value);
         let libraries =
@@ -145,7 +146,7 @@ impl Placement<'_> {
             .filter(|&(_, count, _)| count > 0)
             .collect();
         ranked.sort_by_key(|&(seeing, count, path)| (Reverse(seeing), Reverse(count), path));
-        ranked.first().map(|&(_, _, path)| path)
+        ranked.into_iter().map(|(_, _, path)| path).collect()
     }
 
     /// Whether some place of `value` that does not see `library` is imported by it.
@@ -235,16 +236,29 @@ impl Placement<'_> {
         name
     }
 
-    /// The library that a value goes to: one that names such values, else the theme. Never one that
-    /// imports a library that would then have to import it.
+    /// The library that a value goes to: one that names such values, else the theme, else a new
+    /// file that imports nothing. Never one that imports a file that would then have to import it.
     fn library_for(&self, value: &Value) -> String {
-        let named = self.naming_library(value).filter(|path| !self.is_a_circle(path, value));
-        named.map_or_else(|| self.theme(), str::to_owned)
+        if let Some(path) = self.naming_libraries(value).into_iter().find(|path| !self.is_a_circle(path, value)) {
+            return path.to_owned();
+        }
+        let theme = self.theme();
+        if !self.is_a_circle(&theme, value) {
+            return theme;
+        }
+        let stem = theme.strip_suffix(".plm").unwrap_or(&theme);
+        let mut number = 2;
+        let mut path = format!("{stem}_{number}.plm");
+        while !self.is_new(&path) {
+            number += 1;
+            path = format!("{stem}_{number}.plm");
+        }
+        path
     }
 
     /// The file that the `let` of a value without a name belongs to, when one file is enough.
     fn home_of(&self, value: &Value) -> String {
-        let library = self.naming_library(value);
+        let library = self.naming_libraries(value).first().copied();
         if let Some(own) = value.places.iter().map(|place| place.path.as_str()).find(|path| self.is_library(path)) {
             return library.filter(|path| self.sees(own, path)).unwrap_or(own).to_owned();
         }
@@ -275,15 +289,7 @@ impl Placement<'_> {
         };
         let is_provisional = value.named.is_none();
         let name = value.named.as_ref().map_or_else(|| self.free_name(&value, taken), |named| named.name.clone());
-        // `colors:` of particles is the same role as `color:`.
-        let role = |role: &str| if role == "colors" { "color".to_owned() } else { role.to_owned() };
-        let mut roles: Vec<String> = value.places.iter().map(|place| role(&place.role)).collect();
-        roles.sort();
-        roles.dedup();
-        if roles.len() < 2 {
-            roles.clear();
-        }
-        Entry { value, name, destination, moved_from, is_declared, roles, is_provisional }
+        Entry { value, name, destination, moved_from, is_declared, is_provisional }
     }
 
     fn holds_library(&self, value: &Value) -> bool {

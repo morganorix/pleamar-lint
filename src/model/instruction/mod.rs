@@ -28,8 +28,6 @@ pub struct Entry {
     pub moved_from: Option<String>,
     /// Whether the destination already declares it.
     pub is_declared: bool,
-    /// The roles it is written for, when there are several.
-    pub roles: Vec<String>,
     /// Whether the name repeats the value until someone names it after its role.
     pub is_provisional: bool,
 }
@@ -70,6 +68,8 @@ pub struct Instruction {
     pub known_names: Vec<String>,
     /// The files of the step that a scene to check reads too, with those scenes.
     pub unchecked: Vec<(String, Vec<String>)>,
+    /// The files set aside that write cited values too, with how many places: they are not changed.
+    pub left_aside: Vec<(String, usize)>,
 }
 
 impl Placement<'_> {
@@ -98,6 +98,23 @@ impl Placement<'_> {
             }
         }
         found.into_iter().map(|(file, scenes)| (file.to_owned(), scenes)).collect()
+    }
+
+    /// The files that only scenes set aside reach and that write a value of `entries`.
+    fn left_aside(&self, entries: &[Entry]) -> Vec<(String, usize)> {
+        let files = |aside: bool| {
+            let scenes = self.map.scenes.iter().filter(move |scene| scene.aside == aside);
+            scenes.flat_map(|scene| scene.files.iter()).collect::<BTreeSet<&String>>()
+        };
+        let main = files(false);
+        let cited: BTreeSet<(Sort, &str)> =
+            entries.iter().map(|entry| (entry.value.sort, entry.value.text.as_str())).collect();
+        let found = files(true).into_iter().filter(|file| !main.contains(file)).map(|file| {
+            let written = self.files.written_values(std::slice::from_ref(file));
+            let count = written.iter().filter(|(sort, text)| cited.contains(&(*sort, text.as_str()))).count();
+            (file.clone(), count)
+        });
+        found.filter(|&(_, count)| count > 0).collect()
     }
 
     /// The common values of the sorts that are to be named.
@@ -155,6 +172,7 @@ impl Placement<'_> {
             has_mounted: places().any(|place| self.map.mounted.contains(&place.path)),
             known_names: self.known_names(),
             unchecked: self.unchecked(&touched),
+            left_aside: self.left_aside(&entries),
             duplicates,
             targets,
             entries,

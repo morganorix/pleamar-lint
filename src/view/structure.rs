@@ -4,7 +4,7 @@
 use crate::model::instruction::Instruction;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use crate::model::values::Judgement;
-use crate::view::advice::{ASIDE, advice_lines, summary};
+use crate::view::advice::{ANSWER_WORDS, ASIDE, advice_lines, summary};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many names of a list are shown.
@@ -124,6 +124,7 @@ pub fn structure_lines(map: &Construction, judgement: &Judgement, step: Option<&
             "summary: {unresolved} unresolved calls and missing files, {of_the_engine} names that may be of the engine's library"
         ),
         summary(judgement),
+        ANSWER_WORDS.to_owned(),
     ];
     lines.extend(advice_lines(judgement, step));
     let mut told = BTreeSet::new();

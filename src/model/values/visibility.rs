@@ -2,6 +2,7 @@
 //! names, the duplicates and the destinations all ask it.
 
 use super::Files;
+use crate::model::structure::SceneMap;
 
 impl Files<'_> {
     /// `path`, then every file that its imports without a surname reach, the nearest first.
@@ -18,6 +19,19 @@ impl Files<'_> {
     /// Whether `path` is the scene or one of its parts: a library and a mounted file are not.
     fn is_part_of_a_scene(&self, path: &str) -> bool {
         !self.mounted.contains(path) && self.by_path.get(path).is_some_and(|file| !file.is_library)
+    }
+
+    /// Whether every one of `paths` sees the names of `target` in each of `scenes` that reaches it.
+    pub(in crate::model) fn is_seen_by_all<'of>(
+        &self,
+        target: &str,
+        mut paths: impl Iterator<Item = &'of str>,
+        scenes: &[&SceneMap],
+    ) -> bool {
+        paths.all(|path| {
+            let mut reading = scenes.iter().filter(|scene| scene.files.iter().any(|file| file == path));
+            reading.all(|scene| self.sees(path, &scene.files).contains(&target))
+        })
     }
 
     /// The files whose names `path` sees in the scene that reaches `scene_files`, its own first. A

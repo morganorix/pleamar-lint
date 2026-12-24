@@ -16,6 +16,9 @@ fn counted(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
+/// What the words of the answers say, told where they are first used.
+pub const ANSWER_WORDS: &str = "  (absent: repeated and nothing names it; bypassed: names exist and code repeats values all the same; present: named, nothing repeated; not needed: nothing repeated or named; to check: a missing or generated file may change it)";
+
 /// The answer of each sort, on one line.
 fn answers(sorts: &[SortReport]) -> String {
     let each: Vec<String> =
@@ -85,20 +88,19 @@ fn override_line(local: &Local) -> String {
     )
 }
 
-/// The places by file, `path:line,line×2 (written x); path:line`.
-fn places(entry: &Entry) -> String {
+/// The places, one line for each file: `path:line,line×2 (written x)`.
+fn places(entry: &Entry) -> Vec<String> {
     let mut found: BTreeMap<&str, BTreeMap<usize, Vec<&Place>>> = BTreeMap::new();
     for place in &entry.value.places {
         found.entry(&place.path).or_default().entry(place.line).or_default().push(place);
     }
-    let files: Vec<String> = found
+    found
         .into_iter()
         .map(|(path, lines)| {
             let each: Vec<String> = lines.into_iter().map(|(line, on_line)| line_of(entry, line, &on_line)).collect();
-            format!("{path}:{}", each.join(","))
+            format!("    {path}:{}", each.join(","))
         })
-        .collect();
-    files.join("; ")
+        .collect()
 }
 
 /// One line of a file: how many times, and how the value is written there when it differs.
@@ -116,8 +118,8 @@ fn line_of(entry: &Entry, line: usize, on_line: &[&Place]) -> String {
     told
 }
 
-/// The line of one value: what it is, its name, then every place that writes it.
-fn value_line(entry: &Entry) -> String {
+/// The lines of one value: what it is and its name, then every file that writes it.
+fn value_lines(entry: &Entry) -> Vec<String> {
     let name = &entry.name;
     let file = &entry.destination;
     let wanted = match (&entry.moved_from, &entry.value.named) {
@@ -125,13 +127,13 @@ fn value_line(entry: &Entry) -> String {
         (None, Some(named)) => format!("use `{name}`, declared in {}:{}", named.path, named.line),
         (None, None) => format!("provisional name `{name}` in {file}"),
     };
-    format!(
-        "- {} ({}, {}; {wanted}) at {}",
+    let head = format!(
+        "- {} ({}, {}; {wanted}) at",
         entry.value.text,
         entry.value.sort.name(),
         counted(entry.value.places.len(), "place"),
-        places(entry)
-    )
+    );
+    std::iter::once(head).chain(places(entry)).collect()
 }
 
 /// The line of one file of the step.
@@ -153,7 +155,7 @@ fn library_name(path: &str) -> String {
 }
 
 fn gesture_lines(step: &Instruction, lines: &mut Vec<String>) {
-    let mut gestures = vec!["take an image of each scene to check, before any change".to_owned()];
+    let mut gestures = vec!["take the images told under checks, before any change".to_owned()];
     for target in &step.targets {
         let new: Vec<String> = step
             .entries
@@ -177,7 +179,7 @@ fn gesture_lines(step: &Instruction, lines: &mut Vec<String>) {
         gestures.push("add the `import` lines told under files".to_owned());
     }
     if !step.entries.is_empty() {
-        gestures.push("at each place of the values above, replace the written value with its name".to_owned());
+        gestures.push("at each place of the values above, replace the written value with its name, where it is: a calculation that holds it stays where it is".to_owned());
     }
     for entry in &step.entries {
         if let Some(origin) = &entry.moved_from {
@@ -208,6 +210,9 @@ fn gesture_lines(step: &Instruction, lines: &mut Vec<String>) {
 fn rule_lines(step: &Instruction, lines: &mut Vec<String>) {
     lines.push("rules of the language to keep".to_owned());
     lines.push("- a `let` is declared before the line that reads it".to_owned());
+    if !step.entries.is_empty() {
+        lines.push("- a name may hold a dot (`font.body`)".to_owned());
+    }
     if step.targets.iter().any(|target| target.is_library) {
         lines.push(
             "- `import \"file.plm\"` comes before `scene` or `library`; the path starts from the importing file"
@@ -240,20 +245,13 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
     lines
         .push("questions of meaning: take the default unless you know better, and note the choice you made".to_owned());
     if step.entries.iter().any(|entry| entry.is_provisional) {
-        lines.push("- a provisional name repeats the value, so it lies as soon as the value changes (this linter does not know the role). Default: read the cited places, name it after the role they share (\"muted text\", \"caption size\"), in the form of the names of the project; keep the provisional name only if no role stands out, and note it".to_owned());
+        lines.push("- a provisional name repeats the value, so it lies as soon as the value changes (this linter does not know the role). Default: read the cited places, name it after the role they share (\"muted text\", \"caption size\"), in the form of the names of the project; if they play several roles, one name per role; keep the provisional name only if no role stands out, and note it".to_owned());
         if !step.known_names.is_empty() {
             let names: Vec<String> = step.known_names.iter().map(|name| format!("`{name}`")).collect();
             lines.push(format!("  names the project already uses: {}", names.join(", ")));
         }
     }
     for entry in &step.entries {
-        if !entry.roles.is_empty() {
-            lines.push(format!(
-                "- {} is written for {}: one role or several? Default: one name per role, not a single name by force",
-                entry.value.text,
-                entry.roles.join(" and "),
-            ));
-        }
         if entry.value.named.is_some() {
             lines.push(format!(
                 "- `{}` exists: does it mean what each place of {} means? Default: yes where the role is the same, else another name for that role",
@@ -279,6 +277,18 @@ fn unchecked_files(step: &Instruction) -> Vec<String> {
     lines.collect()
 }
 
+/// How to take the images that prove nothing changed.
+fn image_lines(step: &Instruction, lines: &mut Vec<String>) {
+    lines.push("- images, before any change and after, the same frames both times:".to_owned());
+    lines
+        .extend(step.scenes.iter().map(|scene| format!("    pleamar --scene {scene} --film <new folder> --seconds 2")));
+    lines.push(
+        "  a film is not a sandbox: the logic of the scene really runs (it may launch programs or write files)"
+            .to_owned(),
+    );
+    lines.push("  a scene at rest shows neither its pages nor its menus: open those whose values change (`--mouse \"emit:name@300 click@900\"`), or note what was not seen".to_owned());
+}
+
 /// The lines of the first step.
 #[must_use]
 pub fn step_lines(step: &Instruction) -> Vec<String> {
@@ -301,9 +311,15 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     if !step.entries.is_empty() {
         lines.push("files".to_owned());
         lines.extend(step.targets.iter().map(target_line));
-        lines
-            .push("values, the most repeated first (move only `let` and `spring` whose value is a literal)".to_owned());
-        lines.extend(step.entries.iter().map(value_line));
+        lines.push("values, the most repeated first".to_owned());
+        lines.push("  at each place, only the written value is replaced by the name; only a `let` whose whole value is one literal may be moved, and only when its value line says `move`".to_owned());
+        lines.extend(step.entries.iter().flat_map(value_lines));
+    }
+    for (file, places) in &step.left_aside {
+        lines.push(format!(
+            "- left aside: {file} writes these values at {} ({ASIDE}: it does not count towards them and no step changes it; it keeps its written values)",
+            counted(*places, "place")
+        ));
     }
     lines.extend(unchecked_files(step));
     if step.more > 0 {
@@ -314,11 +330,14 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     question_lines(step, &mut lines);
     lines.push("checks".to_owned());
     lines.extend(step.scenes.iter().map(|scene| format!("- pleamar --check {scene}")));
-    lines.push("- the images taken after are those taken before".to_owned());
+    image_lines(step, &mut lines);
     lines.push("- pleamar-lint --structure".to_owned());
     lines.push("- the checks that the project documents (this linter does not know them)".to_owned());
     let told = if step.entries.is_empty() { "duplicates" } else { "values" };
     lines.push(format!("done when the checks pass, the images are unchanged and the {told} above are no longer told"));
+    if !step.entries.is_empty() {
+        lines.push("then run `pleamar-lint --structure` again: step 1 comes back with the next values; stop when no value is told any more (none is written three times or more where a name can stand)".to_owned());
+    }
     lines
 }
 

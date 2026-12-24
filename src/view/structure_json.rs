@@ -118,7 +118,7 @@ fn instruction(step: Option<&Instruction>) -> String {
         |step| {
             format!(
                 "{{\"sorts\":{},\"files\":{},\"values\":{},\"more\":{},\"check\":{},\"duplicates\":{},\
-                 \"known_names\":{},\"unchecked\":{}}}",
+                 \"known_names\":{},\"unchecked\":{},\"left_aside\":{}}}",
                 list(step.sorts.iter().map(|sort| quoted(sort.name()))),
                 list(step.targets.iter().map(target)),
                 list(step.entries.iter().map(entry)),
@@ -130,6 +130,11 @@ fn instruction(step: Option<&Instruction>) -> String {
                     step.unchecked.iter().map(|(file, scenes)| {
                         format!("{{\"file\":{},\"scenes\":{}}}", quoted(file), strings(scenes))
                     })
+                ),
+                list(
+                    step.left_aside
+                        .iter()
+                        .map(|(file, places)| format!("{{\"file\":{},\"places\":{places}}}", quoted(file)))
                 ),
             )
         },

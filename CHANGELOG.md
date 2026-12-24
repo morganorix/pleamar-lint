@@ -14,6 +14,10 @@ All notable changes to this project are written here. The format follows
   scene and for the project, and gives the first step to take; `--format json` gives the same.
 - `--structure` tells apart a local `let` or `spring` that takes the name of a common one: a duplicate to delete, or an
   override that is kept. Proposed names are told provisional; a scene to check no longer blocks the others.
+- The first step of `--structure` gives the places of a value one line for each file, the commands that film the scenes,
+  the files left aside and when to run it again; the answers are explained under the summary. A literal inside a
+  calculated `let` is counted. The name attached to a value is one that all its places see, and no `import` of a circle
+  is proposed, the theme included. The question about a value written for several properties is gone.
 
 ### Fixed
 

@@ -257,7 +257,7 @@ const ZONE: &str = "zone box z { size: 1, 1 }\n";
 #[test]
 fn every_way_of_depending_on_the_scene_is_a_use() {
     let on_press = |effect: &str| format!("{ZONE}    on press z {{\n      {effect}\n    }}");
-    let cases: [(&str, &str, String, &str); 13] = [
+    let cases: [(&str, &str, String, &str); 16] = [
         ("bare-service", "service bluetooth { on: bool }", "box { opacity: bluetooth.on }".into(), "bluetooth"),
         (
             "dotted-service",
@@ -275,6 +275,9 @@ fn every_way_of_depending_on_the_scene_is_a_use() {
         ("listen", "event done", "on done {\n    }".into(), "done"),
         ("listen-change", "fact open = 0", "on change open {\n    }".into(), "open"),
         ("listen-zone", "zone box stage { size: 1, 1 }", "on press stage {\n    }".into(), "stage"),
+        ("double-zone", "zone box stage { size: 1, 1 }", "on double stage {\n    }".into(), "stage"),
+        ("pinch-zone", "zone box stage { size: 1, 1 }", "on pinch stage {\n    }".into(), "stage"),
+        ("event-double", "event double", "on double {\n    }".into(), "double"),
         ("layer", "prop slide = 0", "layer face {\n      up while true { slide: 1 }\n    }".into(), "slide"),
     ];
     for (name, state, body, used) in cases {
@@ -288,6 +291,7 @@ fn what_a_component_receives_or_declares_is_not_a_use() {
     let cases = [
         ("parameter", "fact given = 0", "box { opacity: given }".to_owned()),
         ("click", "fact open = 0", "on click {\n    }".to_owned()),
+        ("key", "fact Escape = 0", "on keyup Escape {\n    }".to_owned()),
         ("own-zone", "zone box z { size: 1, 1 }", format!("on press z {{\n    }}\n    {ZONE}")),
         (
             "own-fact",

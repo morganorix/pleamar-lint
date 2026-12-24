@@ -84,10 +84,10 @@ pub(in crate::model) fn declaring(word: &str) -> Option<Declaring> {
     STATE_WORDS.iter().find(|(known, _)| *known == word).map(|(_, declaring)| *declaring)
 }
 
-/// The words after `on` that are not the name of an event.
+/// The words after `on` that are not the name of an event (`TRIGGERS` in the engine).
 const TRIGGERS: &[&str] = &[
-    "away", "blur", "carry", "change", "drag", "drop", "enter", "focus", "hold", "hover", "idle", "key", "leave",
-    "press", "release", "scroll", "still", "submit",
+    "away", "blur", "carry", "change", "double", "drag", "drop", "enter", "focus", "hold", "hover", "idle", "key",
+    "keyup", "leave", "pinch", "press", "release", "scroll", "still", "submit",
 ];
 
 /// The buttons that may come between `on press` and its zone.
@@ -231,7 +231,7 @@ pub(in crate::model) struct Declared {
     pub is_strict: bool,
     /// The line of its `component`.
     pub line: usize,
-    /// Its events, models and the other names it declares without a value (its zones are kept apart).
+    /// Its events, models and the other names it declares without a value, its zones included.
     pub own: BTreeSet<String>,
 }
 
@@ -721,7 +721,9 @@ impl Reader<'_> {
         let used = match (head, second) {
             ("emit", _) => second,
             ("on", Some(word)) if !TRIGGERS.contains(&word) => second,
-            ("on", Some("change" | "still" | "idle" | "key")) => None,
+            // Without a zone, `on double` listens to an event of that name.
+            ("on", Some("double")) if statement.len() == 2 => second,
+            ("on", Some("change" | "still" | "idle" | "key" | "keyup")) => None,
             ("on", Some(_)) => {
                 name_of(statement.get(2)).filter(|word| !BUTTONS.contains(word)).or_else(|| name_of(statement.get(3)))
             }

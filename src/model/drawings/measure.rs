@@ -11,11 +11,16 @@ pub(super) enum Atom {
     Number(i64),
     /// A `let` of the file or of what it sees.
     Name(String),
+    /// A parameter of the component around it.
+    Param(String),
     /// `+ - * /` or a parenthesis.
     Mark(&'static str),
     /// What depends on a parameter, a state, a turn or anything not understood.
     Unfixed,
 }
+
+/// The values of the parameters of a component, those that are known.
+pub(super) type Env = std::collections::BTreeMap<String, i64>;
 
 /// The atoms of `tokens`; `local` answers for the names declared around them.
 pub(super) fn atoms(tokens: &[Token], local: impl Fn(&str) -> Option<Vec<Atom>>) -> Vec<Atom> {
@@ -45,6 +50,8 @@ pub(super) fn atoms(tokens: &[Token], local: impl Fn(&str) -> Option<Vec<Atom>>)
 /// A reading of atoms from the first one.
 struct Reading<'atoms, Lookup> {
     atoms: &'atoms [Atom],
+    /// The values of the parameters that are known.
+    env: &'atoms Env,
     at: usize,
     lookup: Lookup,
 }
@@ -95,14 +102,15 @@ impl<Lookup: FnMut(&str) -> Option<i64>> Reading<'_, Lookup> {
         match found {
             Atom::Number(number) => Some(*number),
             Atom::Name(name) => (self.lookup)(name),
+            Atom::Param(name) => self.env.get(name).copied(),
             Atom::Mark(_) | Atom::Unfixed => None,
         }
     }
 }
 
 /// The value of `atoms` in thousandths, when it is fixed.
-pub(super) fn value_of(atoms: &[Atom], lookup: impl FnMut(&str) -> Option<i64>) -> Option<i64> {
-    let mut reading = Reading { atoms, at: 0, lookup };
+pub(super) fn value_of(atoms: &[Atom], env: &Env, lookup: impl FnMut(&str) -> Option<i64>) -> Option<i64> {
+    let mut reading = Reading { atoms, env, at: 0, lookup };
     let total = reading.sum()?;
     (reading.at == atoms.len()).then_some(total)
 }

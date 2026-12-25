@@ -56,9 +56,9 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
-- Rules `redrawn-shape` (a shape written again beside the generic or shared component that draws it) and
-  `redrawn-motion` (one animation written twice or more in a scene), in the starting configuration with
-  `report = true` ([rules](docs/rules.md#redrawn-shape)).
+- Rules `redrawn-shape` (a shape of the size and corner that a component declares to be, written again) and
+  `redrawn-motion` (one animation written twice or more in a scene, the members of one group counting as one), in
+  the starting configuration with `report = true` ([rules](docs/rules.md#redrawn-shape)).
 - `--structure` judges the last three stages instead of saying that they come later: sequences of calls assembled the
   same way three times or more, long files (over 1000 lines of code) holding several pages or surfaces, and the copied
   animations and drawings left. The first stage with something to do gives its step. JSON gains `later`. Information

@@ -186,7 +186,8 @@ impl Drawn {
     }
 }
 
-/// The reader that fills what `drawn` gives, one block after another.
+/// A [`Reader`] of the blocks of the files that keeps, for each component (by its unit number),
+/// what the blocks of its body draw and call.
 #[derive(Default)]
 struct Bodies(BTreeMap<usize, Drawn>);
 

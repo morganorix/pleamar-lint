@@ -1,12 +1,15 @@
-//! `redrawn-shape`: a shape with the kind, measures and corner of one that a generic or shared
-//! component draws, written again in a scene that reaches that component: it would not follow a
-//! change of the component. A fault when one component draws it with sure measures; a doubt when
-//! several do, or when its measures are only known by the default value of a parameter. Never
-//! judged: the shapes of the components that draw it, a generated file, a measure that is not
-//! fixed, and a shape without a corner whose measures are bare numbers.
+//! `redrawn-shape`: a shape of the size and corner that a component declares to be (its `size:`),
+//! written again in a scene that reaches that component: it would not follow a change of the
+//! component. The corner of a component is that of its shape, its zone or the component it calls
+//! at these measures. A fault when one component has this face with sure measures; a doubt when
+//! several do, when its measures are only known by the default value of a parameter, when its corner
+//! is not known, or when the shape is in a component of the same size. Never judged: the shapes of
+//! the one component of that size, a component with a measure that cannot be worked out, a
+//! generated file, a ring against a filled shape, and a shape without a corner whose measures are
+//! bare numbers.
 
 use crate::core::path::extension;
-use crate::model::drawings::{Candidate, shapes_by_scene};
+use crate::model::drawings::{Candidate, Face, Shape, ShapeScene, Spot, shapes_by_scene};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source};
 use crate::model::rules::redrawn::{NoOptions, located, named};
@@ -27,6 +30,58 @@ impl Configurable for RedrawnShape {
     }
 }
 
+/// What is known of the components whose face one place draws.
+#[derive(Default)]
+struct Place {
+    /// For each one, whether its measures are sure and whether its corner is known.
+    originals: BTreeMap<Candidate, (bool, bool)>,
+    /// The place is in a component of the same size.
+    is_in_one: bool,
+}
+
+/// Whether the shape is written in the component of `face`.
+fn is_inside(shape: &Shape, face: &Face) -> bool {
+    shape.spot.path == face.component.path && shape.component.as_ref() == Some(&face.component.name)
+}
+
+/// Whether `shape` draws what `face` declares.
+fn is_drawn_by(shape: &Shape, face: &Face) -> bool {
+    face.size == shape.size
+        && face.corner.as_ref().is_none_or(|corner| *corner == shape.corner)
+        && face.fill.is_none_or(|fill| fill.shares(shape.fill))
+}
+
+/// The places of one scene that draw the face of a component.
+fn gather(scene: &ShapeScene, places: &mut BTreeMap<(Spot, String), Place>) {
+    // A shape without a corner whose measures are bare numbers is too common to be compared.
+    for shape in scene.shapes.iter().filter(|shape| shape.is_named || !shape.corner.is_empty()) {
+        let is_in_one = scene.faces.iter().any(|face| face.size == shape.size && is_inside(shape, face));
+        for face in scene.faces.iter().filter(|face| !is_inside(shape, face) && is_drawn_by(shape, face)) {
+            let place = places.entry((shape.spot.clone(), shape.what.clone())).or_default();
+            place.is_in_one |= is_in_one;
+            let known = place.originals.entry(face.component.clone()).or_default();
+            known.0 |= !face.is_default;
+            known.1 |= face.corner.is_some();
+        }
+    }
+}
+
+/// The finding of a place.
+fn judged(line: usize, place: &Place) -> LineFinding {
+    let names = named(place.originals.keys());
+    if place.originals.len() > 1 {
+        LineFinding::doubt(line, format!("same shape as {names}: which one should this call?"))
+    } else if place.is_in_one {
+        LineFinding::doubt(line, format!("same size as {names}, in a component of that size too: should it call it?"))
+    } else if place.originals.values().any(|(_, has_corner)| !has_corner) {
+        LineFinding::doubt(line, format!("same size as {names}, whose corner is unknown: should this call it?"))
+    } else if place.originals.values().any(|(is_sure, _)| !is_sure) {
+        LineFinding::doubt(line, format!("same shape as {names} with its default values: should this call it?"))
+    } else {
+        LineFinding::new(line, format!("same shape as component {names}: call it"))
+    }
+}
+
 impl Rule for RedrawnShape {
     fn several_files(&self) -> bool {
         true
@@ -43,32 +98,12 @@ impl Rule for RedrawnShape {
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
         let scenes: Vec<Source<'_>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
-        // For each place, the components that draw its shape, and whether one does with sure measures.
-        let mut places: BTreeMap<_, BTreeMap<Candidate, bool>> = BTreeMap::new();
-        for seen in shapes_by_scene(&scenes) {
-            let mut originals: BTreeMap<&str, Vec<(&Candidate, bool)>> = BTreeMap::new();
-            for one in &seen {
-                if let Some(carrier) = &one.carrier {
-                    originals.entry(&one.what).or_default().push((carrier, !one.by_default));
-                }
-            }
-            for one in seen.iter().filter(|one| one.carrier.is_none()) {
-                for &(carrier, is_sure) in originals.get(one.what.as_str()).into_iter().flatten() {
-                    *places.entry(one.spot.clone()).or_default().entry(carrier.clone()).or_default() |= is_sure;
-                }
-            }
+        let mut places = BTreeMap::new();
+        for scene in shapes_by_scene(&scenes) {
+            gather(&scene, &mut places);
         }
-        let findings = places.into_iter().map(|(spot, originals)| {
-            let names = named(originals.keys());
-            let finding = if originals.len() > 1 {
-                let message = format!("same shape as {names}: which one should this call?");
-                LineFinding::doubt(spot.line, message)
-            } else if originals.values().all(|is_sure| *is_sure) {
-                LineFinding::new(spot.line, format!("same shape as component {names}: call it"))
-            } else {
-                let message = format!("same shape as {names} with its default values: should this call it?");
-                LineFinding::doubt(spot.line, message)
-            };
+        let findings = places.into_iter().map(|((spot, _), place)| {
+            let finding = judged(spot.line, &place);
             (spot.path, finding)
         });
         located(files, findings)

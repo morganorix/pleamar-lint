@@ -799,26 +799,29 @@ Exception: `// pleamar-lint: allow unused-name -- set by a script` on the line o
 
 ## redrawn-shape
 
-**Purpose:** a shape written again beside the component that draws it does not follow when the component changes.
-Two shapes are the same when they have the same kind, the same measures and the same corner, compared by **value**
-(`2 * H` is `40` when `H = 20`), in a scene that reaches the component. Only the shapes drawn inside a **generic or
-shared** component (two callers or more, [structure](structure.md)) are originals: what a component places
-with a call, its own `size:` and a zone are not its shape, and a component with one caller is no original. A fill and
-a border one above the other are one finding.
+**Purpose:** a shape that a component already declares to be, written again, does not follow when the component
+changes. The original of a shape is the component whose **`size:`** has its measures, not one that merely draws a
+small shape like it. The **face** of a component is that size, compared by **value** (`2 * H` is `40` when `H = 20`,
+`let`s followed), and the corner that covers it, taken in this order: from a shape of the component at that size;
+from a zone at that size; from a component it calls with exactly these measures as arguments (parameters replaced by
+the arguments or the default values, a few calls followed). Else the corner is unknown. Every component a scene
+reaches is compared, whatever its role (one caller is enough). A fill and a border one above the other are one
+finding; a ring (`stroke`) and a filled shape are not the same shape.
 
-- A **fault** when one component draws the shape with sure measures; it names the component, its file and line.
-- A **doubt** when several components draw it, or when its measures are only known by the default value of a
-  parameter (`w: number = WIDE`).
-- Never judged: the shapes of the components that draw it, scenes that share no file, a generated file, a shape with
-  a measure that cannot be worked out, and a shape **without a corner whose measures are bare numbers** (`10, 10`,
-  a `1` px line): such numbers say nothing about where the shape comes from. A rounded corner, or a measure written
-  with a `let`, makes it judged.
+- A **fault** when one component has this face with sure measures and the same corner; it names the component, its
+  file and line.
+- A **doubt** when several components have it, when its measures are only known by the default value of a parameter
+  (`w: number = WIDE`), when its corner is unknown, or when the shape is in a component that declares the same size.
+- Never judged: the shapes of the only component that declares that size, a component with a measure that cannot be
+  worked out, scenes that share no file, a generated file, and a shape **without a corner whose measures are bare
+  numbers** (`10, 10`, a `1` px line): such numbers say nothing about where the shape comes from. A rounded corner,
+  or a measure written with a name (a `let`, one of a component included), is compared.
 
 ```toml
 [rules.redrawn-shape]
 files = ["**/*.plm"]
 ```
-Faulty (`Chip` draws a box of `40, H` with `corner: 4`):
+Faulty (`Chip` declares `size: 40, H` and draws a box of that size with `corner: 4`):
 ```
 box { from: 5, 5; size: 40, H; corner: 4 }
 ```
@@ -828,11 +831,13 @@ Exception: `// pleamar-lint: allow redrawn-shape -- a shadow of the chip` on the
 ## redrawn-motion
 
 **Purpose:** one animation written twice or more in the files of a scene: a `prop`, its `follow` and its reset at
-once (`~0ms`), with the same spring and values; the names of parameters, turns and state are set apart.
+once (`~0ms`), with the same spring and values; the names of parameters, turns and state are set apart. The members
+of one group (`lag.x`, `lag.y`) declared in one block are one animation. Each scene is judged by itself.
 
-- One generic or shared component carries it: every other place is a **fault** that names it.
+- One generic or shared component carries it: every other place is a **fault** that names it, the second one inside
+  that component too.
 - No component carries it: every place is a **fault** that cites the others; make it a shared effect.
-- Several components carry it: a **doubt** at every place.
+- Several components carry it in one scene: a **doubt** at every place.
 
 Generated files are not read, and two scenes that share no file are counted apart.
 

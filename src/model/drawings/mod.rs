@@ -2,16 +2,18 @@
 //! exist for them, scene by scene (`docs/structure.md`). Nothing is read here and nothing is
 //! written for the user.
 
+mod faces;
 mod measure;
 mod reading;
 mod redrawn;
 
+pub(in crate::model) use faces::Face;
 pub(in crate::model) use reading::{Drawn, drawn_by, written_of};
-pub(in crate::model) use redrawn::{Seen, motions_by_scene, shapes_by_scene};
+pub(in crate::model) use redrawn::{Seen, Shape, ShapeScene, motions_by_scene, shapes_by_scene};
 
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
 use crate::model::values::{Answer, COMMON, Files, Unread};
-use measure::{Atom, shown, value_of};
+use measure::{Atom, Env, shown, value_of};
 use reading::{Element, Measures, Motion, VARYING, Word};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -139,6 +141,11 @@ pub struct Drawings {
 type Worth = Result<(i64, usize), usize>;
 
 impl Files<'_> {
+    /// Whether the file `path` says that it is generated.
+    fn is_generated(&self, path: &str) -> bool {
+        self.by_path.get(path).is_some_and(|file| file.is_generated)
+    }
+
     /// The first file of `seen` that declares a `let` called `name`, with what it holds.
     fn let_among<'of>(&'of self, name: &str, seen: &[&'of str]) -> Option<(&'of str, &'of Vec<Atom>)> {
         seen.iter()
@@ -190,7 +197,7 @@ impl<'scene, 'files: 'scene> Lets<'scene, 'files> {
         }
         let mut needed = 1;
         let value = self.declaration(path, name).and_then(|(file, atoms)| {
-            value_of(atoms, |one| {
+            value_of(atoms, &Env::new(), |one| {
                 let (value, deeper) = self.worth(file, one, below)?;
                 if deeper >= needed {
                     needed = deeper + 1;
@@ -236,31 +243,31 @@ fn extent_of(shape: &Measures, fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Ve
     Some(found.join(", "))
 }
 
-/// Which measures of an element are read: a parameter unknown, or at its default value.
-type Reads = fn(&Element) -> &Measures;
-
-/// The values of `measures` as the file `path` sees them.
+/// The values of `measures` as the file `path` sees them, `env` giving those of parameters.
 fn fixed_in<'lets, 'files>(
     lets: &'lets mut Lets<'files, 'files>,
     path: &'files str,
+    env: &'lets Env,
 ) -> impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>> + 'lets {
-    move |measures| measures.iter().map(|atoms| value_of(atoms, |name| lets.value(path, name, DEPTH))).collect()
+    move |measures| measures.iter().map(|atoms| value_of(atoms, env, |name| lets.value(path, name, DEPTH))).collect()
+}
+
+/// Whether `element` draws something: a layout without a fill does not.
+fn is_drawn(element: &Element) -> bool {
+    !matches!(element.kind.as_str(), "row" | "column") || element.written.contains_key("fill")
 }
 
 /// The elements of `drawn` that are one above the other, by block, position and size.
 fn stacks_of<'drawn>(
     drawn: &'drawn Drawn,
-    reads: Reads,
     fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>>,
 ) -> BTreeMap<(usize, &'drawn str, String), Layers<'drawn>> {
     let mut stacks: BTreeMap<(usize, &str, String), Layers<'drawn>> = BTreeMap::new();
     for (number, element) in drawn.elements.iter().enumerate() {
-        // A layout without a fill draws nothing.
-        let is_bare = matches!(element.kind.as_str(), "row" | "column") && !element.written.contains_key("fill");
-        if reads(element).size.is_empty() || is_bare {
+        if element.measures.size.is_empty() || !is_drawn(element) {
             continue;
         }
-        let size = fixed(&reads(element).size);
+        let size = fixed(&element.measures.size);
         let same = size.as_ref().map_or_else(|| element.size_written.clone(), |found| format!("{found:?}"));
         // Without a written position nothing says that two shapes are one above the other.
         let (position, same) = match &element.position {
@@ -278,28 +285,28 @@ fn stacks_of<'drawn>(
 struct Outline<'drawn> {
     first: &'drawn Element,
     told: String,
-    has_corner: bool,
+    size: Vec<i64>,
+    /// Empty when the corners are square.
+    corner: Vec<i64>,
 }
 
 /// The outline of `stack`, or nothing when it draws nothing or a measure is not fixed.
 fn outline_of<'drawn>(
     stack: &Layers<'drawn>,
-    reads: Reads,
     fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>>,
 ) -> Option<Outline<'drawn>> {
     let shapes: Vec<&Element> = stack.elements.iter().copied().filter(|element| !element.is_zone).collect();
     let (first, size) = (shapes.first().copied()?, stack.size.as_ref()?);
-    let corners = shapes.iter().map(|shape| fixed(&reads(shape).corner)).collect::<Option<Vec<_>>>()?;
-    let extents = shapes.iter().map(|shape| extent_of(reads(shape), fixed)).collect::<Option<BTreeSet<_>>>()?;
-    let corner = corners.into_iter().find(|corner| corner.iter().any(|one| *one != 0));
-    let has_corner = corner.is_some();
+    let corners = shapes.iter().map(|shape| fixed(&shape.measures.corner)).collect::<Option<Vec<_>>>()?;
+    let extents = shapes.iter().map(|shape| extent_of(&shape.measures, fixed)).collect::<Option<BTreeSet<_>>>()?;
+    let corner = corners.into_iter().find(|corner| corner.iter().any(|one| *one != 0)).unwrap_or_default();
     let measures = |values: &[i64]| values.iter().map(|one| shown(*one)).collect::<Vec<_>>().join(", ");
     let radius = if first.written.contains_key("size") { "" } else { "radius " };
-    let corner = corner.map_or_else(String::new, |corner| format!(", corner {}", measures(&corner)));
+    let told_corner = if corner.is_empty() { String::new() } else { format!(", corner {}", measures(&corner)) };
     let extents = extents.into_iter().filter(|one| !one.is_empty()).collect::<Vec<_>>().join(" + ");
     let extents = if extents.is_empty() { extents } else { format!(", {extents}") };
-    let told = format!("{} {radius}{}{extents}{corner}", first.kind, measures(size));
-    Some(Outline { first, told, has_corner })
+    let told = format!("{} {radius}{}{extents}{told_corner}", first.kind, measures(size));
+    Some(Outline { first, told, size: size.clone(), corner })
 }
 
 /// The places of the file `path`, each with its drawing.
@@ -309,16 +316,14 @@ fn copies_of<'drawn>(
     drawn: &'drawn Drawn,
 ) -> Vec<(String, Copy<'drawn>)> {
     let files = lets.files;
-    let reads: Reads = |element| &element.measures;
-    let mut fixed = fixed_in(lets, path);
-    let stacks = stacks_of(drawn, reads, &mut fixed);
-    let is_generated = files.by_path.get(path).is_some_and(|file| file.is_generated);
+    let env = Env::new();
+    let mut fixed = fixed_in(lets, path, &env);
+    let stacks = stacks_of(drawn, &mut fixed);
+    let is_generated = files.is_generated(path);
     let mut found = Vec::new();
     for ((block, position, _), stack) in stacks {
-        let Some(Outline { first, told: shape, has_corner }) = outline_of(&stack, reads, &mut fixed) else {
-            continue;
-        };
-        if !has_corner && stack.elements.len() < 2 {
+        let Some(Outline { first, told: shape, corner, .. }) = outline_of(&stack, &mut fixed) else { continue };
+        if corner.is_empty() && stack.elements.len() < 2 {
             continue;
         }
         let varying = VARYING
@@ -366,8 +371,17 @@ fn state_read<'reads>(scene: &SceneMap, reads: impl Iterator<Item = &'reads str>
     found.into_iter().map(str::to_owned).collect()
 }
 
-/// The generic and shared components of a project, by file and name.
-fn carriers(map: &Construction) -> BTreeMap<(&str, &str), usize> {
+/// The generic and shared components of a project, by file and name, with their lines.
+type Carriers<'map> = BTreeMap<(&'map str, &'map str), usize>;
+
+/// The generic or shared component that `component` of the file `path` is.
+fn carrier_of(carriers: &Carriers<'_>, path: &str, component: Option<&str>) -> Option<Candidate> {
+    let name = component?;
+    let line = *carriers.get(&(path, name))?;
+    Some(Candidate { name: name.to_owned(), path: path.to_owned(), line })
+}
+
+fn carriers(map: &Construction) -> Carriers<'_> {
     let units = map
         .units
         .iter()
@@ -385,7 +399,7 @@ fn generics_of<'map>(map: &'map Construction, scene: &'map SceneMap) -> impl Ite
 /// The repeated drawings among `copies`, and whether generated files hide one.
 fn repeated(
     scene: &SceneMap,
-    carriers: &BTreeMap<(&str, &str), usize>,
+    carriers: &Carriers<'_>,
     copies: BTreeMap<String, Vec<Copy<'_>>>,
 ) -> (Vec<Drawing>, bool) {
     let mut found = Vec::new();
@@ -394,10 +408,7 @@ fn repeated(
         let mut originals: BTreeMap<Candidate, Vec<Copy<'_>>> = BTreeMap::new();
         let (mut counted, mut generated) = (Vec::new(), 0);
         for copy in all {
-            let carrier = copy.component.and_then(|name| {
-                let line = carriers.get(&(copy.spot.path.as_str(), name))?;
-                Some(Candidate { name: name.to_owned(), path: copy.spot.path.clone(), line: *line })
-            });
+            let carrier = carrier_of(carriers, &copy.spot.path, copy.component);
             match carrier {
                 Some(carrier) if !copy.is_generated => originals.entry(carrier).or_default().push(copy),
                 Some(_) => {}
@@ -452,7 +463,7 @@ fn said<'scene>(
     match word {
         Word::Written(written) => written.clone(),
         Word::Own => "_".to_owned(),
-        Word::Local(atoms, text, name) => match value_of(atoms, |name| lets.value(path, name, DEPTH)) {
+        Word::Local(atoms, text, name) => match value_of(atoms, &Env::new(), |name| lets.value(path, name, DEPTH)) {
             Some(value) => shown(value),
             None => match depth.checked_sub(1) {
                 Some(below) => held(lets, path, text, below, room),
@@ -496,7 +507,7 @@ fn moves<'scene>(lets: &mut Lets<'scene, 'scene>) -> Vec<(String, &'scene str, &
     let (files, scene) = (lets.files, lets.scene);
     let mut found = Vec::new();
     for path in &scene.files {
-        if files.by_path.get(path.as_str()).is_some_and(|file| file.is_generated) {
+        if files.is_generated(path) {
             continue;
         }
         for motion in files.drawn.get(path.as_str()).into_iter().flat_map(|drawn| &drawn.motions) {
@@ -536,7 +547,7 @@ fn scene_drawings<'scene>(
     files: &'scene Files<'scene>,
     map: &Construction,
     scene: &'scene SceneMap,
-    carriers: &BTreeMap<(&str, &str), usize>,
+    carriers: &Carriers<'_>,
 ) -> Option<SceneDrawings> {
     let unit = map.units.get(scene.scene)?;
     let mut copies: BTreeMap<String, Vec<Copy<'_>>> = BTreeMap::new();

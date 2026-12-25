@@ -35,10 +35,10 @@ fn lines(findings: &[Finding]) -> (Lines<'_>, Lines<'_>) {
     (of(false), of(true))
 }
 
-/// `Chip`, called by the scene and by `One`, draws a box of `40 × 2 * HALF`, corner 4.
+/// `Chip`, called by the scene and by `One`, is `40 × 2 * HALF` and draws a box of that size, corner 4.
 const LIBRARY: &str = "library K {
     let HALF = 10
-    component Chip() {
+    component Chip() { size: 40, 2 * HALF
         box { from: 0, 0; size: 40, 2 * HALF; corner: 4 }
     }
     component One() { Chip() }
@@ -71,6 +71,7 @@ fn shape_known_by_a_default_value_is_a_doubt() {
     let library = "library K {
     let WIDE = 40
     component Chip(w: number = WIDE) {
+        size: w, 20
         box { from: 0, 0; size: w, 20; corner: 4 }
     }
     component One() { Chip() }
@@ -84,8 +85,10 @@ fn shape_known_by_a_default_value_is_a_doubt() {
 #[test]
 fn shape_of_several_components_is_a_doubt_that_names_them() {
     let library = "library K {
-    component Chip() { box { from: 0, 0; size: 40, 20; corner: 4 } }
-    component Tag() { box { from: 0, 0; size: 40, 20; corner: 4 } }
+    component Chip() { size: 40, 20
+        box { from: 0, 0; size: 40, 20; corner: 4 } }
+    component Tag() { size: 40, 20
+        box { from: 0, 0; size: 40, 20; corner: 4 } }
     component One() {
         Chip()
         Tag()
@@ -94,8 +97,9 @@ fn shape_of_several_components_is_a_doubt_that_names_them() {
 ";
     let scene = scene("    Tag()\n    box { from: 5, 5; size: 40, 20; corner: 4 }\n");
     let findings = found(SHAPE, &[("k.plm", library), ("s.plm", &scene)]);
-    assert_eq!(lines(&findings), (vec![], vec![("s.plm", 6)]), "{findings:?}");
-    assert!(findings[0].message.contains("`Chip`") && findings[0].message.contains("`Tag`"), "{findings:?}");
+    let doubts = vec![("k.plm", 3), ("k.plm", 5), ("s.plm", 6)];
+    assert_eq!(lines(&findings), (vec![], doubts), "{findings:?}");
+    assert!(findings[2].message.contains("`Chip`") && findings[2].message.contains("`Tag`"), "{findings:?}");
 }
 
 #[test]
@@ -116,7 +120,8 @@ fn shape_measures_are_compared_by_value() {
 #[test]
 fn shape_without_corner_nor_named_measure_or_not_computable_is_silent() {
     let library = "library K {
-    component Chip() { box { from: 0, 0; size: 10, 10; color: #fff } box { from: 0, 0; size: 10, 10; stroke: 1 } }
+    component Chip() { size: 10, 10
+        box { from: 0, 0; size: 10, 10; color: #fff } box { from: 0, 0; size: 10, 10; stroke: 1 } }
     component One() { Chip() }
 }
 ";
@@ -142,6 +147,175 @@ fn shape_allowed_with_a_reason_is_silent() {
     );
     let findings = found(SHAPE, &[("k.plm", LIBRARY), ("s.plm", &scene)]);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+/// The findings of `redrawn-shape` for a scene that draws `shapes` and calls `calls`, the
+/// components `library` being declared in the scene file.
+fn shapes_beside(library: &str, calls: &str, shapes: &str) -> Vec<Finding> {
+    let scene = format!("scene S {{\n{calls}\n{shapes}\n}}\n{library}");
+    found(SHAPE, &[("s.plm", &scene)])
+}
+
+const BOX: &str = "box { from: 5, 5; size: 40, 20; corner: 4 }";
+
+#[test]
+fn face_takes_the_corner_of_a_shape_of_its_own_size_and_computes_the_measures() {
+    let library = "component A() { let W = 2 * 20
+    size: W, 20
+    box { from: 0, 0; size: 8, 8; corner: 2 }
+    box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let findings = shapes_beside(library, "A()", BOX);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    let inner = shapes_beside(library, "A()", "box { from: 5, 5; size: 8, 8; corner: 2 }");
+    assert!(inner.is_empty(), "{inner:?}");
+}
+
+#[test]
+fn face_takes_the_corner_of_a_zone_of_its_size() {
+    let library = "component A() { size: 40, 20
+    zone box hit { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let findings = shapes_beside(library, "A()", BOX);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    let square = shapes_beside(library, "A()", "box { from: 5, 5; size: 40, 20; corner: 9 }");
+    assert!(square.is_empty(), "{square:?}");
+}
+
+#[test]
+fn face_takes_the_corner_of_a_component_called_with_its_measures() {
+    let library = "component A() { size: 40, 20
+    B(40, 20) }
+component B(w: number, h: number) { C(w: w, h: h) }
+component C(w: number, h: number, r: number = 4) { box { from: 0, 0; size: w, h; corner: r } }";
+    let findings = shapes_beside(library, "A()", BOX);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    let other = shapes_beside(library, "A()", "box { from: 5, 5; size: 40, 20; corner: 9 }");
+    assert!(other.is_empty(), "{other:?}");
+}
+
+#[test]
+fn face_with_an_unknown_corner_is_a_doubt() {
+    let findings = shapes_beside("component A() { size: 40, 20\n children }", "A()", BOX);
+    assert_eq!(lines(&findings), (vec![], vec![("s.plm", 3)]), "{findings:?}");
+    let endless = "component A() { size: 40, 20\n B(40, 20) }\ncomponent B(w: number, h: number) { B(w, h) }";
+    let findings = shapes_beside(endless, "A()", BOX);
+    assert_eq!(lines(&findings), (vec![], vec![("s.plm", 3)]), "{findings:?}");
+}
+
+#[test]
+fn a_component_called_once_is_an_original_and_one_the_scene_does_not_reach_is_not() {
+    let library = "component A() { size: 40, 20
+    box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let findings = shapes_beside(library, "A()", BOX);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    let other = format!("scene T {{\n    A()\n}}\n{library}");
+    let unrelated = found(SHAPE, &[("s.plm", &format!("scene S {{\n{BOX}\n}}\n")), ("t.plm", &other)]);
+    assert!(unrelated.is_empty(), "{unrelated:?}");
+}
+
+#[test]
+fn shape_in_the_component_that_declares_the_size_is_silent_unless_two_declare_it() {
+    let one = "component A() { size: 40, 20
+    box { from: 0, 0; size: 40, 20; corner: 4 }
+    box { from: 1, 1; size: 40, 20; corner: 9 } }";
+    let findings = shapes_beside(one, "A()", "");
+    assert!(findings.is_empty(), "{findings:?}");
+    let two = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }
+component B() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let findings = shapes_beside(two, "A()\nB()", "");
+    assert_eq!(lines(&findings).0, vec![], "{findings:?}");
+    assert_eq!(lines(&findings).1.len(), 2, "{findings:?}");
+}
+
+#[test]
+fn component_with_a_measure_that_cannot_be_worked_out_is_silent() {
+    let library = "component A(w: number) { size: w, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let findings = shapes_beside(library, "A(40)", BOX);
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_ring_is_not_a_full_shape() {
+    let full = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let ring = "box { from: 5, 5; size: 40, 20; corner: 4; stroke: 1 }";
+    let findings = shapes_beside(full, "A()", ring);
+    assert!(findings.is_empty(), "{findings:?}");
+    let ringed = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4; stroke: 1 } }";
+    let findings = shapes_beside(ringed, "A()", BOX);
+    assert!(findings.is_empty(), "{findings:?}");
+    let findings = shapes_beside(ringed, "A()", ring);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+}
+
+#[test]
+fn two_shapes_of_one_line_are_judged_apart() {
+    let library = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }
+component B() { size: 30, 20\n box { from: 0, 0; size: 30, 20; corner: 4 } }";
+    let shapes = "box { from: 5, 5; size: 40, 20; corner: 4 } box { from: 50, 5; size: 30, 20; corner: 4 }";
+    let findings = shapes_beside(library, "A()\nB()", shapes);
+    assert_eq!(lines(&findings).0, vec![("s.plm", 4), ("s.plm", 4)], "{findings:?}");
+}
+
+#[test]
+fn a_let_of_a_component_is_a_named_measure() {
+    let library = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20 } }
+component B() { let W = 40\n box { from: 0, 0; size: W, 20 } }";
+    let findings = shapes_beside(library, "A()\nB()", "");
+    assert_eq!(lines(&findings).0.len(), 1, "{findings:?}");
+}
+
+/// A component that fades two members of one group.
+fn lagging(name: &str) -> String {
+    let member = |axis: &str| {
+        format!(
+            "    prop lag.{axis} = 0 ~quick\n    follow lag.{axis} = if(isOn, 1, 0)\n    on change isOn while not isOn {{ lag.{axis}: 0 ~0ms }}\n"
+        )
+    };
+    format!("component {name}(isOn: bool) {{\n{}{}}}\n", member("x"), member("y"))
+}
+
+#[test]
+fn members_of_one_group_are_one_animation() {
+    let scene = format!("scene S {{\n    A(true)\n}}\n{}", lagging("A"));
+    let findings = found(MOTION, &[("s.plm", &scene)]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let scene = format!("scene S {{\n    A(true)\n    B(true)\n}}\n{}{}", lagging("A"), lagging("B"));
+    let findings = found(MOTION, &[("s.plm", &scene)]);
+    assert_eq!(lines(&findings).0, vec![("s.plm", 6), ("s.plm", 14)], "{findings:?}");
+}
+
+#[test]
+fn motion_written_twice_in_the_only_component_that_carries_it_faults_the_second() {
+    let library = "library K {
+component Fade(isOn: bool) {
+    prop a = 0 ~quick
+    follow a = if(isOn, 1, 0)
+    on change isOn while not isOn { a: 0 ~0ms }
+    prop b = 0 ~quick
+    follow b = if(isOn, 1, 0)
+    on change isOn while not isOn { b: 0 ~0ms }
+}
+component One() { Fade(true) }
+}
+";
+    let scene = "import \"k.plm\"\nscene S {\n    Fade(true)\n    One()\n}\n";
+    let findings = found(MOTION, &[("k.plm", library), ("s.plm", scene)]);
+    assert_eq!(lines(&findings), (vec![("k.plm", 6)], vec![]), "{findings:?}");
+}
+
+#[test]
+fn motion_is_judged_scene_by_scene() {
+    let library = |name: &str, user: &str| {
+        format!("library K {{\n{}component {user}() {{ {name}(true) }}\n}}\n", fading(name, "quick", "isOn"))
+    };
+    let (one, two) = (library("Fade", "FadeTwo"), library("Show", "ShowTwo"));
+    let part = "part C {\nrepeat isShown in 0..1 {\nprop a = 0 ~quick\nfollow a = if(isShown, 1, 0)\non change isShown while not isShown { a: 0 ~0ms }\n}\n}\n";
+    let scene = |library: &str, name: &str| {
+        format!("import \"{library}\"\nscene {name} {{\n    include \"c.plm\"\n    {name}(true)\n    {name}Two()\n}}\n")
+    };
+    let (first, second) = (scene("k.plm", "Fade"), scene("l.plm", "Show"));
+    let files = [("c.plm", part), ("k.plm", &one), ("l.plm", &two), ("s.plm", &first), ("t.plm", &second)];
+    let findings = found(MOTION, &files);
+    assert_eq!(lines(&findings), (vec![("c.plm", 3)], vec![]), "{findings:?}");
 }
 
 /// A component that fades in, `spring` being that of its property.

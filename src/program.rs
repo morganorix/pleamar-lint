@@ -5,6 +5,7 @@
 use crate::controller::arguments::{self, Action, Information, Request};
 use crate::controller::runner::{self, Outcome};
 use crate::controller::{fix, proofs, rename, starter, structure};
+use crate::model::arrangement::Detail;
 use crate::model::error::Error;
 use crate::model::format::Format;
 use crate::model::rules::Kind;
@@ -174,7 +175,7 @@ fn delegate(built: &Built) -> ExitCode {
 /// The recent option that the binary of a project says, in its error output, not to know.
 fn refused_option(errors: &[u8]) -> Option<&'static str> {
     let errors = String::from_utf8_lossy(errors);
-    ["--format", "--fix"].into_iter().find(|option| errors.contains(&format!("unknown option `{option}`")))
+    ["--format", "--fix", "--each"].into_iter().find(|option| errors.contains(&format!("unknown option `{option}`")))
 }
 
 /// Prints a check in the form asked for.
@@ -191,6 +192,7 @@ fn show(request: &Request, check: &Check<'_>, code: ExitCode) -> ExitCode {
 
 /// Prints the outcome of a run and returns its exit code.
 fn finish(request: &Request, outcome: Result<Outcome, Error>, fixed: Option<(usize, usize)>) -> ExitCode {
+    let detail = if request.each { Detail::Each } else { Detail::Grouped };
     match outcome {
         Ok(Outcome::Listed { files, reason }) => {
             if let Some(reason) = reason {
@@ -205,10 +207,11 @@ fn finish(request: &Request, outcome: Result<Outcome, Error>, fixed: Option<(usi
         Ok(Outcome::Planned { entries, doubts }) => print(&plan_lines(&entries, &doubts), ExitCode::SUCCESS),
         Ok(Outcome::Checked { report, summary, levels }) => {
             let code = if report.is_clean() { ExitCode::SUCCESS } else { ExitCode::from(1) };
-            show(request, &Check { report: &report, summary: &summary, levels: &levels, errors: &[], fixed }, code)
+            let check = Check { report: &report, summary: &summary, levels: &levels, detail, errors: &[], fixed };
+            show(request, &check, code)
         }
         Ok(Outcome::Incomplete { report, summary, levels, errors }) => {
-            let check = Check { report: &report, summary: &summary, levels: &levels, errors: &errors, fixed };
+            let check = Check { report: &report, summary: &summary, levels: &levels, detail, errors: &errors, fixed };
             show(request, &check, ExitCode::from(2))
         }
         Err(error) => fail(&error_line(&error)),
@@ -247,4 +250,17 @@ fn fail(line: &str) -> ExitCode {
     // Nowhere left to report a failure to write the error itself.
     let _ = writeln!(std::io::stderr(), "{line}");
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_option_unknown_to_the_project_binary_is_named() {
+        for option in ["--format", "--fix", "--each"] {
+            let errors = format!("pleamar-lint: error: unknown option `{option}`; usage");
+            assert_eq!(refused_option(errors.as_bytes()), Some(option));
+        }
+    }
 }

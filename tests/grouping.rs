@@ -7,7 +7,7 @@ mod repository;
 
 use pleamar_lint::model::finding::{Finding, Report};
 use pleamar_lint::model::level::Levels;
-use pleamar_lint::view::report::levelled_lines;
+use pleamar_lint::view::report::{doubt_lines, levelled_lines};
 use repository::Project;
 
 fn finding(path: &str, line: usize, rule: &'static str, message: &str) -> Finding {
@@ -36,7 +36,7 @@ fn alike_findings_of_two_files_make_one_group_with_intervals() {
         lines(found, Vec::new()),
         [
             "medium:",
-            "a.sh:1: whitespace: tab character (5 places, 2 files)",
+            "a.sh:1: whitespace: tab character (5 findings, 2 files)",
             "  a.sh: 1-3, 7",
             "  b.sh: 9",
             "pleamar-lint: 5 findings (5 medium; 1 rule)",
@@ -53,7 +53,7 @@ fn messages_differing_by_a_name_group_and_show_it() {
     ];
     assert_eq!(
         lines(found, Vec::new())[1..3],
-        ["a.sh:1: naming: name … (3 places, 1 file)", "  a.sh: 1 `x_y`, 4-5 `z_w`"]
+        ["a.sh:1: naming: name … (3 findings, 1 file)", "  a.sh: 1 `x_y`, 4-5 `z_w`"]
     );
 }
 
@@ -63,7 +63,7 @@ fn several_findings_of_one_line_give_its_number_once() {
         ["a_b", "c_d", "e_f", "g_h"].map(|name| finding("a.sh", 6, "naming", &format!("name `{name}`"))).to_vec();
     assert_eq!(
         lines(found, Vec::new())[1..3],
-        ["a.sh:6: naming: name … (4 places, 1 file)", "  a.sh: 6 `a_b` `c_d` `e_f` `g_h`"]
+        ["a.sh:6: naming: name … (4 findings, 1 file)", "  a.sh: 6 `a_b` `c_d` `e_f` `g_h`"]
     );
 }
 
@@ -78,7 +78,7 @@ fn a_code_alone_makes_the_group() {
     assert_eq!(
         lines(found, Vec::new())[1..4],
         [
-            "a.sh:1: shell-check: SC2154 … is referenced but not assigned. (3 places, 1 file)",
+            "a.sh:1: shell-check: SC2154 … is referenced but not assigned. (3 findings, 1 file)",
             "  a.sh: 1 foo, 2 bar, 3 baz",
             "a.sh:4: shell-check: SC2086 Double quote.",
         ]
@@ -96,8 +96,8 @@ fn further_varying_parts_are_announced() {
         lines(found, Vec::new()),
         [
             "medium:",
-            "a.sh:1: size: … lines in … (3 places, 1 file)",
-            "  a.sh: 1 12, 2 13, 3 14",
+            "a.sh:1: size: … lines in … (3 findings, 1 file)",
+            "  a.sh: 1 (12), 2 (13), 3 (14)",
             "pleamar-lint: 3 findings (3 medium; 1 rule)",
             "pleamar-lint: other varying parts not shown: --each",
         ]
@@ -146,7 +146,7 @@ fn faults_and_doubts_of_one_message_never_mix() {
             "medium:",
             "a.sh:1: naming: name `a`",
             "a.sh:2: naming: name `b`",
-            "to verify (medium): a.sh:3: naming: name `c` (3 places, 1 file)",
+            "to verify (medium): a.sh:3: naming: name `c` (3 findings, 1 file)",
             "  a.sh: 3-5",
             "pleamar-lint: 2 findings (2 medium; 1 rule, 3 to verify)",
         ]
@@ -165,7 +165,7 @@ fn a_group_takes_the_place_of_its_first_finding_inside_its_level() {
     assert_eq!(code, 1);
     assert_eq!(
         output,
-        "critical:\na.sh:2: later: bad: `BAD`\nlow:\na.sh:1: whitespace: trailing space (4 places, 1 file)\n  a.sh: 1, 3-5\n\
+        "critical:\na.sh:2: later: bad: `BAD`\nlow:\na.sh:1: whitespace: trailing space (4 findings, 1 file)\n  a.sh: 1, 3-5\n\
          pleamar-lint: 5 findings (1 critical, 4 low; 2 rules)\n"
     );
 }
@@ -197,7 +197,7 @@ fn every_finding_is_found_in_the_grouped_output() {
                     written.insert((path.to_owned(), number));
                 }
             }
-        } else if !line.contains(" places, ")
+        } else if !line.contains(" findings, ")
             && let Some((path, rest)) = line.split_once(':')
             && let Some((number, _)) = rest.split_once(':')
             && let Ok(number) = number.parse::<usize>()
@@ -259,4 +259,67 @@ fn each_is_refused_where_the_format_is() {
         assert_eq!(code, 2, "{arguments:?} {output}");
         assert!(output.contains("--each"), "{arguments:?} {output}");
     }
+}
+
+#[test]
+fn coded_messages_of_different_word_counts_keep_their_spaces() {
+    let found = vec![
+        finding("a.sh", 1, "shell-check", "SC1 a is unused."),
+        finding("a.sh", 2, "shell-check", "SC1 is unused."),
+        finding("a.sh", 3, "shell-check", "SC1 b is unused."),
+    ];
+    assert_eq!(
+        lines(found, Vec::new())[1..3],
+        ["a.sh:1: shell-check: SC1 … unused. (3 findings, 1 file)", "  a.sh: 1 a is, 2 is, 3 b is"]
+    );
+}
+
+#[test]
+fn a_message_that_starts_another_one_gives_no_empty_part() {
+    let found = ["SC1 x", "SC1 x y", "SC1 x z"]
+        .iter()
+        .zip(1..)
+        .map(|(message, line)| finding("a.sh", line, "shell-check", message))
+        .collect();
+    assert_eq!(
+        lines(found, Vec::new())[1..3],
+        ["a.sh:1: shell-check: SC1 … (3 findings, 1 file)", "  a.sh: 1 x, 2 x y, 3 x z"]
+    );
+}
+
+#[test]
+fn a_list_of_varying_parts_is_written_once() {
+    let found = (1..=3)
+        .map(|line| {
+            let message = format!("match: `a{line}`, `b{line}`, `c{line}` and {line} more: one?");
+            finding("a.sh", line, "naming", &message)
+        })
+        .collect();
+    assert_eq!(lines(found, Vec::new())[1], "a.sh:1: naming: match: … and … more: one? (3 findings, 1 file)");
+}
+
+#[test]
+fn a_bare_number_part_is_between_parentheses() {
+    let found = vec![
+        finding("a.sh", 503, "size", "10 lines"),
+        finding("a.sh", 910, "size", "5 lines"),
+        finding("a.sh", 911, "size", "1.5 lines"),
+    ];
+    assert_eq!(lines(found, Vec::new())[2], "  a.sh: 503 (10), 910 (5), 911 (1.5)");
+}
+
+#[test]
+fn a_group_counts_findings() {
+    let found = (1..=3).map(|line| finding("a.sh", line, "whitespace", "tab")).collect();
+    assert_eq!(lines(found, Vec::new())[1], "a.sh:1: whitespace: tab (3 findings, 1 file)");
+}
+
+#[test]
+fn an_incomplete_run_says_how_many_repeats_were_written_once() {
+    let doubts = vec![doubt("a.sh", 1, "naming", "name `a`"); 3];
+    let report = Report { doubts, ..Report::default() };
+    assert_eq!(
+        doubt_lines(&report, &Levels::default()),
+        ["to verify (medium): a.sh:1: naming: name `a`", "pleamar-lint: 2 repeated written once"]
+    );
 }

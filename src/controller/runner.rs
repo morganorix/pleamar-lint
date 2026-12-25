@@ -218,10 +218,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         report.findings = applied.findings;
         report.baselined = applied.muted;
     }
-    let mut levels = configuration.levels().clone();
-    if request.each {
-        levels.keep_each();
-    }
+    let levels = configuration.levels().clone();
     if let Some(cache) = cache.as_ref().filter(|_| !request.plan) {
         current.failures = failures_of(&report, unjudged);
         cache.record(&current);

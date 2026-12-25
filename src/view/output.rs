@@ -1,5 +1,6 @@
 //! What a check prints, whatever its form: one implementation of [`CheckOutput`] per format.
 
+use crate::model::arrangement::Detail;
 use crate::model::error::Error;
 use crate::model::finding::Report;
 use crate::model::format::Format;
@@ -18,6 +19,8 @@ pub struct Check<'a> {
     pub summary: &'a Summary,
     /// Level of each rule.
     pub levels: &'a Levels,
+    /// Grouped, or one line per finding.
+    pub detail: Detail,
     /// Faults and files corrected by `--fix`.
     pub fixed: Option<(usize, usize)>,
     /// One per rule that could not run.

@@ -89,13 +89,16 @@ pub fn report_lines(report: &Report) -> Vec<String> {
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise, for each level
 /// present, the most serious first, a `critical:` title then one `path:line: rule: message` line
-/// per finding or group of alike findings ([`arrangement`](crate::model::arrangement); no group
-/// with `--each`), and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come
+/// per finding or group of alike findings ([`arrangement`](crate::model::arrangement)), and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come
 /// after the findings, the most serious first, as `to verify (critical): path:line: rule: message`;
 /// the last line counts them (`M rules, 3 to verify`) and the repeats written once.
 #[must_use]
 pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
-    let arranged = arranged(report, levels);
+    detailed_lines(report, levels, Detail::Grouped)
+}
+
+fn detailed_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<String> {
+    let arranged = arrange(report, levels, detail);
     let mut rules = counted(report.rule_count, "rule");
     if report.baselined > 0 {
         rules = format!("{rules}, {} baselined", report.baselined);
@@ -104,7 +107,7 @@ pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
         rules = format!("{rules}, {} to verify", report.doubts.len());
     }
     if arranged.repeated > 0 {
-        rules = format!("{rules}, {} repeated written once", arranged.repeated);
+        rules = format!("{rules}, {}", repeats(arranged.repeated));
     }
     let mut lines: Vec<String> = Vec::new();
     let mut counts = Vec::new();
@@ -126,18 +129,24 @@ pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
 }
 
 /// The doubts of `report`, the most serious level first, then by file and line, grouped like the
-/// findings.
+/// findings; then how many repeats were written once.
 #[must_use]
 pub fn doubt_lines(report: &Report, levels: &Levels) -> Vec<String> {
-    let arranged = arranged(report, levels);
+    detailed_doubt_lines(report, levels, Detail::Grouped)
+}
+
+fn detailed_doubt_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<String> {
+    let arranged = arrange(report, levels, detail);
     let mut lines = asked_lines(&arranged);
-    lines.extend(hidden_line(&arranged).filter(|_| report.is_clean()));
+    if arranged.repeated > 0 {
+        lines.push(format!("pleamar-lint: {}", repeats(arranged.repeated)));
+    }
+    lines.extend(hidden_line(&arranged));
     lines
 }
 
-fn arranged<'report>(report: &'report Report, levels: &Levels) -> Arrangement<'report> {
-    let detail = if levels.each() { Detail::Each } else { Detail::Grouped };
-    arrange(report, levels, detail)
+fn repeats(count: usize) -> String {
+    format!("{count} repeated written once")
 }
 
 fn asked_lines(arranged: &Arrangement<'_>) -> Vec<String> {
@@ -304,7 +313,11 @@ pub fn error_line(error: &dyn Display) -> String {
 /// parentheses of the single green line; nothing when everything was asked for.
 #[must_use]
 pub fn scoped_lines(report: &Report, levels: &Levels, summary: &Summary) -> Vec<String> {
-    let mut lines = levelled_lines(report, levels);
+    detailed_scoped_lines(report, levels, summary, Detail::Grouped)
+}
+
+fn detailed_scoped_lines(report: &Report, levels: &Levels, summary: &Summary, detail: Detail) -> Vec<String> {
+    let mut lines = detailed_lines(report, levels, detail);
     let note = match summary {
         Summary::Asked => return lines,
         Summary::All(reason) => format!("scope: all ({reason})"),
@@ -329,17 +342,19 @@ pub fn scoped_lines(report: &Report, levels: &Levels, summary: &Summary) -> Vec<
 /// Lines of a check for a person: those of [`scoped_lines`]; when a rule did not run (not
 /// `complete`) and nothing was found, only the doubts, never a green line.
 #[must_use]
-pub fn check_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool) -> Vec<String> {
-    if complete || !report.is_clean() { scoped_lines(report, levels, summary) } else { doubt_lines(report, levels) }
+pub fn check_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool, detail: Detail) -> Vec<String> {
+    if complete || !report.is_clean() {
+        detailed_scoped_lines(report, levels, summary, detail)
+    } else {
+        detailed_doubt_lines(report, levels, detail)
+    }
 }
 
 /// The [`check_lines`] that sum the check up, without one line per finding.
 #[must_use]
 pub fn summary_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool) -> Vec<String> {
-    // Nothing is grouped here: these lines say nothing of the groups.
-    let mut each = levels.clone();
-    each.keep_each();
-    let mut lines = check_lines(report, &each, summary, complete);
+    // The annotations write every finding: the summary must not announce groups or repeats.
+    let mut lines = check_lines(report, levels, summary, complete, Detail::Each);
     lines.retain(|line| line.starts_with("pleamar-lint: "));
     lines
 }

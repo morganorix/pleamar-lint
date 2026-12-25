@@ -202,19 +202,22 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
                 .to_owned(),
         ));
     }
-    if fix && dry_run && format != Format::Text {
+    // The options that ask for something else than the findings of a check: neither `--format` nor
+    // `--each` goes with them.
+    let shows_diff = fix && dry_run;
+    let not_a_check = list_only || write_baseline || plan || shows_diff;
+    if shows_diff && format != Format::Text {
         return Err(Error::Usage("`--fix --dry-run` shows a diff: it excludes `--format`".to_owned()));
     }
     // `--structure` has its JSON too.
     let has_action = actions.iter().any(|action| !matches!(action, Action::Structure) || format != Format::Json);
-    if format != Format::Text && (list_only || write_baseline || plan || has_action) {
+    if format != Format::Text && (not_a_check || has_action) {
         return Err(Error::Usage(
             "`--format json` and `--format github` only go with a check, not with `--init`, `--rename`, `--same-*`, `--scope`, `--plan` or `--write-baseline`"
                 .to_owned(),
         ));
     }
-    let other_output = format != Format::Text || (fix && dry_run) || list_only || write_baseline || plan;
-    each_in_text(each, other_output || !actions.is_empty())?;
+    each_in_text(each, format != Format::Text || not_a_check || !actions.is_empty())?;
     if list_only && write_baseline {
         return Err(Error::Usage("`--scope` and `--write-baseline` exclude each other".to_owned()));
     }
@@ -260,8 +263,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     })
 }
 
-/// Refuses `--each`, a form of the text output of a check, when `other_output` is asked for: what
-/// refuses `--format` refuses it.
+/// Refuses `--each`, a form of the text output of a check, when `other_output` is asked for.
 fn each_in_text(each: bool, other_output: bool) -> Result<(), Error> {
     if each && other_output {
         return Err(Error::Usage(

@@ -12,7 +12,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 |---|---|
 | `critical` | `undeclared-write`, `unsent-event` |
 | `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
-| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
+| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
 ## Exceptions
@@ -860,3 +860,36 @@ on change isOn while not isOn { fade: 0 ~0ms }
 ```
 Correct: one shared component that does it, called by both.
 Exception: `// pleamar-lint: allow redrawn-motion -- two on purpose` on the line of the `prop`, or just above.
+
+## layer-call
+
+**Purpose:** a project sorts its components by stages (tokens, bricks, pages…). A call that goes up, from a low stage to
+a high one, breaks that order: the brick can no longer be used alone. The order is **never declared**: it is the way
+most calls go.
+
+- For a call from a file to a unit of another file, their deepest common folder is taken; the two stages are its direct
+  subfolders that lead to each file (`src/View/Page/x.plm` to `src/View/Widget/Links/y.plm`: `src/View/Page` and
+  `src/View/Widget`). Not counted: a file directly in the common folder, a test, example or prototype, a generated file,
+  a call that is ambiguous or not resolved.
+- Links are counted, one caller and one called component, not repetitions. A direction is clear when at most one link
+  in **five** goes the other way.
+- A clear pair: each call against it is a **fault**, with both counts. A shared pair: **one doubt**, on the first call of
+  the rarer direction (at equal counts, the first in the order of the paths).
+- A circle of three stages or more, each pair being clear: one **doubt** on the first call of its weakest step, which
+  cites the circle.
+- A stage that calls over the one between (`A` calls `C`, while `A` calls `B` and `B` calls `C`): one **doubt** per pair,
+  unless `C` is a tool, that is, called by two stages or more besides `A`.
+- A project without two stages that call each other has no finding.
+
+`--structure` tells the order that is deduced ([structure](structure.md#layers)).
+
+```toml
+[rules.layer-call]
+files = ["**/*.plm"]
+```
+Faulty, when `View/Widget` calls `View/Component` almost always:
+```
+component Chip() { Menu() }   // View/Component/chip.plm calls View/Widget/menu.plm
+```
+Correct: the call is in the widget, which gives the component what it needs.
+Exception: `// pleamar-lint: allow layer-call -- the tooltip is a widget` on the line, or just above.

@@ -1,8 +1,9 @@
 //! `redrawn-motion`: one animation (a property, its `follow` and its reset at once, parameters and
 //! state apart; the members of one group of one block are one, in any order) written twice or more
-//! in the files of a scene, each scene judged by itself and two animations of one line apart. With one generic or shared component that carries it,
-//! the other places are faults, those of that component after its first one too; with none, every
-//! place is; with several, every place is a doubt. Generated files are not read.
+//! in the files of a scene, each scene judged by itself and two animations of one line apart. With
+//! one generic or shared component that carries it, the other places are faults, those of that
+//! component after its first one too; with none, every place is; with several, every place is a
+//! doubt. Generated files are not read.
 
 use crate::core::path::extension;
 use crate::model::configuration::NoOptions;
@@ -70,7 +71,9 @@ fn judged(line: usize, place: &Place) -> Option<LineFinding> {
                 place.others.iter().take(CITED).map(|spot| format!("{}:{}", spot.path, spot.line)).collect();
             let more = if place.others.len() > CITED { "…" } else { "" };
             let cited = cited.join(", ");
-            Some(LineFinding::new(line, format!("same animation as {cited}{more}: make it a shared effect")))
+            let seen =
+                if cited.is_empty() { "written twice on this line".to_owned() } else { format!("as {cited}{more}") };
+            Some(LineFinding::new(line, format!("same animation {seen}: make it a shared effect")))
         }
         1 if !place.is_carrier => Some(LineFinding::new(line, format!("same animation as component {names}: use it"))),
         1 => (!place.is_first)

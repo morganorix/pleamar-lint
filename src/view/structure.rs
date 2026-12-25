@@ -3,6 +3,7 @@
 
 use crate::core::list::first_of;
 use crate::model::instruction::Advice;
+use crate::model::layers::layers;
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
@@ -132,6 +133,38 @@ fn review_lines(review: &Review) -> Vec<String> {
     lines
 }
 
+/// The name of a stage under `folder`.
+fn below<'stage>(folder: &str, stage: &'stage str) -> &'stage str {
+    stage.strip_prefix(folder).map_or(stage, |rest| rest.trim_start_matches('/'))
+}
+
+/// The order of the folders, the pairs whose direction is shared and the circles.
+fn layer_lines(map: &Construction) -> Vec<String> {
+    let folders = layers(map);
+    if folders.is_empty() {
+        return vec!["layers: none (no folder calls another)".to_owned()];
+    }
+    let mut lines = vec!["layers, from the bottom up".to_owned()];
+    for one in &folders {
+        let short = |stage: &String| below(&one.folder, stage).to_owned();
+        let ranks: Vec<String> =
+            one.ranks.iter().map(|rank| rank.iter().map(short).collect::<Vec<_>>().join(", ")).collect();
+        let folder = if one.folder.is_empty() { "." } else { &one.folder };
+        lines.push(format!("  {folder}/: {}", ranks.join(" < ")));
+        for pair in one.pairs.iter().filter(|pair| !pair.is_clear()) {
+            lines.push(format!(
+                "    shared: `{}` and `{}` call each other (links: {} and {})",
+                pair.upper, pair.lower, pair.forward, pair.backward
+            ));
+        }
+        for found in &one.loops {
+            let round: Vec<String> = found.stages.iter().chain(found.stages.first()).map(short).collect();
+            lines.push(format!("    loop: {}", round.join(" → ")));
+        }
+    }
+    lines
+}
+
 /// The lines of `--structure`: the summary, the values and their first step, then the map. A unit
 /// that several scenes reach is told under the first one.
 #[must_use]
@@ -176,6 +209,7 @@ pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> 
         lines.push("files no scene reaches".to_owned());
         grouped(map, &repeated, &map.unreached, &mut lines);
     }
+    lines.extend(layer_lines(map));
     lines.push(format!("total: {}", totals(map)));
     let titles = [
         (DoubtKind::Unresolved, "unresolved calls and missing files", unresolved),

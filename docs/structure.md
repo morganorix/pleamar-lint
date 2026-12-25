@@ -373,7 +373,7 @@ sequence once, with `folded` (the calls of each cut folded into it), `original` 
 `near` (`null`, or the `name` and `own_values` of the component that writes only this sequence with values of its
 own), whether step 3 is given or not. Places are one entry each, not grouped. In a piece, `parameters.values` may be
 longer than `places`: `places` lists those of the scene that tells the entry, and `values` also those that later
-scenes add (`again`), because the component takes a parameter for them too.
+scenes add (`again`), because the component takes a parameter for them too. `layers` is told under [Layers](#layers).
 
 ## What the map says
 
@@ -389,6 +389,23 @@ scenes add (`again`), because the component takes a parameter for them too.
   earlier scene already showed is only counted.
 - Then what no scene reaches, the totals, the unresolved calls and the names that may be of the engine's library. At
   most five callers and five names used are written on a line.
+
+## Layers
+
+After the map, a short `layers` block gives, for each common folder, the order deduced from the calls, from the bottom
+up (stages without an order between them share a rank), then the pairs whose direction is shared and the circles. The
+rules of the deduction are those of [`layer-call`](rules.md#layer-call):
+
+```
+layers, from the bottom up
+  src/View/: Theme < Component < Widget < Layout, Page
+    shared: `src/View/Page` and `src/View/Layout` call each other (links: 2 and 1)
+    loop: Component → Widget → Theme → Component
+```
+
+Without two stages that call each other: `layers: none (no folder calls another)`. In JSON, `layers` is a list of
+`folder` (`""` for the root), `order` (ranks from the bottom, each a list of stages), `shared` (`from`, `to`, `links`,
+`back`) and `loops` (each a list of stages, in the order of the calls).
 
 ## How a role is deduced
 

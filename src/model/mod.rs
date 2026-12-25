@@ -13,6 +13,7 @@ pub mod finding;
 pub mod fix;
 pub mod format;
 pub mod instruction;
+pub mod layers;
 pub mod level;
 pub mod logic;
 pub mod pages;

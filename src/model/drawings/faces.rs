@@ -43,9 +43,16 @@ pub(super) fn lets_of<'files, 'atoms>(
     names.filter_map(|name| Some((lets.declaration(path, name)?.0, name.clone()))).collect()
 }
 
+/// Whether an ellipse is stretched: what it covers is then not its radius, and it is not a round one.
+fn is_stretched(element: &Element) -> bool {
+    let is_one = |scale: &String| scale.split(',').all(|one| one.trim() == "1");
+    element.kind == "ellipse" && element.written.get("scale").is_some_and(|scale| !is_one(scale))
+}
+
 /// Whether an element can be compared and tell a face: what an image holds makes it, not its size.
+/// A stretched ellipse is not compared.
 pub(super) fn is_shape(element: &Element) -> bool {
-    element.kind != "image" && is_drawn(element)
+    element.kind != "image" && !is_stretched(element) && is_drawn(element)
 }
 
 /// Whether `element` is an ellipse of one radius.

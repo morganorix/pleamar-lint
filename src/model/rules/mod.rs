@@ -9,6 +9,7 @@ pub mod duplicate;
 pub mod forbidden_pattern;
 pub mod function_length;
 pub mod header_comment;
+pub mod layer_call;
 pub mod literal_outside_let;
 pub mod luau_global;
 pub mod luau_types;
@@ -60,6 +61,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
     (function_length::NAME, ConfiguredRule::load::<function_length::FunctionLength>),
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),
+    (layer_call::NAME, ConfiguredRule::load::<layer_call::LayerCall>),
     (literal_outside_let::NAME, ConfiguredRule::load::<literal_outside_let::LiteralOutsideLet>),
     (luau_global::NAME, ConfiguredRule::load::<luau_global::LuauGlobal>),
     (luau_types::NAME, ConfiguredRule::load::<luau_types::LuauTypes>),

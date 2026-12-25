@@ -6,7 +6,7 @@ mod overrides;
 mod visibility;
 
 pub use literals::Sort;
-pub(in crate::model) use literals::thousandths;
+pub(in crate::model) use literals::{says_generated, thousandths};
 pub use overrides::{Local, Shadows};
 
 use crate::core::plm::tokens;

@@ -410,7 +410,7 @@ impl Walk<'_> {
 }
 
 /// Whether the header of a file says that a program writes it.
-fn says_generated(text: &str) -> bool {
+pub(in crate::model) fn says_generated(text: &str) -> bool {
     text.lines().take(HEADER_LINES).map(str::trim_start).filter(|line| line.starts_with("//")).any(|line| {
         let line = line.to_lowercase();
         GENERATED_WORDS.iter().any(|word| line.contains(word))

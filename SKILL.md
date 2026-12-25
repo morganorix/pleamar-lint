@@ -109,6 +109,7 @@ an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`
 `same-value`) give as many named rules as the project declares, each with its own message. Two more kinds judge
 quality: `similar-code` (blocks copied, names changed) and `comment-language` (a comment not in English).
 `redrawn-shape` and `redrawn-motion` report a shape or an animation written again beside its component.
+`layer-call` reports a call that goes up the folders, against the order deduced from the calls.
 Two kinds run an external tool: `shell-check` (ShellCheck) and `luau-types` (luau-lsp, with the `pleamar`
 definitions; `PLEAMAR` names the program, else `PATH`). Install the tools once with `vendor/install.sh`;
 without them the rule fails with a line that says so (exit code 2). Rules of the project

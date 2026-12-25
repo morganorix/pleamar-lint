@@ -505,3 +505,20 @@ fn redrawn_rules_in_report_mode_are_listed_by_the_plan_only() {
     assert_eq!(code, 0, "{plan}");
     assert!(plan.contains("redrawn-shape"), "{plan}");
 }
+
+#[test]
+fn a_scaled_ellipse_is_never_taken_for_a_round_one() {
+    let boxed = "component A() { size: W - 6, W - 6\n box { from: 0, 0; size: W - 6, W - 6; corner: W - 23 } }";
+    let findings = shapes_beside(boxed, "A()", "ellipse { at: 5, 5; radius: (W - 6) / 2; scale: 2, 1 }");
+    assert!(findings.is_empty(), "{findings:?}");
+    let findings = shapes_beside(boxed, "A()", "ellipse { at: 5, 5; radius: (W - 6) / 2; scale: 1, 1 }");
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+}
+
+#[test]
+fn two_same_animations_of_one_line_have_a_full_message() {
+    let scene = "scene S {\n    fact on = false\n    prop a = 0 ~quick; prop b = 0 ~quick\n    follow a = if(on, 1, 0); follow b = if(on, 1, 0)\n    on change on while not on { a: 0 ~0ms; b: 0 ~0ms }\n}\n";
+    let findings = found(MOTION, &[("s.plm", scene)]);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    assert!(findings[0].message.contains("twice on this line"), "{findings:?}");
+}

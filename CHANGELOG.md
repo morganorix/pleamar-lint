@@ -60,6 +60,11 @@ All notable changes to this project are written here. The format follows
   ellipse counts, an image does not, and a fault needs a `let` that both sizes are written with) and
   `redrawn-motion` (one animation written twice or more in a scene, the members of one group counting as one), in
   the starting configuration with `report = true` ([rules](docs/rules.md#redrawn-shape)).
+- Rule `layer-call`: a call that goes up the folders, against the order that most calls follow (never declared), in
+  the starting configuration with `report = true`; `--structure` tells that order, the shared pairs and the circles
+  (`layers` in JSON) ([rules](docs/rules.md#layer-call)).
+- A stretched ellipse (`scale:` other than 1) is no longer taken for a round one by `redrawn-shape`; `redrawn-motion`
+  says it in full when two same animations are on one line.
 - `--structure` judges the last three stages instead of saying that they come later: sequences of calls assembled the
   same way three times or more, long files (over 1000 lines of code) holding several pages or surfaces, and the copied
   animations and drawings left. The first stage with something to do gives its step. JSON gains `later`. Information

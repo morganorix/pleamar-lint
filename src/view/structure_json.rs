@@ -8,6 +8,7 @@ use crate::model::instruction::{
     Advice, Called, ComponentStep, Entry, Home, Instruction, LaterStep, Moved, Piece, Refused, Repeat, SameName,
     Skipped, Target, Task, TaskKind, Why,
 };
+use crate::model::layers::{Folder, layers};
 use crate::model::pages::LongFile;
 use crate::model::review::Review;
 use crate::model::stages::Stages;
@@ -350,6 +351,25 @@ fn units(map: &Construction) -> String {
     }))
 }
 
+fn folder(one: &Folder) -> String {
+    let shared = one.pairs.iter().filter(|pair| !pair.is_clear()).map(|pair| {
+        format!(
+            "{{\"from\":{},\"to\":{},\"links\":{},\"back\":{}}}",
+            quoted(&pair.upper),
+            quoted(&pair.lower),
+            pair.forward,
+            pair.backward
+        )
+    });
+    format!(
+        "{{\"folder\":{},\"order\":{},\"shared\":{},\"loops\":{}}}",
+        quoted(&one.folder),
+        list(one.ranks.iter().map(strings)),
+        list(shared),
+        list(one.loops.iter().map(|found| strings(&found.stages))),
+    )
+}
+
 fn doubts(map: &Construction) -> String {
     list(map.doubts.iter().map(|doubt| {
         let kind = match doubt.kind {
@@ -581,7 +601,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"layers\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         list(judgement.sorts.iter().map(sort)),
@@ -597,5 +617,6 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         component_instruction(second.as_ref()),
         configuration(review),
         later(stages, step_later.as_ref(), *to_check_first),
+        list(layers(map).iter().map(folder)),
     )
 }

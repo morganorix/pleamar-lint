@@ -1,0 +1,290 @@
+//! The layers of a project: its folders, ordered by the way most calls go between them. Nothing is
+//! declared and no file is read again: the calls are those of the [`Construction`].
+//!
+//! A call between two files counts between the two direct subfolders, the stages, of their deepest
+//! common folder. A link is one caller and one called component, however often it is written.
+
+use crate::model::structure::{CallSite, Construction, is_aside};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A direction is clear when at most one link in this many goes the other way.
+pub const BACKWARD_ONE_IN: usize = 5;
+
+/// A line that writes a call.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Site {
+    /// The file.
+    pub path: String,
+    /// The line.
+    pub line: usize,
+}
+
+/// Two stages that call each other one way or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    /// The stage that calls the other with the most links.
+    pub upper: String,
+    /// The other one.
+    pub lower: String,
+    /// The links from `upper` to `lower`.
+    pub forward: usize,
+    /// The links from `lower` to `upper`.
+    pub backward: usize,
+    /// The first call from `upper` to `lower`.
+    pub first_forward: Site,
+    /// Every call from `lower` to `upper`, in the order of the paths.
+    pub backward_sites: Vec<Site>,
+}
+
+impl Pair {
+    /// Whether one direction is clearly that of the pair.
+    #[must_use]
+    pub fn is_clear(&self) -> bool {
+        self.backward.saturating_mul(BACKWARD_ONE_IN) <= self.forward.saturating_add(self.backward)
+    }
+}
+
+/// Three stages or more that call each other in a circle, each pair having a clear direction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loop {
+    /// The stages in the order of the calls, from the caller of the weakest link.
+    pub stages: Vec<String>,
+    /// The links of the weakest step.
+    pub links: usize,
+    /// Its first call.
+    pub site: Site,
+}
+
+/// A stage that calls another over the one that is between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skip {
+    /// The caller.
+    pub upper: String,
+    /// The stage between.
+    pub over: String,
+    /// What is called.
+    pub lower: String,
+    /// The first call.
+    pub site: Site,
+}
+
+/// The stages under one common folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// The common folder, from the root of the project, `""` being the root.
+    pub folder: String,
+    /// The stages from the bottom up; those without an order between them share a rank.
+    pub ranks: Vec<Vec<String>>,
+    /// Every pair of stages that call each other.
+    pub pairs: Vec<Pair>,
+    /// The circles.
+    pub loops: Vec<Loop>,
+    /// The stages skipped.
+    pub skips: Vec<Skip>,
+}
+
+/// The calls from one stage to another.
+#[derive(Default)]
+struct Direction {
+    links: BTreeSet<(Option<usize>, String, usize)>,
+    sites: BTreeSet<Site>,
+}
+
+/// The directions of the stages of one folder, by caller then called.
+type Directions = BTreeMap<(String, String), Direction>;
+
+/// The two stages of a call from `from` to `to`: none when one of the files is directly in their
+/// common folder.
+fn stages<'path>(from: &'path str, to: &'path str) -> Option<(&'path str, &'path str, &'path str)> {
+    let folders = |path: &'path str| path.rsplit_once('/').map_or("", |(folders, _)| folders);
+    let (first, second) = (folders(from), folders(to));
+    let shared = first.split('/').zip(second.split('/')).take_while(|(one, other)| one == other);
+    let length: usize = shared.map(|(one, _)| one.len() + 1).sum();
+    let common = first.get(..length.saturating_sub(1)).unwrap_or_default();
+    let stage = |path: &'path str| {
+        let below = path.get(common.len()..)?.trim_start_matches('/');
+        let (name, _) = below.split_once('/').filter(|(name, _)| !name.is_empty())?;
+        path.get(..path.len() - below.len() + name.len())
+    };
+    Some((common, stage(from)?, stage(to)?))
+}
+
+/// The calls that count, by common folder.
+fn counted(map: &Construction) -> BTreeMap<String, Directions> {
+    let mut found: BTreeMap<String, Directions> = BTreeMap::new();
+    let is_counted = |path: &str| !is_aside(path) && !map.generated.contains(path);
+    let resolved = |call: &&CallSite| !call.is_ambiguous && is_counted(&call.path);
+    for call in map.calls.iter().filter(resolved) {
+        let Some((number, unit)) = call.unit.and_then(|number| Some((number, map.units.get(number)?))) else {
+            continue;
+        };
+        if !is_counted(&unit.path) {
+            continue;
+        }
+        let Some((common, from, to)) = stages(&call.path, &unit.path) else { continue };
+        let directions = found.entry(common.to_owned()).or_default();
+        let direction = directions.entry((from.to_owned(), to.to_owned())).or_default();
+        direction.links.insert((call.from, call.path.clone(), number));
+        direction.sites.insert(Site { path: call.path.clone(), line: call.line });
+    }
+    found
+}
+
+/// The pairs of `directions`, the upper stage being the one with the most links; at equal counts,
+/// the one whose first call comes later, so that the first call of all goes backwards.
+fn pairs(directions: &Directions) -> Vec<Pair> {
+    let mut found = Vec::new();
+    for ((from, to), direction) in directions {
+        let other = directions.get(&(to.clone(), from.clone()));
+        let weight = |one: &Direction| (one.links.len(), one.sites.first().cloned());
+        // Of the two directions, one is told: the heavier one, else the one that starts later.
+        if other.is_some_and(|other| weight(other) > weight(direction)) {
+            continue;
+        }
+        let Some(first_forward) = direction.sites.first().cloned() else { continue };
+        found.push(Pair {
+            upper: from.clone(),
+            lower: to.clone(),
+            forward: direction.links.len(),
+            backward: other.map_or(0, |other| other.links.len()),
+            first_forward,
+            backward_sites: other.map_or_else(Vec::new, |other| other.sites.iter().cloned().collect()),
+        });
+    }
+    found
+}
+
+/// The calls of the clear pairs, from each stage to those below it.
+type Below<'pairs> = BTreeMap<&'pairs str, BTreeSet<&'pairs str>>;
+
+/// The shortest way from `start` to `end`, both included.
+fn way<'pairs>(below: &Below<'pairs>, start: &'pairs str, end: &str) -> Option<Vec<&'pairs str>> {
+    let mut ways = vec![vec![start]];
+    let mut seen = BTreeSet::from([start]);
+    let mut next = 0;
+    while let Some(found) = ways.get(next).cloned() {
+        next += 1;
+        let &last = found.last()?;
+        if last == end {
+            return Some(found);
+        }
+        for &one in below.get(last).into_iter().flatten() {
+            if seen.insert(one) {
+                let mut longer = found.clone();
+                longer.push(one);
+                ways.push(longer);
+            }
+        }
+    }
+    None
+}
+
+/// The circles of the clear pairs. Each one is told on its weakest link, which is then left out of
+/// `below`: what remains has no circle.
+fn loops<'pairs>(pairs: &'pairs [Pair], below: &mut Below<'pairs>) -> Vec<Loop> {
+    let mut clear: Vec<&Pair> = pairs.iter().filter(|pair| pair.is_clear()).collect();
+    for pair in &clear {
+        below.entry(&pair.upper).or_default().insert(&pair.lower);
+    }
+    clear.sort_by_key(|pair| (pair.forward, &pair.first_forward));
+    let mut found = Vec::new();
+    for pair in clear {
+        let Some(back) = way(below, &pair.lower, &pair.upper) else { continue };
+        let stages = std::iter::once(pair.upper.as_str()).chain(back);
+        let mut stages: Vec<String> = stages.map(str::to_owned).collect();
+        stages.pop();
+        found.push(Loop { stages, links: pair.forward, site: pair.first_forward.clone() });
+        if let Some(lower) = below.get_mut(pair.upper.as_str()) {
+            lower.remove(pair.lower.as_str());
+        }
+    }
+    found
+}
+
+/// The stages that call over another one, when what they call is not a tool: called, the caller
+/// apart, by fewer than two stages.
+fn skips(pairs: &[Pair]) -> Vec<Skip> {
+    let clear: BTreeMap<(&str, &str), &Pair> = pairs
+        .iter()
+        .filter(|pair| pair.is_clear())
+        .map(|pair| ((pair.upper.as_str(), pair.lower.as_str()), pair))
+        .collect();
+    let calls = |from: &str, to: &str| {
+        pairs.iter().any(|pair| {
+            (pair.upper == from && pair.lower == to) || (pair.lower == from && pair.upper == to && pair.backward > 0)
+        })
+    };
+    let names: BTreeSet<&str> = pairs.iter().flat_map(|pair| [pair.upper.as_str(), pair.lower.as_str()]).collect();
+    let mut found = Vec::new();
+    for (&(upper, lower), pair) in &clear {
+        let callers = names.iter().filter(|&&one| one != upper && calls(one, lower)).count();
+        if callers >= 2 {
+            continue;
+        }
+        let over = names.iter().find(|&&one| clear.contains_key(&(upper, one)) && clear.contains_key(&(one, lower)));
+        if let Some(&over) = over {
+            found.push(Skip {
+                upper: upper.to_owned(),
+                over: over.to_owned(),
+                lower: lower.to_owned(),
+                site: pair.first_forward.clone(),
+            });
+        }
+    }
+    found
+}
+
+/// The stages of `pairs` from the bottom up, `below` having no circle.
+fn ranks(pairs: &[Pair], below: &Below<'_>) -> Vec<Vec<String>> {
+    let names: BTreeSet<&str> = pairs.iter().flat_map(|pair| [pair.upper.as_str(), pair.lower.as_str()]).collect();
+    let mut rank: BTreeMap<&str, usize> = names.iter().map(|&name| (name, 0)).collect();
+    loop {
+        let mut has_moved = false;
+        for (&upper, lower) in below {
+            let over: BTreeSet<usize> = lower.iter().filter_map(|one| rank.get(one)).map(|found| found + 1).collect();
+            let needed = over.last().copied().unwrap_or(0);
+            if rank.get(upper).is_some_and(|&found| found < needed) {
+                rank.insert(upper, needed);
+                has_moved = true;
+            }
+        }
+        if !has_moved {
+            break;
+        }
+    }
+    let mut found: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    for (name, rank) in rank {
+        found.entry(rank).or_default().push(name.to_owned());
+    }
+    found.into_values().collect()
+}
+
+/// The layers of the project, by common folder; none when no stage calls another.
+#[must_use]
+pub fn layers(map: &Construction) -> Vec<Folder> {
+    let found = counted(map).into_iter();
+    found
+        .map(|(folder, directions)| {
+            let pairs = pairs(&directions);
+            let mut below = Below::new();
+            let loops = loops(&pairs, &mut below);
+            let ranks = ranks(&pairs, &below);
+            let skips = skips(&pairs);
+            Folder { folder, ranks, pairs, loops, skips }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stages_are_the_subfolders_of_the_deepest_common_folder() {
+        let found = stages("src/View/Page/x.plm", "src/View/Widget/Links/y.plm");
+        assert_eq!(found, Some(("src/View", "src/View/Page", "src/View/Widget")));
+        assert_eq!(stages("a/x.plm", "b/y.plm"), Some(("", "a", "b")));
+        assert_eq!(stages("v/x.plm", "v/b/y.plm"), None);
+        assert_eq!(stages("v/a/x.plm", "v/a/y.plm"), None);
+    }
+}

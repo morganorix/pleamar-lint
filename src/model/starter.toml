@@ -93,6 +93,13 @@ report = true
 files = ["**/*.plm"]
 exclude = ["tests/**"]
 
+# A call that goes up the folders, against the order that most calls follow: the piece below can no
+# longer be used alone. The order is deduced from the calls, never declared.
+[rules.layer-call]
+report = true
+files = ["**/*.plm"]
+exclude = ["tests/**"]
+
 # One rule per language: `comment` is the token that starts a comment there.
 [rules.similar-code-luau]
 kind = "similar-code"

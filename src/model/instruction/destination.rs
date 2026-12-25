@@ -211,8 +211,10 @@ impl Placement<'_> {
         name
     }
 
-    /// The names that two groups move and that a scene set aside would get twice. A name chosen by
-    /// the project is not changed here: the instruction asks, with another name for the second.
+    /// The names moved to a file that a scene set aside would get twice: from another `let` moved
+    /// for another group, from one already in a library of another group, or from its own `let` of
+    /// another value. A name chosen by the project is not changed here: the instruction asks, with
+    /// another name for the one that moves.
     pub(super) fn same_names(&self, entries: &[Entry], targets: &[Target], taken: &mut Taken) -> Vec<SameName> {
         let gets = |scene: &str, destination: &str| {
             let target = targets.iter().find(|target| target.path == destination);
@@ -220,31 +222,59 @@ impl Placement<'_> {
                 file == destination || target.is_some_and(|target| target.importers.iter().any(|(one, _)| one == file))
             })
         };
+        // A `let` that moves away is not one already in place.
+        let leaving: BTreeSet<(&str, &str)> = entries
+            .iter()
+            .filter_map(|entry| Some((entry.moved_from.as_deref()?.rsplit_once(':')?.0, entry.name.as_str())))
+            .collect();
         let mut kept: Vec<&Entry> = Vec::new();
         let mut found = Vec::new();
         for entry in entries.iter().filter(|entry| entry.moved_from.is_some()) {
             let group = self.group_of_value(&entry.value);
-            let clash = kept.iter().find_map(|first| {
+            let both = |other: Option<usize>, destination: &str| -> Vec<String> {
+                let scenes = self.aside_reading_both(other, group);
+                let twice = scenes.filter(|scene| gets(scene, destination) && gets(scene, &entry.destination));
+                twice.map(str::to_owned).collect()
+            };
+            let moved = kept.iter().find_map(|first| {
                 let other = self.group_of_value(&first.value);
                 if first.name != entry.name || other == group {
                     return None;
                 }
-                let scenes: Vec<String> = self
-                    .aside_reading_both(other, group)
-                    .filter(|scene| gets(scene, &first.destination) && gets(scene, &entry.destination))
-                    .map(str::to_owned)
-                    .collect();
-                (!scenes.is_empty()).then_some((*first, scenes))
+                let scenes = both(other, &first.destination);
+                (!scenes.is_empty()).then(|| (first.destination.clone(), first.moved_from.clone(), scenes))
             });
-            let Some((first, scenes)) = clash else {
+            let in_library = || {
+                self.files.by_path.iter().find_map(|(&path, file)| {
+                    let other = self.group_of(path);
+                    let is_in_place = file.is_library
+                        && file.declared.contains_key(&entry.name)
+                        && !leaving.contains(&(path, entry.name.as_str()));
+                    if !is_in_place || other.is_none() || other == group {
+                        return None;
+                    }
+                    let scenes = both(other, path);
+                    (!scenes.is_empty()).then(|| (path.to_owned(), None, scenes))
+                })
+            };
+            // The `let` of a scene comes after its imports: it changes what the name means.
+            let in_scene = || {
+                let value = Some((entry.value.sort, entry.value.key));
+                let aside = self.map.scenes.iter().filter(|scene| scene.aside);
+                aside.filter_map(|scene| self.path_of(scene.scene)).find_map(|scene| {
+                    let own = self.files.by_path.get(scene)?.declared.get(&entry.name)?;
+                    let is_changed = *own != value && gets(scene, &entry.destination);
+                    is_changed.then(|| (scene.to_owned(), None, vec![scene.to_owned()]))
+                })
+            };
+            let Some((destination, moved_from, scenes)) = moved.or_else(in_library).or_else(in_scene) else {
                 kept.push(entry);
                 continue;
             };
-            let moved = |one: &Entry| (one.destination.clone(), one.moved_from.clone().unwrap_or_default());
             found.push(SameName {
                 name: entry.name.clone(),
                 other_name: self.unused_name(&entry.name, group, taken),
-                files: [moved(first), moved(entry)],
+                files: [(destination, moved_from), (entry.destination.clone(), entry.moved_from.clone())],
                 scenes,
             });
         }

@@ -949,3 +949,95 @@ fn a_name_moved_by_two_groups_that_nothing_reads_together_is_not_told() {
     assert!(!step(&map).contains("the name twice"), "{map}");
     assert!(!json_of(&project).contains("same_names"), "{map}");
 }
+
+#[test]
+fn a_name_moved_by_one_group_and_already_in_a_library_of_another_is_told() {
+    let show = "import \"../a/kit.plm\"\nimport \"../b/theme.plm\"\nscene Show {\n  Tile()\n}\n";
+    let project = one_ink("ink-in-place", show);
+    let map = project.map();
+    let asked = "- `INK` is in b/theme.plm already and moves to a/theme.plm (from a/one.plm:3), and examples/show.plm, set aside, reads both: it would get the name twice, and one value would win there. Default: name the one of a/theme.plm `INK_2`, at its `let` and wherever it is read: each scene then draws what it draws today";
+    assert!(step(&map).contains(asked), "{map}");
+    let json = json_of(&project);
+    let told = "\"same_names\":[{\"name\":\"INK\",\"other_name\":\"INK_2\",\"files\":[{\"destination\":\"b/theme.plm\",\"moved_from\":null},{\"destination\":\"a/theme.plm\",\"moved_from\":\"a/one.plm:3\"}],\"scenes\":[\"examples/show.plm\"]}]";
+    assert!(json.contains(told), "{json}");
+}
+
+#[test]
+fn a_name_that_a_scene_set_aside_declares_with_another_value_is_told() {
+    let show = "import \"../a/kit.plm\"\nscene Show {\n  let INK = #0000ff\n  Tile()\n}\n";
+    let map = one_ink("ink-own", show).map();
+    let asked = "- `INK` is in examples/show.plm already and moves to a/theme.plm (from a/one.plm:3)";
+    assert!(step(&map).contains(asked), "{map}");
+}
+
+#[test]
+fn a_name_that_a_scene_set_aside_declares_with_the_same_value_is_not_told() {
+    let show = "import \"../a/kit.plm\"\nscene Show {\n  let INK = #123456\n  Tile()\n}\n";
+    let map = one_ink("ink-own-same", show).map();
+    assert!(!step(&map).contains("the name twice"), "{map}");
+}
+
+#[test]
+fn the_second_step_asks_about_a_name_that_the_first_one_did_not_cite() {
+    // Nine colours of `a` written more often than the `INK` of `b` leave it out of the first ten.
+    let others: String = (10..19).map(|one| format!("  box {{ size: 4, 4; color: #2222{one} }}\n").repeat(4)).collect();
+    let ink = |colour: &str, count: usize| {
+        let places = format!("  box {{ size: 4, 4; color: {colour} }}\n").repeat(count);
+        format!("  let INK = {colour}\n  box {{ size: 4, 4; color: INK }}\n{places}")
+    };
+    let first = format!("scene App {{\n{}{others}}}\n", ink("#123456", 8));
+    let second = format!("scene App {{\n{}}}\n", ink("#654321", 3));
+    let show = "import \"../a/one.plm\"\nimport \"../b/one.plm\"\nscene Show {\n}\n";
+    let before = [("a/one.plm", first.as_str()), ("b/one.plm", second.as_str()), ("examples/show.plm", show)];
+    let map = Project::new("cut-before", &before).map();
+    assert!(!step(&map).contains("#654321"), "{map}");
+    assert!(!step(&map).contains("the name twice"), "{map}");
+    // The first instruction is done: `a` has its values in its library.
+    let lets: Vec<String> = (10..19).map(|one| format!("  let tint_{one} = #2222{one}\n")).collect();
+    let theme = format!("library Theme {{\n  let INK = #123456\n{}}}\n", lets.concat());
+    let done = "import \"theme.plm\"\nscene App {\n  box { size: 4, 4; color: INK }\n}\n";
+    let show = "import \"../a/theme.plm\"\nimport \"../b/one.plm\"\nscene Show {\n}\n";
+    let after = [
+        ("a/theme.plm", theme.as_str()),
+        ("a/one.plm", done),
+        ("b/one.plm", second.as_str()),
+        ("examples/show.plm", show),
+    ];
+    let map = Project::new("cut-after", &after).map();
+    assert!(step(&map).contains("the name twice"), "{map}");
+}
+
+/// `a` moves a `let INK` to its library, `b` has one in its library already, and `show` is set aside.
+fn one_ink(name: &str, show: &str) -> Project {
+    let ink = "  let INK = #123456\n  box { size: 4, 4; color: INK }\n  box { size: 4, 4; color: #123456 }\n";
+    let tile = format!("import \"kit.plm\"\nscene App {{\n{ink}  Tile()\n}}\n");
+    let other_tile = "import \"kit.plm\"\nscene App {\n  Tile()\n}\n";
+    let kit = painted("KitA", "Tile");
+    let theme = "library Theme {\n  let INK = #654321\n}\n";
+    let chip = "import \"theme.plm\"\nscene App {\n  box { size: 4, 4; color: INK }\n}\n";
+    let files = [
+        ("a/kit.plm", kit.as_str()),
+        ("a/one.plm", tile.as_str()),
+        ("a/two.plm", other_tile),
+        ("b/theme.plm", theme),
+        ("b/one.plm", chip),
+        ("b/two.plm", chip),
+        ("examples/show.plm", show),
+    ];
+    Project::new(name, &files)
+}
+
+#[test]
+fn a_scene_set_aside_that_reaches_two_groups_without_both_files_is_not_asked() {
+    let show = "import \"../a/kit.plm\"\nimport \"../b/extra.plm\"\nscene Show {\n  Tile()\n}\n";
+    let project = two_inks("two-inks-filter", Some(show));
+    let extra = "library Extra {\n  let gap = 4\n}\n";
+    fs::write(project.0.join("b/extra.plm"), extra).unwrap();
+    for scene in ["b/one.plm", "b/two.plm"] {
+        let scene = project.0.join(scene);
+        let text = fs::read_to_string(&scene).unwrap();
+        fs::write(scene, format!("import \"extra.plm\"\n{text}")).unwrap();
+    }
+    let map = project.map();
+    assert!(!step(&map).contains("the name twice"), "{map}");
+}

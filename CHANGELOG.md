@@ -14,8 +14,10 @@ All notable changes to this project are written here. The format follows
   entries, one for each group. A scene set aside that reads two groups receives each proposed name once, a question
   that two groups share is asked once, and a single group at the root of the project no longer gets a
   `components/` folder for a single library.
-- `--structure`: when two groups each move a `let` of the same name and a scene set aside reads both, the instruction
-  asks about it and proposes another name for the second. JSON gains `instruction.same_names`, only in that case.
+- `--structure`: when a `let` moves to a file and a scene set aside would get another `let` of the same name too (one
+  that another group moves or already has in a library, or one of the scene itself with another value), the
+  instruction asks about it and proposes another name for the one that moves. JSON gains `instruction.same_names`, only
+  in that case, with `moved_from` `null` for a `let` already in place.
 
 ### Added
 

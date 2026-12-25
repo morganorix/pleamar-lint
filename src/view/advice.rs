@@ -263,9 +263,15 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
     }
     for one in &step.same_names {
         let [(first, from_first), (second, from_second)] = &one.files;
+        let origin = |from: &Option<String>| from.as_ref().map_or_else(String::new, |from| format!(" (from {from})"));
+        let start = if from_first.is_some() {
+            format!("moves to {first}{} and to {second}{}", origin(from_first), origin(from_second))
+        } else {
+            format!("is in {first} already and moves to {second}{}", origin(from_second))
+        };
         let verb = if one.scenes.len() == 1 { "reads" } else { "read" };
         lines.push(format!(
-            "- `{}` moves to {first} (from {from_first}) and to {second} (from {from_second}), and {}, set aside, {verb} both: it would get the name twice, and one value would win there. Default: name the one of {second} `{}`, at its `let` and wherever it is read: each scene then draws what it draws today",
+            "- `{}` {start}, and {}, set aside, {verb} both: it would get the name twice, and one value would win there. Default: name the one of {second} `{}`, at its `let` and wherever it is read: each scene then draws what it draws today",
             one.name,
             one.scenes.join(" and "),
             one.other_name

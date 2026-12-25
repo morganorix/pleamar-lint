@@ -115,9 +115,11 @@ language that matter, the questions of meaning each with its default answer, and
   `theme_2.plm`. A scene set aside that reads two groups receives each proposed name once: the second group gets another
   one. One line says that sharing the value between them is a choice of the project (scenes always shipped together),
   with its default answer: keep them apart. In JSON, the value has one entry for each group, one after the
-  other, and `instruction.apart` lists those values. When two groups each move a `let` of the same name and a scene set
-  aside reads both, the name of the project is not changed: a question names the files and the scene, and proposes
-  another name for the second. In JSON, `instruction.same_names`, only when there are some.
+  other, and `instruction.apart` lists those values. When a `let` moves to a file and a scene set aside
+  would get another `let` of the same name too (one that another group moves, or has already in a library; or one of the
+  scene itself with another value), the name of the project is not changed: a question names the files and the scene, and
+  proposes another name for the one that moves (the second when both move). In JSON, `instruction.same_names`, only
+  when there are some; `moved_from` is `null` for a `let` already in place.
 - **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
   the scene reads go there too. This is decided over all the values, before the list is cut to ten.
 - **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.

@@ -123,7 +123,8 @@ fn same_names(found: &[SameName]) -> String {
     }
     let each = found.iter().map(|one| {
         let files = one.files.iter().map(|(destination, moved_from)| {
-            format!("{{\"destination\":{},\"moved_from\":{}}}", quoted(destination), quoted(moved_from))
+            let origin = moved_from.as_deref().map_or_else(|| "null".to_owned(), quoted);
+            format!("{{\"destination\":{},\"moved_from\":{origin}}}", quoted(destination))
         });
         format!(
             "{{\"name\":{},\"other_name\":{},\"files\":{},\"scenes\":{}}}",

@@ -54,15 +54,16 @@ pub struct Target {
     pub importers: Vec<(String, String)>,
 }
 
-/// A name that two groups move to their own file, while a scene set aside reads both.
+/// A name that a step moves to a file, while a scene set aside would get it from another `let` too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SameName {
     /// The name of the project.
     pub name: String,
-    /// The name proposed for the second file.
+    /// The name proposed for the second `let`, one that moves.
     pub other_name: String,
-    /// For each of the two: the file the `let` goes to and the `let` it comes from.
-    pub files: [(String, String); 2],
+    /// For each of the two: the file of the `let` once the step is done, and the `let` it comes
+    /// from when it moves. Only the first may be in place already.
+    pub files: [(String, Option<String>); 2],
     /// The scenes set aside that would get the name twice.
     pub scenes: Vec<String>,
 }

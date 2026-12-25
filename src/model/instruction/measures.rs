@@ -116,6 +116,8 @@ impl Placement<'_> {
             let mut writings: Vec<(&[String], Vec<&str>)> = Vec::new();
             for &(place, names) in need {
                 match writings.iter_mut().find(|(others, _)| *others == names) {
+                    // A file is asked once, however many of its places write it.
+                    Some((_, places)) if places.contains(&place) => {}
                     Some((_, places)) => places.push(place),
                     None => writings.push((names, vec![place])),
                 }

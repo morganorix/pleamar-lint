@@ -93,6 +93,16 @@ fn skipped_reasons(skipped: &Skipped) -> Vec<String> {
     reasons
 }
 
+/// Why no library ranked before one of a generic folder is the destination.
+fn folder_reasons(skipped: &Skipped, without_values: &[String]) -> Vec<String> {
+    let mut reasons = skipped_reasons(skipped);
+    if !without_values.is_empty() {
+        let verb = if without_values.len() == 1 { "lacks" } else { "lack" };
+        reasons.push(format!("{} {verb} names that its fixed values read", without_values.join(", ")));
+    }
+    reasons
+}
+
 /// What was ranked before a destination that is not in a generic folder.
 fn skipped_line(skipped: &Skipped, lines: &mut Vec<String>) {
     let reasons = skipped_reasons(skipped);
@@ -123,7 +133,12 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             "    destination: move `{}` into {path}, then call it in place of each drawing; if it cannot be moved, write a new component in {path} under another name",
             one.component.name
         ));
-        if !matches!(home, Home::Folder { .. }) {
+        if let Home::Folder { without_values, .. } = home {
+            let reasons = folder_reasons(&piece.skipped, without_values);
+            if !reasons.is_empty() {
+                lines.push(format!("    ranked before it: {}", reasons.join("; ")));
+            }
+        } else {
             skipped_line(&piece.skipped, lines);
         }
         return;
@@ -142,11 +157,7 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             lines.push(format!("    destination: call {} in place of each drawing that is not in it", said(first)));
         }
         Home::Folder { path, generics, without_values, is_top } => {
-            let mut reasons = skipped_reasons(&piece.skipped);
-            if !without_values.is_empty() {
-                let verb = if without_values.len() == 1 { "lacks" } else { "lack" };
-                reasons.push(format!("{} {verb} names that its fixed values read", without_values.join(", ")));
-            }
+            let reasons = folder_reasons(&piece.skipped, without_values);
             let folder = if *is_top { "the folder with the most generic components" } else { "the next folder" };
             let why = if reasons.is_empty() {
                 format!(", a library of {folder} ({generics} in this file)")

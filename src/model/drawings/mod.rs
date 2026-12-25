@@ -59,6 +59,8 @@ pub struct Writing {
 /// What is written at one place of a drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
+    /// The state of the scene read at this place.
+    pub reads: Vec<String>,
     /// The block of its file that holds it.
     pub block: usize,
     /// `at:` or `from:`, as written.
@@ -306,7 +308,8 @@ fn copies_of<'drawn>(
             }
         }
         let position = (!position.is_empty()).then(|| position.to_owned());
-        let there = Site { block, position, written };
+        // The state is told once the scene is known.
+        let there = Site { block, position, written, reads: Vec::new() };
         let reads = stack.elements.iter().flat_map(|element| element.reads.iter().map(String::as_str)).collect();
         found.push((
             shape,
@@ -387,7 +390,10 @@ fn repeated(
             varies: varies.map(|(_, (name, _))| *name).collect(),
             reads: state_read(scene, counted.iter().flat_map(|copy| copy.reads.iter().copied())),
             places: counted.iter().map(|copy| copy.spot.clone()).collect(),
-            sites: counted.into_iter().map(|copy| copy.site).collect(),
+            sites: counted
+                .into_iter()
+                .map(|copy| Site { reads: state_read(scene, copy.reads.into_iter()), ..copy.site })
+                .collect(),
             candidates,
             shape,
         });

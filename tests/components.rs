@@ -1075,3 +1075,106 @@ fn piled_layers_are_not_told_as_a_choice() {
     let map = dotted("piled-and", "  let HIDDEN = #445566\n", &shapes);
     assert!(step(&map).contains("color: HIDDEN and SEEN"), "{map}");
 }
+
+#[test]
+fn a_moved_component_says_the_folders_ranked_before_its_library() {
+    let dot = |name: &str| component(name, "ellipse { at: 2, 2; radius: 2 }");
+    let kit = format!("library Kit {{\n{}}}\n", dot("Dot"));
+    let part = format!("part P {{\n{}{}{}{}}}\n", dot("Pip"), dot("Peg"), twice("Pip"), twice("Peg"));
+    let body = format!("  include \"parts/p.plm\"\n{}{}{}{ROWS}", component("Card", CARD), twice("Card"), twice("Dot"));
+    let app = format!("import \"ui/kit.plm\"\nimport \"lib/rows.plm\"\n{}", scene(&body));
+    let files = [("app.plm", app.as_str()), ("ui/kit.plm", &kit), ("parts/p.plm", &part), ("lib/rows.plm", &rows(""))];
+    let map = map_of("moved-ranked", &files);
+    let found = step(&map);
+    assert!(found.contains("move `Card` into ui/kit.plm"), "{map}");
+    let ranked = "ranked before it: parts/, ./ hold generic components but no library that can be edited";
+    assert!(found.contains(ranked), "{map}");
+    assert!(!found.contains("not in a generic folder"), "{map}");
+}
+
+#[test]
+fn json_gives_the_libraries_that_the_scene_does_not_import() {
+    let project = project_of("unreached-json", &generics_in_parts(true));
+    let json = project.told(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"without_library\":[\"parts/\"]"), "{json}");
+    let unreached = "\"unreached\":[{\"folder\":\"parts/\",\"libraries\":[\"parts/extra.plm\"]}]";
+    assert!(json.contains(unreached), "{json}");
+}
+
+/// Three cards from `down`, each shown by `state`.
+fn shown_cards(down: usize, state: &str) -> String {
+    let mut found = String::new();
+    for number in 0..3 {
+        let at = down + number * 90;
+        writeln!(found, "  box {{ at: {number}, {at}; size: 456, 64; corner: 16; show: {state} }}").unwrap();
+    }
+    found
+}
+
+#[test]
+fn a_layer_of_two_drawings_gives_each_only_the_states_read_at_its_places() {
+    let part = |name: &str, body: String| format!("part {name} {{\n{body}}}\n");
+    // One and Two reach more files than Three: they are told first.
+    let one =
+        "scene One {\n  fact on = 0\n  include \"first.plm\"\n  include \"pad_a.plm\"\n  include \"pad_b.plm\"\n}\n";
+    let two =
+        "scene Two {\n  fact off = 0\n  include \"second.plm\"\n  include \"pad_c.plm\"\n  include \"pad_d.plm\"\n}\n";
+    let three = format!(
+        "scene Three {{\n  fact on = 0\n  fact off = 0\n  include \"first.plm\"\n  include \"second.plm\"\n{}}}\n",
+        cards_from(2000, 1, "456, 64")
+    );
+    let files = [
+        ("one.plm", one),
+        ("two.plm", two),
+        ("three.plm", &three),
+        ("first.plm", &part("A", shown_cards(0, "on"))),
+        ("second.plm", &part("B", shown_cards(900, "off"))),
+        ("pad_a.plm", "part PadA {\n}\n"),
+        ("pad_b.plm", "part PadB {\n}\n"),
+        ("pad_c.plm", "part PadC {\n}\n"),
+        ("pad_d.plm", "part PadD {\n}\n"),
+    ];
+    let map = map_of("states-by-place", &files);
+    let found = step(&map);
+    assert!(found.contains("state read by the places: on ("), "{map}");
+    assert!(found.contains("state read by the places: off ("), "{map}");
+    assert!(!found.contains("state read by the places: off, on"), "{map}");
+}
+
+#[test]
+fn a_place_already_told_in_part_is_not_counted_twice() {
+    let pile = |down: usize, opacity: &str| {
+        let mut found = String::new();
+        for number in 0..3 {
+            let at = down + number * 90;
+            writeln!(found, "  box {{ at: 0, {at}; size: 40, 40; corner: 8; opacity: {opacity} }}").unwrap();
+            writeln!(found, "  box {{ at: 0, {at}; size: WIDE, WIDE; corner: 4 }}").unwrap();
+        }
+        found
+    };
+    // `WIDE` is 20 in the first file for every scene, and in the second for Three only.
+    let first = format!("part A {{\n{}}}\n", pile(0, "0.5").replace("WIDE", "20"));
+    let second = format!("part B {{\n{}}}\n", pile(900, "0.7"));
+    let pads = |names: &[&str]| {
+        let each: Vec<String> = names.iter().map(|name| format!("  include \"{name}.plm\"\n")).collect();
+        each.concat()
+    };
+    // Told in this order: each reaches more files than the next.
+    let one = format!("scene One {{\n{}}}\n", pads(&["first", "pad_a", "pad_b", "pad_c", "pad_d"]));
+    let two = format!("scene Two {{\n  let WIDE = 30\n{}}}\n", pads(&["first", "second", "pad_a", "pad_b"]));
+    let three = format!("scene Three {{\n  let WIDE = 20\n{}}}\n", pads(&["first", "second"]));
+    let files = [
+        ("one.plm", one.as_str()),
+        ("two.plm", &two),
+        ("three.plm", &three),
+        ("first.plm", &first),
+        ("second.plm", &second),
+        ("pad_a.plm", "part PadA {\n}\n"),
+        ("pad_b.plm", "part PadB {\n}\n"),
+        ("pad_c.plm", "part PadC {\n}\n"),
+        ("pad_d.plm", "part PadD {\n}\n"),
+    ];
+    let json = Project::new("told-in-part", &files).told(&["--structure", "--format", "json"]);
+    let six = "\"property\":\"opacity\",\"values\":[[\"0.5\"],[\"0.5\"],[\"0.5\"],[\"0.7\"],[\"0.7\"],[\"0.7\"]]";
+    assert!(json.contains(six), "{json}");
+}

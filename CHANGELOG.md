@@ -8,6 +8,9 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- `--structure`, step 2: a component moved into a library of a generic folder says what was ranked before it; an
+  entry is told only the states read at its own places; a place already told in part is written once. JSON gains
+  `unreached`, the libraries of a folder that the scene does not import.
 - `--structure`, step 2: a component that could only be moved is cited beside the one to call; the folders passed over
   are told whatever the destination; a scene set aside that calls a moved component is given its `import`; a layer
   piled on a told one says so; a name declared otherwise than by a `let` in the library is a collision; names declared

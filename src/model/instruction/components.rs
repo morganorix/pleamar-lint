@@ -261,6 +261,36 @@ fn spots_of(places: &[Vec<(&Spot, &Site)>]) -> Vec<Vec<Spot>> {
 /// Each property that is the same everywhere, with the writings of each of its layers.
 type Fixed = Vec<(String, Vec<Vec<String>>)>;
 
+/// The state of the scene read at `places`.
+fn reads_at<'drawn>(places: &[Vec<(&'drawn Spot, &'drawn Site)>]) -> impl Iterator<Item = &'drawn str> {
+    places.iter().flatten().flat_map(|(_, site)| site.reads.iter().map(String::as_str))
+}
+
+/// Adds the layers of one place to what a draft writes. A position it already writes receives
+/// only the layers not told before: the place is written once.
+fn add_place<'drawn>(
+    written: &mut Vec<Vec<(&'drawn Spot, &'drawn Site)>>,
+    place: &Entries<'drawn>,
+    told: &BTreeMap<(&str, &Spot), usize>,
+) {
+    let known = written.iter_mut().find(|one| {
+        one.iter().any(|(other, its)| {
+            its.position.is_some()
+                && place.iter().any(|(_, spot, site)| {
+                    other.path == spot.path && its.block == site.block && its.position == site.position
+                })
+        })
+    });
+    let Some(known) = known else {
+        written.push(place.iter().map(|&(_, spot, site)| (spot, site)).collect());
+        return;
+    };
+    let new = place.iter().filter(|(layer, spot, _)| !told.contains_key(&(layer.shape.as_str(), *spot)));
+    known.extend(new.map(|&(_, spot, site)| (spot, site)));
+    // Layers are told in the order they are written.
+    known.sort_by_key(|(spot, _)| spot.line);
+}
+
 /// What the layers write at each place, as fixed values and parameters.
 fn written(places: &[Vec<(&Spot, &Site)>]) -> (Fixed, Vec<Parameter>) {
     let merged: Vec<BTreeMap<&str, Vec<String>>> = places
@@ -664,17 +694,19 @@ impl Placement<'_> {
                     if new.is_empty() {
                         continue;
                     }
+                    for place in &new {
+                        add_place(&mut draft.written, place, &told);
+                    }
                     for &(layer, spot, _) in places.iter().flatten() {
                         draft.files.insert(spot.path.as_str());
-                        draft.reads.extend(layer.reads.iter().map(String::as_str));
                         told.insert((layer.shape.as_str(), spot), earlier);
                     }
                     let shape = shapes_of(&new);
                     let new: Vec<Vec<(&Spot, &Site)>> =
                         new.iter().map(|one| one.iter().map(|&(_, spot, site)| (spot, site)).collect()).collect();
+                    draft.reads.extend(reads_at(&new));
                     let scene = scenes.get(draft.scene).map(|one| one.name.clone()).unwrap_or_default();
                     repeats.push(Repeat { shape, scene, places: spots_of(&new) });
-                    draft.written.extend(new);
                 }
             }
             let more = fresh.len().saturating_sub(CITED_PIECES);
@@ -685,8 +717,8 @@ impl Placement<'_> {
                     scene: scenes.len(),
                     files: spots().map(|(_, spot)| spot.path.as_str()).collect(),
                     places: spots_of(&places),
+                    reads: reads_at(&places).collect(),
                     written: places,
-                    reads: layers.iter().flat_map(|layer| layer.reads.iter().map(String::as_str)).collect(),
                     piled,
                     layers,
                 });

@@ -180,8 +180,7 @@ step is [the second one](#the-second-step-components). The thresholds below are 
   | bypassed | a drawing is copied and there are generic components |
   | present | nothing copied, there are generic components |
   | not needed | neither |
-  | to check | an import is not found (where the answer would be absent or not needed), or generated files hide a
-  repetition |
+  | to check | an import is not found (where the answer would be absent or not needed), or generated files hide a repetition |
 
 - **Scenes that share no file** (modules of one repository) are never added up. A drawing copied in one group of
   scenes and also written in another is told in one line, and no merge is proposed.
@@ -216,8 +215,7 @@ when the command targets such a scene, it is judged as the others, as for the va
   |---|---|
   | a component carries the drawing and the places can call it | call it |
   | several do | a question, the default being the most called |
-  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it; several
-  are a question too |
+  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it; several are a question too |
   | else, and there are generic components | a new component in a library of the folder with the most of them |
   | no generic component, all places in one file | a new component in that file |
   | no generic component, several files | a new library |
@@ -259,9 +257,11 @@ renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and com
 `common_value`), `unnameable`, `component_instruction` (`null` unless the second step is given: `scenes`, each with
 `name`, `path`, `pieces` of `shape`, `places`, `fixed` (`property`, `values`: each writing), `parameters`
 (`property`, `values`: for each place, its writings), `state`, `destination` (`kind`: `call`, `generic folder`,
-`same file` or `library`, `candidates`, `passed_over`, `without_library` (the folders without a library to edit, `""`
-being the root of the project; both lists are given whatever the kind), and `without_values` when a library lacks
-names that the values read), `moved` (`component`, `unseen_by`,
+`same file` or `library`, `candidates`, `passed_over`, `without_library` (the folders with generic components where the
+scene imports no library that can be edited, `""` being the root of the project; both lists are given whatever the
+kind), `unreached` (`folder`, `libraries`: for those folders, the libraries that could be edited and that the scene
+does not import; only when there are some) and `without_values` when a library lacks names that the values read),
+`moved` (`component`, `unseen_by`,
 `others`), `refused`, `unseen` (`name`, `path`, `line`, and `taken` (`path`, `line`) when the name is another `let`
 there), `piled` (`shape`, `scene`; only when there are some) and `importers`, `again` (`shape`,
 `scene`, `places`) and `more`; then `check`, `filmed`, `known_names`,

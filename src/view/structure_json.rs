@@ -153,6 +153,14 @@ fn home(home: &Home, skipped: &Skipped) -> String {
     let passed_over = strings(&skipped.passed_over);
     let folders: Vec<String> = skipped.without_library.iter().map(|one| one.folder.clone()).collect();
     let without_library = strings(&folders);
+    // Told only when a folder holds a library that the scene does not import.
+    let unreached: Vec<String> = skipped
+        .without_library
+        .iter()
+        .filter(|one| !one.unreached.is_empty())
+        .map(|one| format!("{{\"folder\":{},\"libraries\":{}}}", quoted(&one.folder), strings(&one.unreached)))
+        .collect();
+    let unreached = if unreached.is_empty() { String::new() } else { format!(",\"unreached\":{}", list(unreached)) };
     // Told only when a library was preferred for the values it sees.
     let without_values = match home {
         Home::Folder { without_values, .. } if !without_values.is_empty() => {
@@ -161,7 +169,7 @@ fn home(home: &Home, skipped: &Skipped) -> String {
         _ => String::new(),
     };
     format!(
-        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over},\"without_library\":{without_library}{without_values}}}",
+        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over},\"without_library\":{without_library}{unreached}{without_values}}}",
         quoted(kind),
         quoted(path),
         optional(name),

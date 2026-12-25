@@ -25,6 +25,7 @@ fn scene(groups: &[&str]) -> String {
     scene
 }
 
+/// The output of `arguments` on a project of `files`, the same at each run.
 fn told(name: &str, files: &[(&str, &str)], arguments: &[&str]) -> String {
     let project = Project::new(name, files);
     let (code, shown) = project.run(arguments);
@@ -36,10 +37,12 @@ fn told(name: &str, files: &[(&str, &str)], arguments: &[&str]) -> String {
     shown
 }
 
+/// The text of `--structure`.
 fn map(name: &str, files: &[(&str, &str)]) -> String {
     told(name, files, &["--structure"])
 }
 
+/// The text of `--structure` for `scene` and the atoms.
 fn of_scene(name: &str, scene: &str) -> String {
     map(name, &[("app.plm", scene), ("atoms.plm", ATOMS)])
 }
@@ -113,6 +116,7 @@ fn two_scenes_that_share_a_file_tell_its_sequences_once() {
 
 const STROKES: &str = "library Strokes {\n  component Ln() { line { from: 0, 0; to: 1, 1 } }\n  component Bow(n: number = 1) {\n    let wide = n * 2\n    repeat k in 0..2 {\n      arc { radius: wide; width: 1 }\n    }\n  }\n  component Both() {\n    Ln()\n    path { stroke: 1; move 0, 0; line 1, 1 }\n  }\n  component Word() {\n    line { from: 0, 0; to: 1, 1 }\n    text \"a\" { }\n  }\n}\n";
 
+/// Three groups of `group`, calls of the strokes library.
 fn strokes(name: &str, group: &str, arguments: &[&str]) -> String {
     let app = scene(&[group, group, group]).replace("atoms.plm", "strokes.plm");
     told(name, &[("app.plm", &app), ("strokes.plm", STROKES)], arguments)
@@ -151,7 +155,7 @@ fn a_sequence_left_on_purpose_is_told_in_one_line_with_its_reason() {
     assert!(shown.contains("assembled pieces: not needed (0 sequences in 0 places)"), "{shown}");
     let expected = format!("  1 sequence left on purpose: Glyph + Caption: alike by chance (app.plm:{line})");
     assert!(shown.contains(&expected), "{shown}");
-    assert!(!shown.contains("covers no sequence"), "{shown}");
+    assert!(!shown.contains("leaves no sequence told here"), "{shown}");
     let json =
         told("sequences-left-json", &[("app.plm", &app), ("atoms.plm", ATOMS)], &["--structure", "--format", "json"]);
     assert!(json.contains("\"reason\":\"alike by chance\""), "{json}");
@@ -161,7 +165,82 @@ fn a_sequence_left_on_purpose_is_told_in_one_line_with_its_reason() {
 fn a_marker_that_covers_no_sequence_is_told_by_structure() {
     let app = scene(&["Glyph()"]).replace("    Glyph()\n", &format!("{MARKED}\n    Glyph()\n"));
     let shown = of_scene("sequences-useless", &app);
-    assert!(shown.contains("`repeated-sequence` at app.plm:5 covers no sequence"), "{shown}");
+    assert!(shown.contains("`repeated-sequence` at app.plm:5 leaves no sequence told here"), "{shown}");
+}
+
+#[test]
+fn a_sequence_left_on_purpose_still_names_its_folded_cuts() {
+    let block = "Glyph() Caption() Glyph() Caption()";
+    let app = scene(&[block, block, block]).replacen("  group {\n", &format!("  group {{\n{MARKED}\n"), 1);
+    let files = [("app.plm", app.as_str()), ("atoms.plm", ATOMS)];
+    let shown = map("sequences-left-folded", &files);
+    let line = shown.lines().find(|line| line.contains("left on purpose")).unwrap();
+    assert!(line.contains("1 other cut of these lines folded here: Glyph + Caption + Glyph + Caption"), "{shown}");
+    assert!(!shown.contains("folded into another"), "{shown}");
+    let json = told("sequences-left-folded-json", &files, &["--structure", "--format", "json"]);
+    let left = json.split_once("\"left_on_purpose\":[").unwrap().1.split("\"unused_markers\"").next().unwrap();
+    assert!(left.contains("\"folded\":[[\"Glyph\",\"Caption\",\"Glyph\",\"Caption\"]]"), "{json}");
+}
+
+#[test]
+fn the_folded_cuts_are_named_with_their_sequence_even_without_a_step() {
+    let block = "Glyph() Caption() Glyph() Caption()";
+    let shown = of_scene("sequences-folded-line", &scene(&[block, block, block]));
+    let line = "  1 cut folded into another sequence: Glyph + Caption + Glyph + Caption in Glyph + Caption";
+    assert!(shown.lines().any(|one| one == line), "{shown}");
+}
+
+#[test]
+fn only_five_folded_cuts_are_named() {
+    let mut atoms = String::from("library Atoms {\n");
+    let mut groups = Vec::new();
+    for number in 0..6 {
+        for (letter, size) in [("A", "{number}, 1"), ("B", "1, {number}")] {
+            let size = size.replace("{number}", &number.to_string());
+            atoms.extend(["  component ", letter, &number.to_string(), "() { box { size: ", &size, " } }\n"]);
+        }
+        groups.extend(vec![format!("A{number}() B{number}() A{number}() B{number}()"); 3]);
+    }
+    atoms.push_str("}\n");
+    let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+    let shown = map("sequences-folded-five", &[("app.plm", &scene(&groups)), ("atoms.plm", &atoms)]);
+    let line = shown.lines().find(|line| line.contains("folded into another sequence")).unwrap();
+    assert!(line.contains("6 cuts folded"), "{shown}");
+    assert_eq!(line.matches(" in A").count(), 5, "{shown}");
+    assert!(line.ends_with("; … and 1 more (every one: --structure --format json)"), "{shown}");
+}
+
+#[test]
+fn two_scenes_that_would_fold_differently_are_folded_together() {
+    let group = |calls: &str| format!("  group {{\n    {}\n  }}\n", calls.replace(' ', "\n    "));
+    let part = format!("part Rows {{\n{}}}\n", group("Glyph() Caption() Badge()").repeat(3));
+    let with = |name: &str, own: String| {
+        format!("import \"atoms.plm\"\nscene {name} {{\n  surface {{ size: 1, 1 }}\n  include \"rows.plm\"\n{own}}}\n")
+    };
+    // Alone, `First` tells `Glyph + Caption` and `Second` tells `Caption + Badge`.
+    let first = with("First", group("Glyph() Caption()").repeat(2));
+    let second = with("Second", group("Caption() Badge()").repeat(3));
+    for (name, scene, told) in
+        [("first", &first, "Glyph + Caption: 5 places"), ("second", &second, "Caption + Badge: 6 places")]
+    {
+        let files = [("app.plm", scene.as_str()), ("rows.plm", part.as_str()), ("atoms.plm", ATOMS)];
+        let shown = map(&format!("sequences-alone-{name}"), &files);
+        assert!(shown.contains("(1 sequence in "), "{shown}");
+        assert!(shown.contains(told), "{shown}");
+    }
+    let files = [
+        ("first.plm", first.as_str()),
+        ("second.plm", second.as_str()),
+        ("rows.plm", part.as_str()),
+        ("atoms.plm", ATOMS),
+    ];
+    let shown = map("sequences-both", &files);
+    assert!(shown.contains("(1 sequence in 6 places)"), "{shown}");
+    assert!(shown.contains("Caption + Badge: 6 places"), "{shown}");
+    let json = told("sequences-both-json", &files, &["--structure", "--format", "json"]);
+    let project_wide = json.split_once("\"later\":{\"assemblies\"").unwrap().1.split(",\"scenes\":").next().unwrap();
+    assert!(project_wide.contains("[\"Glyph\",\"Caption\"]"), "{json}");
+    assert!(project_wide.contains("[\"Glyph\",\"Caption\",\"Badge\"]"), "{json}");
 }
 
 const CONFIGURATION: &str = "[rules.whitespace]\nfiles = [\"**/*.plm\"]\n";

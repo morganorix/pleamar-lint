@@ -5,7 +5,7 @@ use crate::model::drawings::{Drawings, SceneDrawings, Spot};
 use crate::model::pages::{ScenePages, pages};
 use crate::model::rule::Source;
 use crate::model::structure::Construction;
-use crate::model::triage::Left;
+use crate::model::triage::LeftOnPurpose;
 use crate::model::values::{Answer, Files};
 use std::collections::BTreeSet;
 
@@ -19,7 +19,7 @@ pub struct Stages {
     /// How many sequences of the main scenes only assemble strokes.
     pub strokes_only: usize,
     /// The sequences of the main scenes that a comment leaves.
-    pub left_on_purpose: Vec<Left>,
+    pub left_on_purpose: Vec<LeftOnPurpose>,
     /// The `repeated-sequence` comments that leave no told sequence.
     pub unused_markers: Vec<Spot>,
     /// The long files of each scene.
@@ -102,7 +102,7 @@ pub(in crate::model) fn stages(
         assemblies: assembled.scenes,
         told: assembled.told,
         strokes_only: assembled.strokes_only,
-        left_on_purpose: assembled.left,
+        left_on_purpose: assembled.left_on_purpose,
         unused_markers: assembled.unused_markers,
         pages,
     }

@@ -1,12 +1,13 @@
 //! Stage 3: the same sequence of calls to two different components or more, next to each other in
 //! one block, written three times or more (`docs/structure.md`). Data only.
 
-use crate::core::plm::{Kind, Token, name_of, tokens};
+use crate::core::plm::{Kind, Token, name_of};
+use crate::model::blocks::{Call, Reader, Written, walk};
 use crate::model::drawings::{Spot, written_of};
 use crate::model::rule::Source;
-use crate::model::rules::scenes::{between_commas, bracketed, names_in, root_of, statements};
+use crate::model::rules::scenes::{between_commas, bracketed, names_in, root_of};
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
-use crate::model::triage::{Found, Left, Position, Sorted, markers_of, order, sorted, stroke_units, unused};
+use crate::model::triage::{Found, LeftOnPurpose, Position, Sorted, markers_of, order, sorted, stroke_units, unused};
 use crate::model::values::{Answer, COMMON, Files, Unread};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,6 +98,14 @@ pub struct Near {
     pub own_values: Vec<String>,
 }
 
+/// The other cuts folded into a sequence, as they are said of it.
+#[must_use]
+pub fn folded_note(folded: &[Vec<String>]) -> Option<String> {
+    let cuts: Vec<String> = folded.iter().map(|calls| calls.join(" + ")).collect();
+    let what = if cuts.len() == 1 { "cut" } else { "cuts" };
+    (!cuts.is_empty()).then(|| format!("{} other {what} of these lines folded here: {}", cuts.len(), cuts.join("; ")))
+}
+
 /// What one scene assembles several times.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneAssemblies {
@@ -119,10 +128,10 @@ pub struct Assemblies {
     pub scenes: Vec<SceneAssemblies>,
     /// Those of the main scenes, each once.
     pub told: Vec<Sequence>,
-    /// How many of the main scenes only assemble strokes.
+    /// How many sequences of the main scenes only assemble strokes.
     pub strokes_only: usize,
     /// Those of the main scenes that a comment leaves.
-    pub left: Vec<Left>,
+    pub left_on_purpose: Vec<LeftOnPurpose>,
     /// The comments that leave no told sequence.
     pub unused_markers: Vec<Spot>,
 }
@@ -184,6 +193,81 @@ impl Body {
     }
 }
 
+/// Gathers the calls that follow one another in one block, and what the generic and shared
+/// components of a file write.
+struct Runs<'walk> {
+    path: &'walk str,
+    map: &'walk Construction,
+    is_generated: bool,
+    bodies: &'walk mut BTreeMap<usize, Body>,
+    found: Vec<Run>,
+}
+
+/// What `Runs` keeps of an open block: the component around it and its calls that follow one another.
+type OpenRun = (Option<usize>, Vec<Item>);
+
+impl Runs<'_> {
+    fn end(&mut self, carrier: Option<usize>, items: &mut Vec<Item>) {
+        if items.len() > 1 {
+            self.found.push(Run { carrier, is_generated: self.is_generated, items: std::mem::take(items) });
+        }
+        items.clear();
+    }
+}
+
+impl Reader for Runs<'_> {
+    type Block = OpenRun;
+
+    fn read(&mut self, block: Option<&mut OpenRun>, written: &Written<'_>) -> OpenRun {
+        let Written { statement, ends, head, line, site, declared } = *written;
+        let mut is_call = false;
+        let around = block.as_ref().and_then(|block| block.0);
+        if let (Some(head), Some((carrier, items))) = (head, block) {
+            match site {
+                Some(Call { unit }) => {
+                    is_call = true;
+                    let key = unit.map_or_else(|| head.to_owned(), |unit| format!("{unit}"));
+                    let mut arguments = arguments_of(statement);
+                    if ends == Some("{") {
+                        // What a call holds between braces is not compared: it is told as varying.
+                        arguments.push(Argument {
+                            label: BETWEEN_BRACES.to_owned(),
+                            text: line.to_string(),
+                            names: Vec::new(),
+                        });
+                    }
+                    items.push(Item {
+                        key,
+                        name: head.to_owned(),
+                        spot: Spot { path: self.path.to_owned(), line },
+                        arguments,
+                    });
+                }
+                None => self.end(*carrier, items),
+            }
+        }
+        if let Some(body) = around.and_then(|unit| self.bodies.get_mut(&unit)) {
+            if is_call {
+                body.calls += 1;
+            } else {
+                body.read(statement, ends);
+            }
+        }
+        let owner = declared.filter(|&unit| {
+            let kind = self.map.units.get(unit).map(|unit| &unit.kind);
+            matches!(kind, Some(UnitKind::Component(Role::Generic { .. } | Role::Shared { .. })))
+        });
+        if let Some(unit) = owner {
+            self.bodies.entry(unit).or_default().parameters = parameters_of(statement);
+        }
+        (owner.or(around), Vec::new())
+    }
+
+    fn close(&mut self, (carrier, mut items): OpenRun) {
+        self.end(carrier, &mut items);
+    }
+}
+
 /// The runs of calls of `source`, and what its generic and shared components write.
 fn runs_of(
     source: &Source<'_>,
@@ -192,82 +276,9 @@ fn runs_of(
     is_generated: bool,
     bodies: &mut BTreeMap<usize, Body>,
 ) -> Vec<Run> {
-    let owner = |component: &str| {
-        map.units.iter().position(|unit| {
-            unit.path == source.path
-                && unit.name == component
-                && matches!(unit.kind, UnitKind::Component(Role::Generic { .. } | Role::Shared { .. }))
-        })
-    };
-    let mut found = Vec::new();
-    // For each open block: the component around it and the calls that follow one another in it.
-    let mut blocks: Vec<(Option<usize>, Vec<Item>)> = vec![(None, Vec::new())];
-    let mut end = |carrier: Option<usize>, items: &mut Vec<Item>| {
-        if items.len() > 1 {
-            found.push(Run { carrier, is_generated, items: std::mem::take(items) });
-        }
-        items.clear();
-    };
-    for (statement, ends) in statements(&tokens(source.text)) {
-        let mut is_call = false;
-        let around = blocks.last().and_then(|block| block.0);
-        if let Some(head) = name_of(statement.first()) {
-            let line = statement.first().map_or(0, |token| token.line);
-            let site = sites.get(&(source.path, line, head));
-            if let Some((carrier, items)) = blocks.last_mut() {
-                match site {
-                    Some(unit) => {
-                        is_call = true;
-                        let key = unit.map_or_else(|| head.to_owned(), |unit| format!("{unit}"));
-                        let mut arguments = arguments_of(&statement);
-                        if ends == Some("{") {
-                            // What a call holds between braces is not compared: it is told as varying.
-                            arguments.push(Argument {
-                                label: BETWEEN_BRACES.to_owned(),
-                                text: line.to_string(),
-                                names: Vec::new(),
-                            });
-                        }
-                        items.push(Item {
-                            key,
-                            name: head.to_owned(),
-                            spot: Spot { path: source.path.to_owned(), line },
-                            arguments,
-                        });
-                    }
-                    _ => end(*carrier, items),
-                }
-            }
-        }
-        if let Some(body) = around.and_then(|unit| bodies.get_mut(&unit)) {
-            if is_call {
-                body.calls += 1;
-            } else {
-                body.read(&statement, ends);
-            }
-        }
-        match ends {
-            Some("{") => {
-                let declared = (name_of(statement.first()) == Some("component"))
-                    .then(|| name_of(statement.get(1)).and_then(owner))
-                    .flatten();
-                if let Some(unit) = declared {
-                    bodies.entry(unit).or_default().parameters = parameters_of(&statement);
-                }
-                blocks.push((declared.or(around), Vec::new()));
-            }
-            Some("}") => {
-                if let Some((carrier, mut items)) = blocks.pop() {
-                    end(carrier, &mut items);
-                }
-            }
-            _ => {}
-        }
-    }
-    for (carrier, mut items) in blocks {
-        end(carrier, &mut items);
-    }
-    found
+    let mut runs = Runs { path: source.path, map, is_generated, bodies, found: Vec::new() };
+    walk(source, map, sites, (None, Vec::new()), &mut runs);
+    runs.found
 }
 
 /// Where a sequence starts: the run and the position in it.
@@ -634,7 +645,7 @@ pub(in crate::model) fn assemblies(sources: &[Source<'_>], files: &Files<'_>, ma
         scenes: found,
         told: project.told.into_iter().map(|(one, _)| one).collect(),
         strokes_only: project.strokes_only,
-        left: project.left,
+        left_on_purpose: project.left_on_purpose,
         unused_markers: unused(&markers, &used),
     }
 }

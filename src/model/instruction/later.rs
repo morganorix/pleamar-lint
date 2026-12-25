@@ -1,7 +1,7 @@
 //! The third, fourth and fifth steps: what to do, in which file, data only.
 
 use super::project::{Placement, common_folder, default_name, first_free, folder_of, is_folder_named, relative};
-use crate::model::assemblies::{Near, Sequence};
+use crate::model::assemblies::{Near, Sequence, folded_note};
 use crate::model::drawings::Spot;
 use crate::model::pages::Block;
 use crate::model::stages::Stages;
@@ -93,13 +93,6 @@ pub struct LaterStep {
 
 /// How many arguments of a near component are cited.
 const CITED_VALUES: usize = 5;
-
-/// The other cuts of the lines of a sequence, which are told nowhere else.
-fn folded_note(one: &Sequence) -> Option<String> {
-    let cuts: Vec<String> = one.folded.iter().map(|calls| calls.join(" + ")).collect();
-    let what = if cuts.len() == 1 { "cut" } else { "cuts" };
-    (!cuts.is_empty()).then(|| format!("{} other {what} of these lines folded here: {}", cuts.len(), cuts.join("; ")))
-}
 
 /// What is said of a component that may play the role of a sequence.
 fn doubt(near: &Near) -> String {
@@ -254,7 +247,7 @@ impl Placement<'_> {
                 (destination, is_new, importers, writes, notes);
             task.notes.extend(one.near.as_ref().map(doubt));
         }
-        task.notes.extend(folded_note(one));
+        task.notes.extend(folded_note(&one.folded));
         Ok(task)
     }
 

@@ -1,13 +1,13 @@
 //! What becomes of the sequences of stage 3: told, folded into another one, set aside as strokes
 //! only or left on purpose (`docs/structure.md`). The only place where one is dropped.
 
-use crate::core::plm::{Token, name_of, tokens};
+use crate::core::plm::{Token, name_of};
 use crate::model::assemblies::{Sequence, Sites};
+use crate::model::blocks::{Reader, Written, walk};
 use crate::model::drawings::Spot;
 use crate::model::exception::{Exceptions, REPEATED_SEQUENCE};
 use crate::model::rule::Source;
-use crate::model::rules::scenes::statements;
-use crate::model::structure::{Construction, UnitKind};
+use crate::model::structure::Construction;
 use crate::model::values::COMMON;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,11 +33,13 @@ pub(in crate::model) struct Found {
 
 /// A sequence that a comment leaves as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Left {
+pub struct LeftOnPurpose {
     /// The components called, in order.
     pub calls: Vec<String>,
     /// The line of the first call of each place.
     pub places: Vec<Spot>,
+    /// The calls of the other cuts of the same lines, told here only.
+    pub folded: Vec<Vec<String>>,
     /// Why, as the comment writes it.
     pub reason: String,
     /// The comment.
@@ -50,7 +52,7 @@ pub(in crate::model) struct Sorted {
     /// The told ones, in order, each with the scenes that write it or one folded into it.
     pub told: Vec<(Sequence, BTreeSet<usize>)>,
     pub strokes_only: usize,
-    pub left: Vec<Left>,
+    pub left_on_purpose: Vec<LeftOnPurpose>,
     /// The comments that left a sequence.
     pub used: BTreeSet<Spot>,
 }
@@ -78,21 +80,20 @@ pub(in crate::model) fn unused(markers: &BTreeMap<&str, Exceptions>, used: &BTre
 pub(in crate::model) fn sorted(mut found: Vec<Found>, markers: &BTreeMap<&str, Exceptions>) -> Sorted {
     let mut result = Sorted::default();
     found.sort_by(|first, second| order(&first.sequence, &second.sequence));
-    let mut kept: Vec<Found> = Vec::new();
+    // Each kept one with the calls of its places.
+    let mut kept: Vec<(Found, BTreeSet<Position>)> = Vec::new();
+    let nothing = BTreeSet::new();
     for one in found {
         if one.is_strokes_only {
             result.strokes_only += 1;
             continue;
         }
         // One with an original is only folded into one that has an original: the call is not lost.
-        let blockers: Vec<BTreeSet<Position>> = kept
+        let blockers: Vec<&BTreeSet<Position>> = kept
             .iter()
-            .map(|other| {
-                if one.sequence.original.is_some() && other.sequence.original.is_none() {
-                    BTreeSet::new()
-                } else {
-                    other.places.iter().flatten().copied().collect()
-                }
+            .map(|(other, positions)| {
+                let is_lost = one.sequence.original.is_some() && other.sequence.original.is_none();
+                if is_lost { &nothing } else { positions }
             })
             .collect();
         let overlaps = |place: &[Position], taken: &BTreeSet<Position>| place.iter().any(|at| taken.contains(at));
@@ -106,15 +107,15 @@ pub(in crate::model) fn sorted(mut found: Vec<Found>, markers: &BTreeMap<&str, E
             .collect();
         shared.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
         let holder = shared.first().filter(|_| free < COMMON);
-        match holder.and_then(|&(number, _)| kept.get_mut(number)) {
-            Some(holder) => {
-                holder.sequence.folded.push(one.sequence.calls);
-                holder.scenes.extend(one.scenes);
-            }
-            None => kept.push(one),
+        if let Some((holder, _)) = holder.and_then(|&(number, _)| kept.get_mut(number)) {
+            holder.sequence.folded.push(one.sequence.calls);
+            holder.scenes.extend(one.scenes);
+        } else {
+            let positions = one.places.iter().flatten().copied().collect();
+            kept.push((one, positions));
         }
     }
-    for one in kept {
+    for (one, _) in kept {
         let mut reason = None;
         for spot in &one.sequence.places {
             let Some(exceptions) = markers.get(spot.path.as_str()) else { continue };
@@ -127,8 +128,8 @@ pub(in crate::model) fn sorted(mut found: Vec<Found>, markers: &BTreeMap<&str, E
         }
         match reason {
             Some((reason, marker)) => {
-                let Sequence { calls, places, .. } = one.sequence;
-                result.left.push(Left { calls, places, reason, marker });
+                let Sequence { calls, places, folded, .. } = one.sequence;
+                result.left_on_purpose.push(LeftOnPurpose { calls, places, folded, reason, marker });
             }
             None => result.told.push((one.sequence, one.scenes)),
         }
@@ -186,41 +187,37 @@ impl Drawn {
 }
 
 /// What each component of the project writes in its body.
-fn drawn(sources: &[Source<'_>], map: &Construction, sites: &Sites<'_>) -> BTreeMap<usize, Drawn> {
-    let mut found: BTreeMap<usize, Drawn> = BTreeMap::new();
-    for source in sources {
-        // For each open block: the component around it and what the block is.
-        let mut blocks: Vec<(Option<usize>, Block)> = Vec::new();
-        for (statement, ends) in statements(&tokens(source.text)) {
-            let (around, block) = blocks.last().copied().unwrap_or((None, Block::Body));
-            let head = name_of(statement.first());
-            let declared = (head == Some("component")).then(|| name_of(statement.get(1))).flatten().and_then(|name| {
-                map.units.iter().position(|unit| {
-                    unit.path == source.path && unit.name == name && matches!(unit.kind, UnitKind::Component(_))
-                })
-            });
-            let mut inside = block;
-            if let Some(body) = around.and_then(|unit| found.entry(unit).or_default().into()) {
-                let line = statement.first().map_or(0, |token| token.line);
-                let site = head.and_then(|head| sites.get(&(source.path, line, head))).copied();
-                inside = body.read(block, &statement, ends, site.flatten());
+#[derive(Default)]
+struct Bodies(BTreeMap<usize, Drawn>);
+
+impl Reader for Bodies {
+    /// The component around the block and what the block is.
+    type Block = (Option<usize>, Block);
+
+    fn read(&mut self, block: Option<&mut Self::Block>, written: &Written<'_>) -> Self::Block {
+        let (around, block) = block.map_or((None, Block::Body), |open| *open);
+        let mut inside = block;
+        if let Some(unit) = around {
+            let body = self.0.entry(unit).or_default();
+            inside = body.read(block, written.statement, written.ends, written.site.and_then(|call| call.unit));
+        }
+        match written.declared {
+            Some(unit) => {
+                self.0.entry(unit).or_default();
+                (Some(unit), Block::Body)
             }
-            match ends {
-                Some("{") => match declared {
-                    Some(unit) => {
-                        found.entry(unit).or_default();
-                        blocks.push((Some(unit), Block::Body));
-                    }
-                    None => blocks.push((around, inside)),
-                },
-                Some("}") => {
-                    blocks.pop();
-                }
-                _ => {}
-            }
+            None => (around, inside),
         }
     }
-    found
+}
+
+/// What each component of the project writes in its body.
+fn drawn(sources: &[Source<'_>], map: &Construction, sites: &Sites<'_>) -> BTreeMap<usize, Drawn> {
+    let mut found = Bodies::default();
+    for source in sources {
+        walk(source, map, sites, (None, Block::Body), &mut found);
+    }
+    found.0
 }
 
 /// The components that only draw strokes, the calls of their bodies followed. In doubt, a

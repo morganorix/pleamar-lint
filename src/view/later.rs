@@ -2,11 +2,15 @@
 //! step of the first that has something to do. The rules of the language it tells were tried with
 //! `pleamar --check`.
 
+use crate::model::assemblies::{Sequence, folded_note};
 use crate::model::instruction::{Advice, LaterStep, Task, TaskKind};
 use crate::model::stages::Stages;
 use crate::model::values::Answer;
 use crate::view::common::{BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines};
 use std::collections::BTreeSet;
+
+/// How many folded cuts are named in their line.
+const CITED_CUTS: usize = 5;
 
 /// The line of each stage: its answer and its number.
 fn summaries(stages: &Stages, lines: &mut Vec<String>) {
@@ -31,14 +35,30 @@ fn summaries(stages: &Stages, lines: &mut Vec<String>) {
     set_aside_lines(stages, lines);
 }
 
+/// The cuts folded into the told sequences, each with its sequence.
+fn folded_line(told: &[Sequence]) -> Option<String> {
+    let cuts: Vec<String> = told
+        .iter()
+        .flat_map(|one| one.folded.iter().map(|cut| format!("{} in {}", cut.join(" + "), one.calls.join(" + "))))
+        .collect();
+    let more = cuts.len().saturating_sub(CITED_CUTS);
+    let shown: Vec<&str> = cuts.iter().take(CITED_CUTS).map(String::as_str).collect();
+    let more =
+        if more > 0 { format!("; … and {more} more (every one: --structure --format json)") } else { String::new() };
+    let count = counted(cuts.len(), "cut");
+    (!cuts.is_empty()).then(|| format!("  {count} folded into another sequence: {}{more}", shown.join("; ")))
+}
+
 /// What the assembled pieces leave out: strokes, what a comment leaves, and useless comments.
 fn set_aside_lines(stages: &Stages, lines: &mut Vec<String>) {
     if stages.strokes_only > 0 {
         lines.push(format!("  {} of strokes only, not told", counted(stages.strokes_only, "sequence")));
     }
+    lines.extend(folded_line(&stages.told));
     lines.extend(stages.left_on_purpose.iter().map(|one| {
+        let folded = folded_note(&one.folded).map_or_else(String::new, |note| format!("; {note}"));
         format!(
-            "  1 sequence left on purpose: {}: {} ({}:{})",
+            "  1 sequence left on purpose: {}: {} ({}:{}){folded}",
             one.calls.join(" + "),
             one.reason,
             one.marker.path,
@@ -46,8 +66,10 @@ fn set_aside_lines(stages: &Stages, lines: &mut Vec<String>) {
         )
     }));
     let useless = stages.unused_markers.iter();
-    lines
-        .extend(useless.map(|spot| format!("  `repeated-sequence` at {}:{} covers no sequence", spot.path, spot.line)));
+    lines.extend(
+        useless
+            .map(|spot| format!("  `repeated-sequence` at {}:{} leaves no sequence told here", spot.path, spot.line)),
+    );
 }
 
 /// The scenes that have something to do or to check, the count of the others, and the doubts

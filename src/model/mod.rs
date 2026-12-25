@@ -4,6 +4,7 @@
 pub mod arrangement;
 pub mod assemblies;
 pub mod baseline;
+pub mod blocks;
 pub mod configuration;
 pub mod drawings;
 pub mod error;

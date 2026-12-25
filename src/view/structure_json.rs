@@ -12,7 +12,7 @@ use crate::model::pages::LongFile;
 use crate::model::review::Review;
 use crate::model::stages::Stages;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
-use crate::model::triage::Left;
+use crate::model::triage::LeftOnPurpose;
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
 
@@ -450,11 +450,13 @@ fn sequence(one: &Sequence) -> String {
     )
 }
 
-fn left_sequence(one: &Left) -> String {
+/// A sequence that a comment leaves, with its folded cuts.
+fn left_sequence(one: &LeftOnPurpose) -> String {
     format!(
-        "{{\"calls\":{},\"places\":{},\"reason\":{},\"path\":{},\"line\":{}}}",
+        "{{\"calls\":{},\"places\":{},\"folded\":{},\"reason\":{},\"path\":{},\"line\":{}}}",
         strings(&one.calls),
         spots(&one.places),
+        list(one.folded.iter().map(Vec::as_slice).map(strings)),
         quoted(&one.reason),
         quoted(&one.marker.path),
         one.marker.line,

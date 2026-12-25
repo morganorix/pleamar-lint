@@ -2,7 +2,7 @@
 //! parameter and where it goes. Data only: the words are written by the view.
 
 use super::measures::{Need, Unseen, needs};
-use super::project::{Placement, common_folder, default_name, folder_of};
+use super::project::{Placement, common_folder, default_name, first_free, folder_of};
 use crate::model::drawings::{Candidate, Drawing, Drawings, Site, Spot, push_new};
 use crate::model::structure::{Role, Unit, UnitKind, is_aside};
 use crate::model::values::Answer;
@@ -639,19 +639,14 @@ impl Placement<'_> {
                 }
                 None => format!("{own}{name}/"),
             };
-            let mut path = format!("{folder}{name}.plm");
-            let mut number = 1;
-            let is_taken = |path: &str, found: &[(String, bool)]| {
+            let is_taken = |path: &str| {
                 found.iter().any(|(one, _)| one == path)
                     || (!self.is_new(path)
                         && (!self.is_of_group(path, group)
                             || !self.is_editable_library(path)
                             || self.circle(path, importing.iter().copied())))
             };
-            while is_taken(&path, &found) {
-                number += 1;
-                path = format!("{folder}{name}_{number}.plm");
-            }
+            let path = first_free(&format!("{folder}{name}"), ".plm", |path| !is_taken(path));
             let is_new = self.is_new(&path);
             found.push((path, is_new));
         }

@@ -4,7 +4,8 @@
 
 use crate::model::instruction::{Advice, LaterStep, Task, TaskKind};
 use crate::model::stages::Stages;
-use crate::view::common::{ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines};
+use crate::model::values::Answer;
+use crate::view::common::{BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines};
 use std::collections::BTreeSet;
 
 /// The line of each stage: its answer and its number.
@@ -29,19 +30,26 @@ fn summaries(stages: &Stages, lines: &mut Vec<String>) {
     ));
 }
 
-/// The answers of each scene, and the doubts about pages.
+/// The scenes that have something to do or to check, the count of the others, and the doubts
+/// about pages.
 fn scene_lines(stages: &Stages, lines: &mut Vec<String>) {
     let mut doubted = BTreeSet::new();
+    let mut quiet = 0;
+    let is_told = |answer: Answer| !matches!(answer, Answer::Present | Answer::NotNeeded);
     for (scene, paged) in stages.assemblies.iter().zip(&stages.pages) {
-        let aside = if scene.aside { format!(", {ASIDE}") } else { String::new() };
-        lines.push(format!(
-            "  scene {} ({}){aside}: assembled pieces {}, pages {}",
-            scene.name,
-            scene.path,
-            scene.answer.name(),
-            paged.answer.name()
-        ));
-        for file in paged.doubts.iter().filter(|file| doubted.insert(file.path.clone())) {
+        if scene.aside || !(is_told(scene.answer) || is_told(paged.answer)) {
+            quiet += 1;
+        } else {
+            lines.push(format!(
+                "  scene {} ({}): assembled pieces {}, pages {}",
+                scene.name,
+                scene.path,
+                scene.answer.name(),
+                paged.answer.name()
+            ));
+        }
+        let doubts = paged.doubts.iter().filter(|_| !scene.aside);
+        for file in doubts.filter(|file| doubted.insert(file.path.clone())) {
             let each: Vec<String> =
                 file.pages.iter().take(5).map(|block| format!("`{}` at line {}", block.what, block.line)).collect();
             let more = file.pages.len().saturating_sub(5);
@@ -53,6 +61,9 @@ fn scene_lines(stages: &Stages, lines: &mut Vec<String>) {
                 each.join(", ")
             ));
         }
+    }
+    if quiet > 0 {
+        lines.push(format!("  {}: nothing to do", counted(quiet, "other scene")));
     }
 }
 
@@ -85,40 +96,70 @@ fn task_lines(kind: TaskKind, number: usize, task: &Task, lines: &mut Vec<String
     lines.extend(spot_lines(task.places.iter()));
     if kind != TaskKind::Page {
         let fixed = if task.fixed.is_empty() { "only the calls".to_owned() } else { task.fixed.join("; ") };
-        lines.push(format!("      fixed (goes into the component): {fixed}"));
+        let kept = task
+            .original
+            .as_ref()
+            .map_or_else(|| "goes into the component".to_owned(), |name| format!("written in `{name}`"));
+        lines.push(format!("      fixed ({kept}): {fixed}"));
         let varies = if task.varies.is_empty() { "nothing".to_owned() } else { task.varies.join("; ") };
         lines.push(format!("      varies: {varies}"));
     }
     let is_new = if task.is_new { "new file" } else { "complete" };
     lines.push(format!("      destination: {} ({is_new})", task.destination));
     lines.extend(task.importers.iter().map(|(file, path)| format!("      import: {file} writes `import \"{path}\"`")));
+    let writes = task.writes.iter();
+    lines.extend(writes.map(|line| format!("      in {}, write: {line}", task.destination)));
     lines.extend(task.notes.iter().map(|note| format!("      note: {note}")));
 }
 
-fn gesture_lines(kind: TaskKind, lines: &mut Vec<String>) {
+const CALL_ORIGINAL: [&str; 4] = [
+    "read every place cited and keep only those that play one role",
+    "call `NAME`, which writes it already: give it, with the present value as default, each parameter it lacks for what varies; do not write another component",
+    "add the `import` lines given above, then replace the calls of one place by one call of `NAME`, check, then the next places",
+    "delete the calls that were replaced",
+];
+
+fn gesture_lines(step: &LaterStep, lines: &mut Vec<String>) {
     lines.push("gestures, in order, one entry at a time".to_owned());
-    let gestures: &[&str] = match kind {
+    let tasks = || step.scenes.iter().flat_map(|scene| &scene.2);
+    let originals: BTreeSet<&str> = tasks().filter_map(|task| task.original.as_deref()).collect();
+    let is_written = tasks().any(|task| task.original.is_none());
+    let gestures: &[&str] = match step.kind {
         TaskKind::Assembly => &[
             "read every place cited and keep only those that play one role",
-            "write the component in the destination: what is fixed in its body, what varies as parameters",
-            "add the imports: those of the places, and in a library those of the components it calls",
+            "write the component in the destination: what is fixed in its body, what varies as parameters; a new file is its `import` lines, then `library Name { … }` around the component",
+            "add the `import` lines given above: those of the places, and in the destination those of the components it calls",
             "replace the calls of one place by one call, check, then the next places",
             "delete the calls that were replaced",
         ],
         TaskKind::Page => &[
             "search who reads the long file alone (`include_str!`, an install or packaging script, a copy): it has to carry the new file too",
-            "create the file with `part Name { … }` and move the block there, unchanged",
-            "write `include \"path.plm\"` at the line where the block was, the path starting from the file that includes",
+            "create the file with `part Name { … }` and move the lines given above there, unchanged",
+            "write the `include` line given above at the line where the block was",
             "check, then compare the images",
         ],
         TaskKind::Finishing => &[
             "read every place cited and keep only those that play one role",
-            "write the component in the destination, with what belongs to the place as parameters",
-            "replace one place by a call, check, then the next places",
+            "write the component in the destination, with what belongs to the place as parameters; a new file is `library Name { … }` around the component",
+            "add the `import` lines given above, then replace one place by a call, check, then the next places",
             "delete what was replaced",
         ],
     };
-    lines.extend(gestures.iter().enumerate().map(|(at, gesture)| format!("{}. {gesture}", at + 1)));
+    let mut number = 0;
+    let mut add = |gesture: String| {
+        number += 1;
+        lines.push(format!("{number}. {gesture}"));
+    };
+    if is_written {
+        for gesture in gestures {
+            add((*gesture).to_owned());
+        }
+    }
+    for name in originals {
+        for gesture in CALL_ORIGINAL {
+            add(gesture.replace("NAME", name));
+        }
+    }
 }
 
 fn rule_lines(kind: TaskKind, lines: &mut Vec<String>) {
@@ -156,6 +197,10 @@ fn step_lines(step: &LaterStep) -> Vec<String> {
     let mut lines: Vec<String> = goal(step.kind).iter().map(|line| (*line).to_owned()).collect();
     lines.push(REFERENCE.to_owned());
     lines.push(BEFORE.to_owned());
+    lines.extend(step.left.iter().map(|why| format!("left as it is: {why}")));
+    if step.scenes.is_empty() {
+        return lines;
+    }
     for (name, path, tasks, more) in &step.scenes {
         lines.push(format!("scene {name} ({path})"));
         for (at, task) in tasks.iter().enumerate() {
@@ -165,7 +210,7 @@ fn step_lines(step: &LaterStep) -> Vec<String> {
             lines.push(format!("    and {more} more"));
         }
     }
-    gesture_lines(step.kind, &mut lines);
+    gesture_lines(step, &mut lines);
     rule_lines(step.kind, &mut lines);
     question_lines(step.kind, &mut lines);
     lines.push("checks".to_owned());

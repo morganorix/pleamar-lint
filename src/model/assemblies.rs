@@ -48,8 +48,11 @@ pub struct Sequence {
     pub fixed: Vec<String>,
     /// The component whose own body is the original, when one is.
     pub original: Option<String>,
-    /// The files of the components called, for those that are of the project.
-    pub from: Vec<String>,
+    /// The file of that original.
+    pub original_in: Option<String>,
+    /// The files of the components called, for those that are of the project, each with the
+    /// surname that the calls give it (`menu.Row`).
+    pub from: Vec<(String, Option<String>)>,
 }
 
 /// What one scene assembles several times.
@@ -277,8 +280,15 @@ fn sequences(runs: &[Run], map: &Construction) -> (Vec<Sequence>, bool) {
                 .map(|items| items.iter().collect())
                 .collect();
             let (varies, fixed) = compared(&places);
-            let units = keys.iter().filter_map(|key| map.units.get(key.parse::<usize>().ok()?));
-            let from: BTreeSet<String> = units.map(|unit| unit.path.clone()).collect();
+            let from: BTreeSet<(String, Option<String>)> = keys
+                .iter()
+                .zip(places.first().into_iter().flatten())
+                .filter_map(|(key, item)| {
+                    let unit = map.units.get(key.parse::<usize>().ok()?)?;
+                    let surname = item.name.rsplit_once('.').map(|(surname, _)| surname.to_owned());
+                    Some((unit.path.clone(), surname))
+                })
+                .collect();
             let mut spots: Vec<Spot> =
                 places.iter().filter_map(|place| place.first().map(|item| item.spot.clone())).collect();
             spots.sort();
@@ -288,6 +298,7 @@ fn sequences(runs: &[Run], map: &Construction) -> (Vec<Sequence>, bool) {
                 varies,
                 fixed,
                 original: original.and_then(|unit| map.units.get(unit)).map(|unit| unit.name.clone()),
+                original_in: original.and_then(|unit| map.units.get(unit)).map(|unit| unit.path.clone()),
                 from: from.into_iter().collect(),
             }
         })

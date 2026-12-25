@@ -561,3 +561,308 @@ fn the_later_stages_are_in_the_json_and_nothing_is_written() {
     assert_eq!(names, ["app.plm", "atoms.plm"]);
     assert_eq!(fs::read_to_string(project.0.join("app.plm")).unwrap(), scene);
 }
+
+/// The text from the line that starts with `title` on.
+fn from<'map>(map: &'map str, title: &str) -> &'map str {
+    map.find(title).and_then(|at| map.get(at..)).unwrap_or_else(|| panic!("no {title}: {map}"))
+}
+
+/// A long scene: `body`, then facts up to `lines` lines of code.
+fn long(body: &str, lines: usize) -> String {
+    let mut scene = format!("scene App {{\n{body}");
+    let written = scene.lines().count() + 1;
+    for number in written..lines {
+        writeln!(scene, "  fact f{number} = 0").unwrap();
+    }
+    scene.push_str("}\n");
+    scene
+}
+
+#[test]
+fn a_surface_drawn_by_its_pages_alone_is_not_counted_as_one_more_page() {
+    let paged = "    pages view {\n      page one \"One\" {\n        box { size: 1, 1 }\n      }\n    }\n";
+    let only = long(&format!("  surface main {{\n    size: 100, 100\n{paged}  }}\n"), 1001);
+    let project = Project::new("pages-once", &[("app.plm", &only)]);
+    let map = project.map();
+    assert!(map.contains("pages and scenes: not needed (0 files)"), "{map}");
+
+    let drawn = long(&format!("  surface main {{\n    size: 100, 100\n    box {{ size: 9, 9 }}\n{paged}  }}\n"), 1001);
+    let project = Project::new("pages-and-surface", &[("app.plm", &drawn)]);
+    let map = project.map();
+    assert!(map.contains("pages and scenes: absent (1 file)"), "{map}");
+    let step = from(&map, "step 4: ");
+    assert!(step.contains("1. page one of app.plm"), "{map}");
+    assert!(!step.contains("1. surface main"), "{map}");
+    assert!(!step.contains("later, one at a time: surface main"), "{map}");
+}
+
+/// Three groups of `Glyph` then `Caption`, after `head`.
+fn triples(head: &str) -> String {
+    let mut found = head.to_owned();
+    for number in 0..3 {
+        writeln!(found, "  group {{\n    Glyph({number})\n    Caption(7)\n  }}").unwrap();
+    }
+    found
+}
+
+#[test]
+fn an_original_is_called_from_its_own_file() {
+    let atoms = ATOMS.replace(
+        "library Atoms {\n",
+        "library Atoms {\n  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n",
+    );
+    let scene = format!("{}  Pair()\n}}\n", triples("import \"atoms.plm\"\nscene App {\n  surface { size: 1, 1 }\n"));
+    let other = format!("{}}}\n", triples("import \"atoms.plm\"\nscene Other {\n  surface { size: 1, 1 }\n"));
+    let project = Project::new("original", &[("app.plm", &scene), ("other.plm", &other), ("atoms.plm", &atoms)]);
+    let map = project.map();
+    let step = from(&map, "step 3: ");
+    assert!(step.contains("destination: atoms.plm (complete)"), "{map}");
+    assert!(step.contains("call `Pair`"), "{map}");
+    assert!(!step.contains("write the component in the destination"), "{map}");
+    assert!(!step.contains("widgets.plm"), "{map}");
+
+    let project = Project::new("original-none", &[("app.plm", &rows(3, "")), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("write the component in the destination"), "{map}");
+    assert!(!map.contains("call `"), "{map}");
+}
+
+#[test]
+fn an_original_that_would_close_a_circle_is_said_and_not_proposed() {
+    let kit = "import \"atoms.plm\"\nimport \"places.plm\"\nlibrary Kit {\n  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n}\n";
+    let mut places = String::from("import \"atoms.plm\"\nlibrary Places {\n");
+    for number in 0..3 {
+        writeln!(
+            places,
+            "  component Row{number}() {{\n    group {{\n      Glyph({number})\n      Caption(7)\n    }}\n  }}"
+        )
+        .unwrap();
+    }
+    places.push_str("}\n");
+    let scene = "import \"atoms.plm\"\nimport \"places.plm\"\nimport \"kit.plm\"\nscene App {\n  surface { size: 1, 1 }\n  Pair()\n  Row0()\n  Row1()\n  Row2()\n}\n";
+    let files = [("app.plm", scene), ("atoms.plm", ATOMS), ("kit.plm", kit), ("places.plm", &places)];
+    let map = Project::new("original-circle", &files).map();
+    let step = from(&map, "step 3: ");
+    assert!(step.contains("`Pair` (kit.plm) already writes Glyph + Caption"), "{map}");
+    assert!(step.contains("circle"), "{map}");
+    assert!(!step.contains("destination: "), "{map}");
+}
+
+#[test]
+fn folders_of_tests_generated_files_and_other_groups_are_never_a_destination() {
+    let part = "part Rows {\n  group {\n    Glyph(5)\n    Caption(7)\n  }\n}\n";
+    let scene = rows(2, "").replace("scene App {\n", "scene App {\n  include \"rows.plm\"\n");
+    let library = "library Extra { }\n";
+    let generated = "// generated, do not edit\nlibrary Made { }\n";
+    let files = [
+        ("app.plm", scene.as_str()),
+        ("rows.plm", part),
+        ("atoms.plm", ATOMS),
+        ("tests/widgets/t.plm", library),
+        ("build/widgets/made.plm", generated),
+        ("other.plm", "import \"far/widgets/w.plm\"\nscene Other {\n  surface { size: 1, 1 }\n}\n"),
+        ("far/widgets/w.plm", library),
+    ];
+    let map = Project::new("widgets-elsewhere", &files).map();
+    let step = from(&map, "step 3: ");
+    assert!(step.contains("destination: widgets.plm (new file)"), "{map}");
+
+    // Without the other group: a folder that no group reaches is nobody's in a project of two.
+    let mut near = files[..5].to_vec();
+    near.push(("widgets/w.plm", library));
+    let map = Project::new("widgets-here", &near).map();
+    assert!(from(&map, "step 3: ").contains("destination: widgets/widgets.plm (new file)"), "{map}");
+
+    let paged = pages(1001, SECOND_PAGE);
+    let files = [("app.plm", paged.as_str()), ("tests/pages/t.plm", "part T {\n}\n")];
+    let map = Project::new("pages-folder-aside", &files).map();
+    assert!(from(&map, "step 4: ").contains("destination: pages/one.plm (new file)"), "{map}");
+    let files = [("app.plm", paged.as_str()), ("page/kept.plm", "part Kept {\n}\n")];
+    let map = Project::new("pages-folder-here", &files).map();
+    assert!(from(&map, "step 4: ").contains("destination: page/one.plm (new file)"), "{map}");
+}
+
+#[test]
+fn a_new_library_says_what_it_imports() {
+    let part = "part Rows {\n  group {\n    Glyph(5)\n    Switch()\n    Caption(7)\n  }\n}\n";
+    let scene = rows(2, "    Switch()\n").replace("\"atoms.plm\"\n", "\"lib/atoms.plm\"\nimport \"pleamar:ui\"\n");
+    let scene = scene.replace("scene App {\n", "scene App {\n  include \"rows.plm\"\n");
+    let project = Project::new("new-imports", &[("app.plm", &scene), ("rows.plm", part), ("lib/atoms.plm", ATOMS)]);
+    let map = project.map();
+    let step = from(&map, "step 3: ");
+    assert!(step.contains("in widgets.plm, write: import \"lib/atoms.plm\""), "{map}");
+    assert!(!step.contains("write: import \"pleamar:ui\""), "{map}");
+
+    let project = Project::new("same-file-imports", &[("app.plm", &rows(3, "")), ("atoms.plm", ATOMS)]);
+    assert!(!project.map().contains(", write: import"));
+}
+
+#[test]
+fn the_page_step_gives_the_include_line() {
+    let project = Project::new("include-line", &[("app.plm", &pages(1001, SECOND_PAGE))]);
+    let map = project.map();
+    let step = from(&map, "step 4: ");
+    assert!(step.contains("in app.plm, where the block was, write: include \"pages/one.plm\""), "{map}");
+    assert!(step.contains("the new file needs no `import`"), "{map}");
+
+    let big = pages(1001, SECOND_PAGE).replace("scene App {", "part Big {");
+    let files = [
+        ("app.plm", "scene App {\n  include \"ui/big.plm\"\n}\n"),
+        ("ui/big.plm", &big),
+        ("pages/kept.plm", "part Kept {\n}\n"),
+    ];
+    let map = Project::new("include-up", &files).map();
+    assert!(from(&map, "step 4: ").contains("write: include \"../pages/one.plm\""), "{map}");
+}
+
+#[test]
+fn finishing_says_what_the_drawings_vary() {
+    let mut cards = String::new();
+    for number in 0..3 {
+        writeln!(cards, "  box {{ at: {number}, 0; size: 456, 64; corner: 16; fill: #00000{number} }}").unwrap();
+    }
+    // Two copies by hand and one generated: the scene is to check for drawings.
+    let hidden = "  box { at: 0, 200; size: 33, 33; corner: 3 }\n  box { at: 50, 200; size: 33, 33; corner: 3 }\n";
+    let made = "// generated, do not edit\npart Made {\n  box { at: 90, 200; size: 33, 33; corner: 3 }\n}\n";
+    let scene = format!("scene App {{\n  include \"made.plm\"\n{cards}{hidden}}}\n");
+    let files = [("app.plm", scene.as_str()), ("made.plm", made), ("other.plm", "scene Other { }\n")];
+    let map = Project::new("finishing-varies", &files).map();
+    let step = from(&map, "step 5: ");
+    assert!(step.contains("varies: position; colour"), "{map}");
+    assert!(!step.contains("varies: nothing"), "{map}");
+}
+
+#[test]
+fn a_stage_to_check_is_named_instead_of_nothing_alone() {
+    let generated = format!("// generated, do not edit\n{}", rows(3, ""));
+    let project = Project::new("blocked", &[("app.plm", &generated), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("nothing to propose until assembled pieces, `to check`, is checked"), "{map}");
+    assert!(map.contains("  to check first: "), "{map}");
+    let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
+    assert!(json.contains("\"to_check_first\":\"assembled pieces\""), "{json}");
+
+    let project = Project::new("not-blocked", &[("app.plm", &rows(2, "")), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.lines().any(|line| line == "nothing to propose"), "{map}");
+    assert!(!map.contains("to check first"), "{map}");
+    let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
+    assert!(json.contains("\"to_check_first\":null"), "{json}");
+}
+
+#[test]
+fn the_json_tells_each_sequence_once_and_the_text_counts_the_quiet_scenes() {
+    let part = "part Rows {\n  group {\n    Glyph(1)\n    Caption(7)\n  }\n  group {\n    Glyph(2)\n    Caption(7)\n  }\n  group {\n    Glyph(3)\n    Caption(7)\n  }\n}\n";
+    let scene = |name: &str| {
+        format!("import \"atoms.plm\"\nscene {name} {{\n  surface {{ size: 1, 1 }}\n  include \"rows.plm\"\n}}\n")
+    };
+    let (first, second) = (scene("First"), scene("Second"));
+    let files = [
+        ("first.plm", first.as_str()),
+        ("second.plm", &second),
+        ("quiet.plm", "scene Quiet {\n  surface { size: 1, 1 }\n}\n"),
+        ("tests/t.plm", "scene T {\n  surface { size: 1, 1 }\n}\n"),
+        ("rows.plm", part),
+        ("atoms.plm", ATOMS),
+    ];
+    let project = Project::new("once", &files);
+    let map = project.map();
+    assert!(map.contains("assembled pieces: absent (1 sequence in 3 places)"), "{map}");
+    let block = from(&map, "assembled pieces, pages and finishing");
+    let block = block.split("step 3: ").next().unwrap();
+    assert!(block.contains("scene First (first.plm): assembled pieces absent"), "{map}");
+    assert!(!block.contains("scene Quiet"), "{map}");
+    assert!(!block.contains("scene T "), "{map}");
+    assert!(block.contains("  2 other scenes: nothing to do"), "{map}");
+    let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
+    let later = from(&json, "\"later\":{\"assemblies\"");
+    let project_wide = later.split(",\"scenes\":").next().unwrap();
+    assert_eq!(project_wide.matches("\"calls\":").count(), 1, "{json}");
+    assert!(later.contains("\"name\":\"Quiet\""), "{json}");
+}
+
+#[test]
+fn a_scene_tells_five_entries_and_how_many_more() {
+    let mut atoms = String::from("library Atoms {\n");
+    let mut scene = String::from("import \"atoms.plm\"\nscene App {\n  surface { size: 1, 1 }\n");
+    for pair in 0..7 {
+        writeln!(
+            atoms,
+            "  component A{pair}() {{ box {{ size: 1, 1 }} }}\n  component B{pair}() {{ box {{ size: 2, 2 }} }}"
+        )
+        .unwrap();
+        for _ in 0..3 {
+            writeln!(scene, "  group {{\n    A{pair}()\n    B{pair}()\n  }}").unwrap();
+        }
+    }
+    atoms.push_str("}\n");
+    scene.push_str("}\n");
+    let map = Project::new("five", &[("app.plm", &scene), ("atoms.plm", &atoms)]).map();
+    let step = from(&map, "step 3: ");
+    assert!(step.contains("  5. "), "{map}");
+    assert!(!step.contains("  6. A"), "{map}");
+    assert!(step.contains("    and 2 more"), "{map}");
+
+    let paged: String = (0..7).fold(String::from("  pages view {\n"), |mut all, one| {
+        writeln!(all, "    page p{one} \"P\" {{\n      box {{ size: 1, 1 }}\n    }}").unwrap();
+        all
+    });
+    let project = Project::new("five-pages", &[("app.plm", &long(&format!("{paged}  }}\n"), 1001))]);
+    let map = project.map();
+    assert!(from(&map, "step 4: ").contains(" and 2 more"), "{map}");
+}
+
+/// The whole instruction: from its title to its end criterion.
+fn instruction(map: &str, title: &str) -> String {
+    let mut found = String::new();
+    for line in from(map, title).lines() {
+        writeln!(found, "{line}").unwrap();
+        if line.starts_with("this step is done") {
+            break;
+        }
+    }
+    found
+}
+
+#[test]
+fn the_assembly_instruction_reads_whole() {
+    let atoms = "library Atoms {\n  component Glyph(n: number = 0) {\n    size: 20, 20\n    box { from: 0, 0; size: n, 20 }\n  }\n  component Caption(n: number = 0) {\n    size: 20, 20\n    box { from: 0, 0; size: 20, n }\n  }\n}\n";
+    let row = |number: usize, height: usize| {
+        format!("    group {{\n      move: 0, {height}\n      Glyph({number})\n      Caption(7)\n    }}\n")
+    };
+    let scene = format!(
+        "import \"lib/atoms.plm\"\nscene App {{\n  surface {{ size: 300, 300 }}\n{}{}  include \"rows.plm\"\n}}\n",
+        row(1, 0),
+        row(2, 30)
+    );
+    let part = format!("part Rows {{\n{}}}\n", row(5, 60));
+    let project = Project::new("whole-assembly", &[("app.plm", &scene), ("rows.plm", &part), ("lib/atoms.plm", atoms)]);
+    let map = project.map();
+    assert_eq!(instruction(&map, "step 3: "), include_str!("fixtures/instructions/step3.txt"), "{map}");
+}
+
+#[test]
+fn the_page_instruction_reads_whole() {
+    let project = Project::new("whole-page", &[("app.plm", &pages(1001, SECOND_PAGE))]);
+    let map = project.map();
+    assert_eq!(instruction(&map, "step 4: "), include_str!("fixtures/instructions/step4.txt"), "{map}");
+}
+
+#[test]
+fn the_finishing_instruction_reads_whole() {
+    let mut scene =
+        String::from("scene App {\n  surface { size: 300, 100 }\n  spring quick = 170, 20\n  fact there = false\n");
+    for number in 0..3 {
+        writeln!(
+            scene,
+            "  prop fade{number} = 0 ~quick\n  follow fade{number} = if(there, 1, 0)\n  on change there while not there {{ fade{number}: 0 ~0ms }}\n  box {{ from: {}, 0; size: {}, 20; opacity: fade{number} }}",
+            number * 30,
+            20 + number
+        )
+        .unwrap();
+    }
+    scene.push_str("}\n");
+    let project = Project::new("whole-finishing", &[("app.plm", &scene)]);
+    let map = project.map();
+    assert_eq!(instruction(&map, "step 5: "), include_str!("fixtures/instructions/step5.txt"), "{map}");
+}

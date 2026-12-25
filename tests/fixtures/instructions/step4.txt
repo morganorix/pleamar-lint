@@ -1,0 +1,35 @@
+step 4: move a page into a part
+goal: one page leaves the long file, one cut at a time, and everything looks and behaves as before
+reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified
+before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator
+scene App (app.plm)
+  1. page one of app.plm: 1001 lines of code
+      place (line that opens it):
+        app.plm:4
+      destination: pages/one.plm (new file)
+      note: lines 4 to 6 of the file
+      note: in app.plm, where the block was, write: include "pages/one.plm"
+      note: the new file needs no `import`: a part reads what the scene and its other parts import
+      note: later, one at a time: page two (line 7)
+gestures, in order, one entry at a time
+1. search who reads the long file alone (`include_str!`, an install or packaging script, a copy): it has to carry the new file too
+2. create the file with `part Name { … }` and move the lines given above there, unchanged
+3. write the `include` line given above at the line where the block was
+4. check, then compare the images
+rules of the language to keep
+- a `part` is the scene in one more file: same names, same facts, same paint order; a library reached by `import` only declares and draws nothing outside a component. So take `part` and `include` here
+- inside `part Name { … }` there is no `import`: the file may write its `import`s before `part`
+- a part is not opened alone: `pleamar --check` on it says so, check the scene
+- a `page` block stays inside its `pages`: the `include` takes the place of the content inside the braces, or of the whole block
+questions of meaning: take the default unless you know better, and note the choice you made
+- what name for the part? Default: the name of the page, in the form of the project's parts
+checks
+- pleamar --check app.plm
+- images, before any change and after, the same frames both times:
+    pleamar --scene app.plm --film <new folder> --seconds 2
+  a film is not a sandbox: the logic of the scene really runs (it may launch programs or write files)
+  a scene at rest shows neither its pages nor its menus: open those you change (`--mouse "emit:name@300 click@900"`), or note what was not seen
+  an image that shows the time or live data may differ without a fault: then film both versions at the same time
+- pleamar-lint --structure
+- the checks that the project documents (this linter does not know them)
+this step is done when the checks pass and what is cited above is no longer told; then run `pleamar-lint --structure` again: the lines will have moved

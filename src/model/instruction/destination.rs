@@ -1,6 +1,6 @@
 //! Where each value goes, under which name, and who has to import it.
 
-use super::project::{Placement, common_folder, default_name, folder_of};
+use super::project::{Placement, common_folder, default_name, first_free, folder_of, is_folder_named};
 use super::{Entry, SameName, Target};
 use crate::model::structure::{Role, UnitKind, is_aside};
 use crate::model::values::{Name, Sort, Value, name_rank, shown};
@@ -133,18 +133,6 @@ impl Placement<'_> {
         }
     }
 
-    /// The first of `theme`, `theme_2`, `theme_3`… that `accepts` takes.
-    fn numbered(theme: String, accepts: impl Fn(&str) -> bool) -> String {
-        let stem = theme.strip_suffix(".plm").unwrap_or(&theme).to_owned();
-        let mut path = theme;
-        let mut number = 1;
-        while !accepts(&path) {
-            number += 1;
-            path = format!("{stem}_{number}.plm");
-        }
-        path
-    }
-
     /// The file of values to create, or the one of that name, for `group`.
     fn theme(&self, group: Option<usize>, taken: &Taken) -> String {
         let paths =
@@ -169,17 +157,17 @@ impl Placement<'_> {
         libraries.sort();
         let beside = libraries.first().map(|&(_, path)| folder_of(path));
         let name = self.cased(default_name::THEME);
-        let inside = paths().map(folder_of).find(|folder| {
-            let last = folder.trim_end_matches('/').rsplit('/').next();
-            last.is_some_and(|last| last.eq_ignore_ascii_case(default_name::THEME))
-        });
+        let inside = paths().map(folder_of).find(|folder| is_folder_named(folder, default_name::THEME));
         // Else beside the scenes: the folder that all of them are in.
         let scenes = self.judgement.scenes.iter().filter(|scene| !scene.aside);
         let common = common_folder(scenes.map(|scene| scene.path.as_str()));
         // Scenes that share no file with the others keep their values in the folder of their group.
         let common = if self.is_split() { Some(self.folder_of_group(group)) } else { common };
         let theme = format!("{}{name}.plm", beside.or(inside).or(common).unwrap_or_default());
-        if self.is_split() { Self::numbered(theme, |path| self.is_free(path, group, taken)) } else { theme }
+        if !self.is_split() {
+            return theme;
+        }
+        first_free(theme.trim_end_matches(".plm"), ".plm", |path| self.is_free(path, group, taken))
     }
 
     /// A name that no file declares and no other value got.
@@ -201,12 +189,7 @@ impl Placement<'_> {
             let mut files = self.files.by_path.iter().filter(|(path, _)| !is_apart(path));
             proposed.any(|(_, names)| names.contains(name)) || files.any(|(_, file)| file.declared.contains_key(name))
         };
-        let mut name = base.to_owned();
-        let mut number = 1;
-        while is_taken(&name) {
-            number += 1;
-            name = format!("{base}_{number}");
-        }
+        let name = first_free(base, "", |name| !is_taken(name));
         taken.names.entry(group).or_default().insert(name.clone());
         name
     }
@@ -292,7 +275,9 @@ impl Placement<'_> {
         let group = self.group_of_value(value);
         let theme = self.theme(group, taken);
         let path = if self.is_a_circle(&theme, value) {
-            Self::numbered(theme, |path| self.is_free(path, group, taken) && !self.is_a_circle(path, value))
+            first_free(theme.trim_end_matches(".plm"), ".plm", |path| {
+                self.is_free(path, group, taken) && !self.is_a_circle(path, value)
+            })
         } else {
             theme
         };

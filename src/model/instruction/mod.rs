@@ -256,6 +256,8 @@ pub struct Advice {
     pub stages: Stages,
     /// The third, fourth or fifth step, when the earlier ones have nothing to do.
     pub later: Option<LaterStep>,
+    /// The stage that is `to check` and stops the last three, when nothing else is proposed.
+    pub to_check_first: Option<&'static str>,
 }
 
 /// What finishing is made of, for each main scene: what it is, its places and the state it reads.
@@ -263,11 +265,18 @@ fn left_of(drawn: &Drawings) -> Vec<later::Drawn> {
     let scenes = drawn.scenes.iter().filter(|scene| !scene.aside);
     scenes
         .map(|scene| {
-            let animations = scene
-                .animations
-                .iter()
-                .map(|one| (format!("animation ~{}", one.spring), one.places.clone(), one.reads.clone()));
-            let drawings = scene.drawings.iter().map(|one| (one.shape.clone(), one.places.clone(), one.reads.clone()));
+            let animations = scene.animations.iter().map(|one| later::Left {
+                title: format!("animation ~{}", one.spring),
+                places: one.places.clone(),
+                varies: Vec::new(),
+                state: one.reads.clone(),
+            });
+            let drawings = scene.drawings.iter().map(|one| later::Left {
+                title: one.shape.clone(),
+                places: one.places.clone(),
+                varies: one.varies.iter().map(|&what| what.to_owned()).collect(),
+                state: one.reads.clone(),
+            });
             (scene.name.clone(), scene.path.clone(), animations.chain(drawings).collect())
         })
         .collect()
@@ -279,16 +288,15 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
-    let files_of_stages = Files::new(sources, map);
     let project = Placement { files, map, judgement: &judgement, groups: map.groups() };
     let step = project.instruction();
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);
     let components = (step.is_none() && is_settled && is_wanted).then(|| project.components(&drawn));
-    let found = stages(sources, &files_of_stages, map, &drawn);
-    let later = (step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded))
-        .then(|| project.later(&found, &left_of(&drawn)))
-        .flatten();
+    let found = stages(sources, &project.files, map, &drawn);
+    let is_open = step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded);
+    let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
+    let to_check_first = (is_open && later.is_none()).then(|| found.to_check_first()).flatten();
     let is_skewed = map.is_skewed && {
         let mut naive = map.clone();
         naive.is_skewed = false;
@@ -307,5 +315,5 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
         answers(&self::judgement(&plain, &naive)) != answers(project.judgement)
             || drawn_answers(&self::drawings(&plain, &naive)) != drawn_answers(&drawn)
     };
-    Advice { judgement, is_skewed, step, components, drawings: drawn, stages: found, later }
+    Advice { judgement, is_skewed, step, components, drawings: drawn, stages: found, later, to_check_first }
 }

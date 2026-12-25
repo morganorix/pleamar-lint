@@ -75,6 +75,8 @@ struct Open {
     /// `name == value` of its `show:`.
     shown: Option<(String, String)>,
     draws: bool,
+    /// A `page`: what it draws is its own, not of the blocks around it.
+    is_page: bool,
 }
 
 /// The name and value of a `show: name == value` written in `statement`.
@@ -101,8 +103,9 @@ fn read(text: &str) -> Read {
         last = line;
         let is_property = is_mark(statement.get(1), ":");
         if head.is_some_and(|head| !is_property && !BRINGING.contains(&head)) {
-            // Every block around holds what is drawn here.
-            for block in &mut blocks {
+            // Every block around holds what is drawn here, up to the page that does.
+            let page = blocks.iter().rposition(|block| block.is_page).unwrap_or(0);
+            for block in blocks.iter_mut().skip(page) {
                 block.draws = true;
             }
         }
@@ -119,7 +122,8 @@ fn read(text: &str) -> Read {
                     let name = name_of(statement.get(1)).map_or_else(String::new, |name| format!(" {name}"));
                     format!("{head}{name}")
                 });
-                blocks.push(Open { what, line, shown: condition(&statement), draws: false });
+                let is_page = head == Some("page") && what.is_some();
+                blocks.push(Open { what, line, shown: condition(&statement), draws: false, is_page });
             }
             Some("}") => {
                 let end = brace.unwrap_or(last);

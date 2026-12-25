@@ -364,7 +364,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
 pub fn advice_lines(advice: &Advice) -> Vec<String> {
-    let Advice { judgement, is_skewed, step, components, drawings, stages: _, later } = advice;
+    let Advice { judgement, is_skewed, step, components, drawings, stages: _, later, to_check_first } = advice;
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
     if *is_skewed {
@@ -374,6 +374,14 @@ pub fn advice_lines(advice: &Advice) -> Vec<String> {
         lines.extend(step_lines(step));
     } else if let Some(components) = components {
         lines.extend(component_lines(components));
+    } else if let Some(stage) = to_check_first {
+        lines.push(format!("nothing to propose until {stage}, `to check`, is checked"));
+        let what = if *is_skewed {
+            "take the files that a scene reaches out of `ignore` (see `configuration`)"
+        } else {
+            "give the files that are not found, or read what generates the generated ones"
+        };
+        lines.push(format!("  to check first: {what}, then run again"));
     } else if later.is_none() {
         lines.push("nothing to propose".to_owned());
         if !*is_skewed && judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {

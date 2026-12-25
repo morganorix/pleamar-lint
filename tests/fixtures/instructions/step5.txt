@@ -1,0 +1,32 @@
+step 5: finishing
+goal: each movement or drawing written several times is written once in a component
+reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified
+before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator
+scene App (app.plm)
+  1. animation ~quick: 3 places
+      places:
+        app.plm:5,9,13
+      fixed (goes into the component): the movement or the shape itself, with its spring
+      varies: the state `there`, passed by the caller
+      destination: app.plm (complete)
+gestures, in order, one entry at a time
+1. read every place cited and keep only those that play one role
+2. write the component in the destination, with what belongs to the place as parameters; a new file is `library Name { … }` around the component
+3. add the `import` lines given above, then replace one place by a call, check, then the next places
+4. delete what was replaced
+rules of the language to keep
+- `component Name(x: number, tone: color = #111) { … }`; two components cannot have the same name, imported ones included
+- a call takes no `at:` or `from:`: it takes what a group takes (`move: x, y`, `show:`, `opacity:`, `z:`)
+- `import "file.plm"` comes before `scene` or `library`; a library only declares; a component it calls has to be imported, by the library or by the scene: write it in the library, so that every scene finds it
+questions of meaning: take the default unless you know better, and note the choice you made
+- is it one movement or one drawing by intent? Default: same role, share it; alike by chance, leave it and note why
+checks
+- pleamar --check app.plm
+- images, before any change and after, the same frames both times:
+    pleamar --scene app.plm --film <new folder> --seconds 2
+  a film is not a sandbox: the logic of the scene really runs (it may launch programs or write files)
+  a scene at rest shows neither its pages nor its menus: open those you change (`--mouse "emit:name@300 click@900"`), or note what was not seen
+  an image that shows the time or live data may differ without a fault: then film both versions at the same time
+- pleamar-lint --structure
+- the checks that the project documents (this linter does not know them)
+this step is done when the checks pass and what is cited above is no longer told; then run `pleamar-lint --structure` again: the lines will have moved

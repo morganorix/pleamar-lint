@@ -276,19 +276,30 @@ generated files, follow the rules of the first two stages.
 - **Assembled pieces (step 3).** The same sequence of calls to two different components or more, next to each other in
   one block, in the same order, at three places or more. Arguments are not compared: they are the future parameters,
   and those that vary are told. Components of the engine count like the others. A sequence inside a longer one at the
-  same places is told once. `absent`: no shared component calls others; `bypassed`: some do.
+  same places is told once. `absent`: no shared component calls others; `bypassed`: some do. When a component already
+  writes the sequence, the places call it: the destination and the imports are those of its file, and a sequence whose
+  original cannot be imported (a circle, or a file that no step changes) is told as left and not proposed. For a new
+  library, each `import` line to write in it is given; the engine's components need none.
 - **Pages and scenes (step 4).** A file that writes several pages in place (a `page` block of `pages`, or a `surface`
   or `popup` block that draws something itself) **and** has more than 1000 lines of code (neither blank nor only a
-  comment). The threshold was fixed before any trial, as the default of Pylint for a module (`max-module-lines`).
+  comment). A `surface` or `popup` whose drawing comes from its `page` blocks alone is not counted. The threshold was fixed before any trial, as the default of Pylint for a module (`max-module-lines`).
   `absent`: the scene has no `part` and mounts no piece; `bypassed`: it has some. Blocks shown by different values of
   one name (`show: tab == 1`) may be pages too: that is told as a doubt and not counted. The step proposes one cut at
-  a time, into a `part` and an `include`.
+  a time, into a `part` and an `include`, never of a block that holds other counted pages. It gives the exact
+  `include` line to write; the new part needs no `import`.
 - **Finishing (step 5).** The copied animations and the repeated drawings, as
   [Drawings and animations](#drawings-and-animations) finds them: nothing more is counted.
 
 A step says its goal, the files and lines, what is fixed and what varies, the destination, the gestures in order, the
 rules of the language it needs, the questions with their default, the checks and when it is done. Five entries at most
 for each scene, then `and N more`.
+
+The destinations of steps 3 and 5 are never in the folders of a test, an example, a prototype, a generated file or
+another group of scenes, and so are the `widgets` and `pages` folders they reuse.
+
+A stage that is `to check` stops the later ones: the text then names it (`nothing to propose until …`) and says what
+to check first. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or
+pages have their line; the others are counted (`N other scenes: nothing to do`), those set aside included.
 
 ## JSON
 
@@ -316,7 +327,9 @@ for each group of scenes that share no file, and `same_names` when a scene set a
 drawing is there, not five), and
 `text`: every line of the text output, without its indentation, and `later` (the last three stages: `assemblies`
 (`answer`, `sequences`, `scenes`), `pages` (`answer`, `files`, `scenes` with their `files` and `doubts`), `finishing`
-(`answer`, `animations`, `drawings_left`) and `step`, `null` or with `step` (3, 4 or 5), `scenes` and `check`). Places are one entry each, not grouped. In a piece,
+(`answer`, `animations`, `drawings_left`), `to_check_first` (the stage that stops the others, or `null`) and `step`, `null` or with `step` (3, 4 or 5), `scenes`, `check` and `left`; an entry
+also has `writes`, the `import` lines of the destination, and `original`). `assemblies.sequences` holds each sequence
+once. Places are one entry each, not grouped. In a piece,
 `parameters.values` may be longer than `places`: `places` lists those of the scene that tells the entry, and `values`
 also those that later scenes add (`again`), because the component takes a parameter for them too.
 

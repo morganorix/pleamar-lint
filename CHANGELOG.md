@@ -8,6 +8,12 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `--structure`, steps 3 to 5: a component that already writes a sequence is called from its own file; no destination
+  is in a test, generated or other group's folder; a new library says which `import` lines it needs; step 4 gives the
+  `include` line and never moves a block that holds other pages, and a `surface` drawn by its pages alone is not a
+  page; step 5 tells what the drawings vary; a stage `to check` is named instead of a bare `nothing to propose`; quiet
+  scenes are counted in one line. JSON gains `later.to_check_first`, `later.step.left`, and `writes` and `original`
+  for each entry; `later.assemblies.sequences` holds each sequence once.
 - `--structure`: scenes that share no file are never linked. No step proposes an import between two such groups: a value
   repeated in several of them has one destination for each, libraries stay in the folder of their group, and one line
   says that sharing them is a choice of the project. JSON gains `instruction.apart`, and a value may have several

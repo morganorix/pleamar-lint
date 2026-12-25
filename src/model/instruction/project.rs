@@ -10,6 +10,8 @@ pub(super) mod default_name {
     pub const COMPONENTS: &str = "components";
     pub const WIDGETS: &str = "widgets";
     pub const PAGES: &str = "pages";
+    /// The other name of a folder of pages.
+    pub const PAGE: &str = "page";
 }
 
 /// What is known of the project while a step gets its destinations.
@@ -24,6 +26,22 @@ pub(super) struct Placement<'files> {
 /// The folder of `path`, with its last `/`; empty at the root.
 pub(super) fn folder_of(path: &str) -> &str {
     path.rfind('/').and_then(|end| path.get(..=end)).unwrap_or_default()
+}
+
+/// `stem` then `suffix`, else `stem_2`, `stem_3`… before `suffix`: the first that `accepts` takes.
+pub(super) fn first_free(stem: &str, suffix: &str, mut accepts: impl FnMut(&str) -> bool) -> String {
+    let mut found = format!("{stem}{suffix}");
+    let mut number = 1;
+    while !accepts(&found) {
+        number += 1;
+        found = format!("{stem}_{number}{suffix}");
+    }
+    found
+}
+
+/// Whether the last folder of `folder` is named `name`, whatever the case.
+pub(super) fn is_folder_named(folder: &str, name: &str) -> bool {
+    folder.trim_end_matches('/').rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(name))
 }
 
 /// What `from` writes to import `to`.

@@ -14,6 +14,7 @@ use crate::model::stages::Stages;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
+use std::collections::BTreeSet;
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
 const FORMAT_VERSION: u32 = 1;
@@ -457,7 +458,7 @@ fn long_file(one: &LongFile) -> String {
 
 fn task(one: &Task) -> String {
     format!(
-        "{{\"title\":{},\"places\":{},\"fixed\":{},\"varies\":{},\"destination\":{},\"new\":{},\"imports\":{},\"notes\":{}}}",
+        "{{\"title\":{},\"places\":{},\"fixed\":{},\"varies\":{},\"destination\":{},\"new\":{},\"imports\":{},\"writes\":{},\"original\":{},\"notes\":{}}}",
         quoted(&one.title),
         spots(&one.places),
         strings(&one.fixed),
@@ -469,11 +470,13 @@ fn task(one: &Task) -> String {
             quoted(file),
             quoted(path)
         ))),
+        strings(&one.writes),
+        optional(one.original.as_deref()),
         strings(&one.notes),
     )
 }
 
-fn later(stages: &Stages, step: Option<&LaterStep>) -> String {
+fn later(stages: &Stages, step: Option<&LaterStep>, to_check_first: Option<&str>) -> String {
     let assembled = stages.assemblies.iter().map(|scene| {
         format!(
             "{{\"name\":{},\"path\":{},\"aside\":{},\"answer\":{},\"sequences\":{}}}",
@@ -495,8 +498,10 @@ fn later(stages: &Stages, step: Option<&LaterStep>) -> String {
             list(scene.doubts.iter().map(long_file)),
         )
     });
-    let sequences =
-        list(stages.assemblies.iter().filter(|one| !one.aside).flat_map(|one| &one.sequences).map(sequence));
+    // What two scenes reach is one sequence, as the text counts it.
+    let mut told = BTreeSet::new();
+    let main = stages.assemblies.iter().filter(|one| !one.aside).flat_map(|one| &one.sequences);
+    let sequences = list(main.filter(|one| told.insert((&one.calls, &one.places))).map(sequence));
     let step = step.map_or_else(
         || "null".to_owned(),
         |step| {
@@ -513,13 +518,18 @@ fn later(stages: &Stages, step: Option<&LaterStep>) -> String {
                 TaskKind::Page => 4,
                 TaskKind::Finishing => 5,
             };
-            format!("{{\"step\":{kind},\"scenes\":{},\"check\":{}}}", list(scenes), strings(&step.check))
+            format!(
+                "{{\"step\":{kind},\"scenes\":{},\"check\":{},\"left\":{}}}",
+                list(scenes),
+                strings(&step.check),
+                strings(&step.left)
+            )
         },
     );
     format!(
         "{{\"assemblies\":{{\"answer\":{},\"sequences\":{sequences},\"scenes\":{}}},\
          \"pages\":{{\"answer\":{},\"files\":{},\"scenes\":{}}},\
-         \"finishing\":{{\"answer\":{},\"animations\":{},\"drawings_left\":{}}},\"step\":{step}}}",
+         \"finishing\":{{\"answer\":{},\"animations\":{},\"drawings_left\":{}}},\"step\":{step},\"to_check_first\":{}}}",
         quoted(stages.assembled.name()),
         list(assembled),
         quoted(stages.paged.name()),
@@ -528,13 +538,23 @@ fn later(stages: &Stages, step: Option<&LaterStep>) -> String {
         quoted(stages.finishing()),
         stages.animations,
         stages.drawings_left,
+        optional(to_check_first),
     )
 }
 
 /// The object, on one line.
 #[must_use]
 pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> String {
-    let Advice { judgement, is_skewed: _, step, components: second, drawings, stages, later: step_later } = advice;
+    let Advice {
+        judgement,
+        is_skewed: _,
+        step,
+        components: second,
+        drawings,
+        stages,
+        later: step_later,
+        to_check_first,
+    } = advice;
     let step = step.as_ref();
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
@@ -557,6 +577,6 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         components(drawings),
         component_instruction(second.as_ref()),
         configuration(review),
-        later(stages, step_later.as_ref()),
+        later(stages, step_later.as_ref(), *to_check_first),
     )
 }

@@ -82,6 +82,18 @@ files = ["**/*.luau"]
 options = { pattern = '^\s*(\S.{38,}\S)\s*$', minimum_files = 3, mask_strings = true, comment = "--", message = "instruction copied into several files: share it" }
 
 # One rule per language: `comment` is the token that starts a comment there.
+# A shape or an animation written again beside the component that carries it: it does not follow when
+# the component changes.
+[rules.redrawn-shape]
+report = true
+files = ["**/*.plm"]
+exclude = ["tests/**"]
+
+[rules.redrawn-motion]
+report = true
+files = ["**/*.plm"]
+exclude = ["tests/**"]
+
 [rules.similar-code-luau]
 kind = "similar-code"
 report = true

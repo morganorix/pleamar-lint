@@ -14,6 +14,8 @@ pub mod luau_global;
 pub mod luau_types;
 pub mod name_style;
 pub mod nesting_depth;
+pub mod redrawn_motion;
+pub mod redrawn_shape;
 pub mod same_value;
 pub mod shell_check;
 pub mod similar_code;
@@ -30,6 +32,7 @@ mod luau_blocks;
 mod luau_code;
 mod luau_origins;
 mod luau_project;
+pub mod redrawn;
 mod scene_names;
 pub(in crate::model) mod scenes;
 
@@ -62,6 +65,8 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (luau_types::NAME, ConfiguredRule::load::<luau_types::LuauTypes>),
     (name_style::NAME, ConfiguredRule::load::<name_style::NameStyle>),
     (nesting_depth::NAME, ConfiguredRule::load::<nesting_depth::NestingDepth>),
+    (redrawn_motion::NAME, ConfiguredRule::load::<redrawn_motion::RedrawnMotion>),
+    (redrawn_shape::NAME, ConfiguredRule::load::<redrawn_shape::RedrawnShape>),
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),

@@ -39,18 +39,28 @@ pub(super) struct Element {
     pub component: Option<String>,
     /// `at:` or `from:`, as written.
     pub position: Option<String>,
-    /// `size:` (two measures) or `radius:` (one), and as written.
-    pub size: Vec<Vec<Atom>>,
+    /// Its measures, a parameter being unknown.
+    pub measures: Measures,
+    /// The same, a parameter with a default value being that value.
+    pub by_default: Measures,
+    /// `size:` or `radius:` as written.
     pub size_written: String,
-    pub corner: Vec<Vec<Atom>>,
-    /// The other measures of an arc: `width:` and `span:`.
-    pub extent: BTreeMap<&'static str, Vec<Atom>>,
     /// Each property as written.
     pub written: BTreeMap<String, String>,
     /// The names it reads that nothing around it declares.
     pub reads: BTreeSet<String>,
     /// For each property, the names of values that nothing around it declares.
     pub reads_of: BTreeMap<String, Vec<String>>,
+}
+
+/// The measures of a shape.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Measures {
+    /// `size:` (two measures) or `radius:` (one).
+    pub size: Vec<Vec<Atom>>,
+    pub corner: Vec<Vec<Atom>>,
+    /// The other measures of an arc: `width:` and `span:`.
+    pub extent: BTreeMap<&'static str, Vec<Atom>>,
 }
 
 /// One word of an animation, before it is compared from one place to another.
@@ -69,6 +79,8 @@ pub(super) enum Word {
 #[derive(Debug, Clone)]
 pub(super) struct Motion {
     pub line: usize,
+    /// The component it is in.
+    pub component: Option<String>,
     /// The declaration, the `follow` and the reset.
     pub words: Vec<Word>,
     /// Its spring, as told.
@@ -93,6 +105,8 @@ pub(in crate::model) struct Drawn {
 #[derive(Debug, Clone)]
 struct Local {
     atoms: Vec<Atom>,
+    /// The atoms when each parameter keeps its default value.
+    by_default: Vec<Atom>,
     /// The words of a `let`; nothing for what belongs to the place.
     text: Option<Vec<Word>>,
 }
@@ -109,6 +123,12 @@ fn named_by(statement: &[Token]) -> Option<&str> {
         _ => None,
     };
     name_of(name)
+}
+
+/// `value`, unless it is too long or partly unknown: a local value is copied where it is read, and a
+/// chain of them would grow without end.
+fn bounded(value: Vec<Atom>) -> Vec<Atom> {
+    if value.len() > LONGEST || value.contains(&Atom::Unfixed) { vec![Atom::Unfixed] } else { value }
 }
 
 /// The names of values among `words`, those that a local `let` reads included.
@@ -191,6 +211,10 @@ impl Walk {
         self.local(name).map(|one| one.atoms.clone())
     }
 
+    fn default_atoms_of(&self, name: &str) -> Option<Vec<Atom>> {
+        self.local(name).map(|one| one.by_default.clone())
+    }
+
     /// The names read by `tokens` that no block declares.
     fn reads(&self, tokens: &[Token]) -> BTreeSet<String> {
         let names = tokens.iter().filter_map(|token| name_of(Some(token)));
@@ -226,7 +250,7 @@ impl Walk {
                 }
             }
             found.push(match self.local(first) {
-                Some(Local { atoms, text: Some(text) }) => Word::Local(atoms.clone(), text.clone(), name),
+                Some(Local { atoms, text: Some(text), .. }) => Word::Local(atoms.clone(), text.clone(), name),
                 Some(Local { text: None, .. }) => Word::Own,
                 None => Word::Name(name),
             });
@@ -235,16 +259,20 @@ impl Walk {
     }
 
     /// Declares `name`, for the block or for the file.
-    fn declare(&mut self, name: &str, line: usize, mut value: Vec<Atom>, mut text: Option<Vec<Word>>) {
-        // A local value is copied where it is read: a chain of them would grow without end.
-        if value.len() > LONGEST || value.contains(&Atom::Unfixed) {
-            value = vec![Atom::Unfixed];
-        }
+    fn declare(
+        &mut self,
+        name: &str,
+        line: usize,
+        value: Vec<Atom>,
+        by_default: Vec<Atom>,
+        mut text: Option<Vec<Word>>,
+    ) {
+        let (value, by_default) = (bounded(value), bounded(by_default));
         if text.as_ref().is_some_and(|words| length(words) > LONGEST) {
             text = Some(vec![Word::Written(name.to_owned())]);
         }
         if let Some(block) = self.blocks.iter_mut().rfind(|block| block.is_scope) {
-            block.local.insert(name.to_owned(), Local { atoms: value, text });
+            block.local.insert(name.to_owned(), Local { atoms: value, by_default, text });
             return;
         }
         if let Some(text) = text {
@@ -259,19 +287,26 @@ impl Walk {
         let values = self.free_values(value);
         let measures: Vec<Vec<Atom>> =
             parts(value).into_iter().map(|part| atoms(part, |one| self.atoms_of(one))).collect();
+        let defaulted: Vec<Vec<Atom>> =
+            parts(value).into_iter().map(|part| atoms(part, |one| self.default_atoms_of(one))).collect();
         let Some(element) = self.blocks.last_mut().and_then(|block| block.element.as_mut()) else { return };
         let written = written_of(value);
         element.reads.extend(reads);
         match name {
             "at" | "from" => element.position = Some(format!("{name}: {written}")),
             "size" | "radius" => {
-                element.size = measures;
+                element.measures.size = measures;
+                element.by_default.size = defaulted;
                 element.size_written.clone_from(&written);
             }
-            "corner" => element.corner = measures,
+            "corner" => {
+                element.measures.corner = measures;
+                element.by_default.corner = defaulted;
+            }
             "width" | "span" if element.kind == "arc" => {
                 let key = if name == "width" { "width" } else { "span" };
-                element.extent.insert(key, measures.concat());
+                element.measures.extent.insert(key, measures.concat());
+                element.by_default.extent.insert(key, defaulted.concat());
             }
             _ => {}
         }
@@ -328,12 +363,28 @@ impl Walk {
             let opened = statement.iter().position(|token| is_mark(Some(token), "("));
             let closed = statement.iter().rposition(|token| is_mark(Some(token), ")"));
             let header = opened.zip(closed).and_then(|(from, to)| statement.get(from + 1..to)).unwrap_or_default();
-            for name in parts(header).into_iter().filter_map(|part| name_of(part.first())) {
-                block.local.insert(name.to_owned(), Local { atoms: vec![Atom::Unfixed], text: None });
+            for part in parts(header) {
+                let Some(name) = name_of(part.first()) else { continue };
+                let default = part.iter().position(|token| is_mark(Some(token), "=")).and_then(|at| part.get(at + 1..));
+                // A default value may read the parameters before it.
+                let by_default = default.map_or_else(
+                    || vec![Atom::Unfixed],
+                    |tokens| {
+                        atoms(tokens, |one| {
+                            block
+                                .local
+                                .get(one)
+                                .map_or_else(|| self.default_atoms_of(one), |it| Some(it.by_default.clone()))
+                        })
+                    },
+                );
+                let local = Local { atoms: vec![Atom::Unfixed], by_default: bounded(by_default), text: None };
+                block.local.insert(name.to_owned(), local);
             }
         } else if head == "repeat" || head == "for" {
             if let Some(name) = name_of(statement.get(1)) {
-                block.local.insert(name.to_owned(), Local { atoms: vec![Atom::Unfixed], text: None });
+                let unfixed = vec![Atom::Unfixed];
+                block.local.insert(name.to_owned(), Local { atoms: unfixed.clone(), by_default: unfixed, text: None });
             }
         } else if head == "on" {
             block.is_rule = true;
@@ -345,10 +396,9 @@ impl Walk {
                 block: parent,
                 component: block.component.clone(),
                 position: None,
-                size: Vec::new(),
+                measures: Measures::default(),
+                by_default: Measures::default(),
                 size_written: String::new(),
-                corner: Vec::new(),
-                extent: BTreeMap::new(),
                 written: BTreeMap::new(),
                 reads: BTreeSet::new(),
                 reads_of: BTreeMap::new(),
@@ -379,14 +429,15 @@ impl Walk {
                 .chain([bar()])
                 .chain(reset.iter().cloned())
                 .collect();
-            self.found.motions.push(Motion { line, words, spring, reads: reads.clone() });
+            let component = block.component.clone();
+            self.found.motions.push(Motion { line, component, words, spring, reads: reads.clone() });
         }
     }
 
     fn declare_named(&mut self, statement: &[Token]) {
         if let Some(name) = named_by(statement) {
             let line = statement.first().map_or(0, |token| token.line);
-            self.declare(name, line, vec![Atom::Unfixed], None);
+            self.declare(name, line, vec![Atom::Unfixed], vec![Atom::Unfixed], None);
         }
     }
 
@@ -402,19 +453,20 @@ impl Walk {
             if let (Some(name), true) = (name_of(statement.get(1)), is_mark(statement.get(2), "=")) {
                 let after = statement.get(3..).unwrap_or_default();
                 let value = atoms(after, |one| self.atoms_of(one));
+                let by_default = atoms(after, |one| self.default_atoms_of(one));
                 let text = self.words(after);
-                self.declare(name, line, value, Some(text));
+                self.declare(name, line, value, by_default, Some(text));
             }
         } else if head == "prop" || head == "follow" {
             if head == "prop"
                 && let Some(name) = name_of(statement.get(1))
             {
-                self.declare(name, line, vec![Atom::Unfixed], None);
+                self.declare(name, line, vec![Atom::Unfixed], vec![Atom::Unfixed], None);
             }
             self.motion(head, statement);
         } else if DECLARING.contains(&head) && !is_mark(statement.get(1), ":") {
             if let Some(name) = name_of(statement.get(1)) {
-                self.declare(name, line, vec![Atom::Unfixed], None);
+                self.declare(name, line, vec![Atom::Unfixed], vec![Atom::Unfixed], None);
             }
         } else if is_mark(statement.get(1), ":") && !self.blocks.iter().any(|block| block.is_rule) {
             self.property(head, statement.get(2..).unwrap_or_default());

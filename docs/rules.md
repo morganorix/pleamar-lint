@@ -12,7 +12,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 |---|---|
 | `critical` | `undeclared-write`, `unsent-event` |
 | `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
-| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
+| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
 ## Exceptions
@@ -796,3 +796,55 @@ box { w: 10 }
 ```
 Correct: `box { w: gap }`.
 Exception: `// pleamar-lint: allow unused-name -- set by a script` on the line of the declaration.
+
+## redrawn-shape
+
+**Purpose:** a shape written again beside the component that draws it does not follow when the component changes.
+Two shapes are the same when they have the same kind, the same measures and the same corner, compared by **value**
+(`2 * H` is `40` when `H = 20`), in a scene that reaches the component. Only the shapes drawn inside a **generic or
+shared** component (two callers or more, [structure](structure.md)) are originals: what a component places
+with a call, its own `size:` and a zone are not its shape, and a component with one caller is no original. A fill and
+a border one above the other are one finding.
+
+- A **fault** when one component draws the shape with sure measures; it names the component, its file and line.
+- A **doubt** when several components draw it, or when its measures are only known by the default value of a
+  parameter (`w: number = WIDE`).
+- Never judged: the shapes of the components that draw it, scenes that share no file, a generated file, a shape with
+  a measure that cannot be worked out, and a shape **without a corner whose measures are bare numbers** (`10, 10`,
+  a `1` px line): such numbers say nothing about where the shape comes from. A rounded corner, or a measure written
+  with a `let`, makes it judged.
+
+```toml
+[rules.redrawn-shape]
+files = ["**/*.plm"]
+```
+Faulty (`Chip` draws a box of `40, H` with `corner: 4`):
+```
+box { from: 5, 5; size: 40, H; corner: 4 }
+```
+Correct: `Chip()`.
+Exception: `// pleamar-lint: allow redrawn-shape -- a shadow of the chip` on the line, or just above.
+
+## redrawn-motion
+
+**Purpose:** one animation written twice or more in the files of a scene: a `prop`, its `follow` and its reset at
+once (`~0ms`), with the same spring and values; the names of parameters, turns and state are set apart.
+
+- One generic or shared component carries it: every other place is a **fault** that names it.
+- No component carries it: every place is a **fault** that cites the others; make it a shared effect.
+- Several components carry it: a **doubt** at every place.
+
+Generated files are not read, and two scenes that share no file are counted apart.
+
+```toml
+[rules.redrawn-motion]
+files = ["**/*.plm"]
+```
+Faulty, in two components:
+```
+prop fade = 0 ~quick
+follow fade = if(isOn, 1, 0)
+on change isOn while not isOn { fade: 0 ~0ms }
+```
+Correct: one shared component that does it, called by both.
+Exception: `// pleamar-lint: allow redrawn-motion -- two on purpose` on the line of the `prop`, or just above.

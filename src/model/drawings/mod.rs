@@ -4,13 +4,15 @@
 
 mod measure;
 mod reading;
+mod redrawn;
 
 pub(in crate::model) use reading::{Drawn, drawn_by, written_of};
+pub(in crate::model) use redrawn::{Seen, motions_by_scene, shapes_by_scene};
 
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
 use crate::model::values::{Answer, COMMON, Files, Unread};
 use measure::{Atom, shown, value_of};
-use reading::{Element, VARYING, Word};
+use reading::{Element, Measures, Motion, VARYING, Word};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How deep a `let` may read other `let`s.
@@ -224,7 +226,7 @@ struct Copy<'drawn> {
 
 /// The measures of a shape beside its size (`width 2, span 90`), empty when it has none; nothing
 /// when one of them is not fixed.
-fn extent_of(shape: &Element, fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>>) -> Option<String> {
+fn extent_of(shape: &Measures, fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>>) -> Option<String> {
     let mut found = Vec::new();
     for name in ["width", "span"] {
         let Some(atoms) = shape.extent.get(name) else { continue };
@@ -234,24 +236,31 @@ fn extent_of(shape: &Element, fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec
     Some(found.join(", "))
 }
 
-/// The places of the file `path`, each with its drawing.
-fn copies_of<'drawn>(
-    lets: &mut Lets<'drawn, 'drawn>,
-    path: &'drawn str,
+/// Which measures of an element are read: a parameter unknown, or at its default value.
+type Reads = fn(&Element) -> &Measures;
+
+/// The values of `measures` as the file `path` sees them.
+fn fixed_in<'lets, 'files>(
+    lets: &'lets mut Lets<'files, 'files>,
+    path: &'files str,
+) -> impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>> + 'lets {
+    move |measures| measures.iter().map(|atoms| value_of(atoms, |name| lets.value(path, name, DEPTH))).collect()
+}
+
+/// The elements of `drawn` that are one above the other, by block, position and size.
+fn stacks_of<'drawn>(
     drawn: &'drawn Drawn,
-) -> Vec<(String, Copy<'drawn>)> {
-    let files = lets.files;
-    let mut fixed = |measures: &[Vec<Atom>]| -> Option<Vec<i64>> {
-        measures.iter().map(|atoms| value_of(atoms, |name| lets.value(path, name, DEPTH))).collect()
-    };
+    reads: Reads,
+    fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>>,
+) -> BTreeMap<(usize, &'drawn str, String), Layers<'drawn>> {
     let mut stacks: BTreeMap<(usize, &str, String), Layers<'drawn>> = BTreeMap::new();
     for (number, element) in drawn.elements.iter().enumerate() {
         // A layout without a fill draws nothing.
         let is_bare = matches!(element.kind.as_str(), "row" | "column") && !element.written.contains_key("fill");
-        if element.size.is_empty() || is_bare {
+        if reads(element).size.is_empty() || is_bare {
             continue;
         }
-        let size = fixed(&element.size);
+        let size = fixed(&reads(element).size);
         let same = size.as_ref().map_or_else(|| element.size_written.clone(), |found| format!("{found:?}"));
         // Without a written position nothing says that two shapes are one above the other.
         let (position, same) = match &element.position {
@@ -262,28 +271,56 @@ fn copies_of<'drawn>(
             stacks.entry((element.block, position, same)).or_insert_with(|| Layers { size, elements: Vec::new() });
         stack.elements.push(element);
     }
+    stacks
+}
+
+/// Kind, measures and corner of a stack that draws.
+struct Outline<'drawn> {
+    first: &'drawn Element,
+    told: String,
+    has_corner: bool,
+}
+
+/// The outline of `stack`, or nothing when it draws nothing or a measure is not fixed.
+fn outline_of<'drawn>(
+    stack: &Layers<'drawn>,
+    reads: Reads,
+    fixed: &mut impl FnMut(&[Vec<Atom>]) -> Option<Vec<i64>>,
+) -> Option<Outline<'drawn>> {
+    let shapes: Vec<&Element> = stack.elements.iter().copied().filter(|element| !element.is_zone).collect();
+    let (first, size) = (shapes.first().copied()?, stack.size.as_ref()?);
+    let corners = shapes.iter().map(|shape| fixed(&reads(shape).corner)).collect::<Option<Vec<_>>>()?;
+    let extents = shapes.iter().map(|shape| extent_of(reads(shape), fixed)).collect::<Option<BTreeSet<_>>>()?;
+    let corner = corners.into_iter().find(|corner| corner.iter().any(|one| *one != 0));
+    let has_corner = corner.is_some();
+    let measures = |values: &[i64]| values.iter().map(|one| shown(*one)).collect::<Vec<_>>().join(", ");
+    let radius = if first.written.contains_key("size") { "" } else { "radius " };
+    let corner = corner.map_or_else(String::new, |corner| format!(", corner {}", measures(&corner)));
+    let extents = extents.into_iter().filter(|one| !one.is_empty()).collect::<Vec<_>>().join(" + ");
+    let extents = if extents.is_empty() { extents } else { format!(", {extents}") };
+    let told = format!("{} {radius}{}{extents}{corner}", first.kind, measures(size));
+    Some(Outline { first, told, has_corner })
+}
+
+/// The places of the file `path`, each with its drawing.
+fn copies_of<'drawn>(
+    lets: &mut Lets<'drawn, 'drawn>,
+    path: &'drawn str,
+    drawn: &'drawn Drawn,
+) -> Vec<(String, Copy<'drawn>)> {
+    let files = lets.files;
+    let reads: Reads = |element| &element.measures;
+    let mut fixed = fixed_in(lets, path);
+    let stacks = stacks_of(drawn, reads, &mut fixed);
     let is_generated = files.by_path.get(path).is_some_and(|file| file.is_generated);
     let mut found = Vec::new();
     for ((block, position, _), stack) in stacks {
-        let shapes: Vec<&Element> = stack.elements.iter().copied().filter(|element| !element.is_zone).collect();
-        let (Some(first), Some(size)) = (shapes.first().copied(), stack.size) else { continue };
-        let Some(corners) = shapes.iter().map(|shape| fixed(&shape.corner)).collect::<Option<Vec<_>>>() else {
+        let Some(Outline { first, told: shape, has_corner }) = outline_of(&stack, reads, &mut fixed) else {
             continue;
         };
-        let Some(extents) = shapes.iter().map(|shape| extent_of(shape, &mut fixed)).collect::<Option<BTreeSet<_>>>()
-        else {
-            continue;
-        };
-        let corner = corners.into_iter().find(|corner| corner.iter().any(|one| *one != 0));
-        if corner.is_none() && stack.elements.len() < 2 {
+        if !has_corner && stack.elements.len() < 2 {
             continue;
         }
-        let measures = |values: &[i64]| values.iter().map(|one| shown(*one)).collect::<Vec<_>>().join(", ");
-        let radius = if first.written.contains_key("size") { "" } else { "radius " };
-        let corner = corner.map_or_else(String::new, |corner| format!(", corner {}", measures(&corner)));
-        let extents = extents.into_iter().filter(|one| !one.is_empty()).collect::<Vec<_>>().join(" + ");
-        let extents = if extents.is_empty() { extents } else { format!(", {extents}") };
-        let shape = format!("{} {radius}{}{extents}{corner}", first.kind, measures(&size));
         let varying = VARYING
             .iter()
             .map(|(_, names)| {
@@ -454,10 +491,10 @@ fn held<'scene>(
     if let [one] = each.as_slice() { one.clone() } else { format!("( {} )", each.join(" ")) }
 }
 
-/// The animations written three times or more in the files of a scene.
-fn animations<'scene>(lets: &mut Lets<'scene, 'scene>) -> Vec<Animation> {
+/// Each animation of the files of a scene, with what it says.
+fn moves<'scene>(lets: &mut Lets<'scene, 'scene>) -> Vec<(String, &'scene str, &'scene Motion)> {
     let (files, scene) = (lets.files, lets.scene);
-    let mut found: BTreeMap<String, (&str, Vec<Spot>, BTreeSet<&str>)> = BTreeMap::new();
+    let mut found = Vec::new();
     for path in &scene.files {
         if files.by_path.get(path.as_str()).is_some_and(|file| file.is_generated) {
             continue;
@@ -465,11 +502,20 @@ fn animations<'scene>(lets: &mut Lets<'scene, 'scene>) -> Vec<Animation> {
         for motion in files.drawn.get(path.as_str()).into_iter().flat_map(|drawn| &drawn.motions) {
             let words: Vec<String> =
                 motion.words.iter().map(|word| said(lets, path, word, DEPTH, &mut { ROOM })).collect();
-            let key = format!("{} ~{}", words.join(" "), motion.spring);
-            let one = found.entry(key).or_insert_with(|| (&motion.spring, Vec::new(), BTreeSet::new()));
-            one.1.push(Spot { path: path.clone(), line: motion.line });
-            one.2.extend(motion.reads.iter().map(String::as_str));
+            found.push((format!("{} ~{}", words.join(" "), motion.spring), path.as_str(), motion));
         }
+    }
+    found
+}
+
+/// The animations written three times or more in the files of a scene.
+fn animations<'scene>(lets: &mut Lets<'scene, 'scene>) -> Vec<Animation> {
+    let scene = lets.scene;
+    let mut found: BTreeMap<String, (&str, Vec<Spot>, BTreeSet<&str>)> = BTreeMap::new();
+    for (key, path, motion) in moves(lets) {
+        let one = found.entry(key).or_insert_with(|| (&motion.spring, Vec::new(), BTreeSet::new()));
+        one.1.push(Spot { path: path.to_owned(), line: motion.line });
+        one.2.extend(motion.reads.iter().map(String::as_str));
     }
     let mut found: Vec<Animation> = found
         .into_values()

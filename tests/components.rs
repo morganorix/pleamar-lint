@@ -690,3 +690,75 @@ fn the_line_about_animations_is_told_only_when_there_are_some() {
     let map = run("motion-line", &body);
     assert!(step(&map).contains(line), "{map}");
 }
+
+/// A scene that imports a library of a generic component and one of measures, in one folder.
+fn measured(name: &str, top: &str, size: &str, measures: &str) -> String {
+    let kit = "library Kit {\n  component Dot() {\n    size: 4, 4\n    ellipse { at: 2, 2; radius: 2 }\n  }\n}\n";
+    let calls = "  component One() { Dot() }\n  component Two() { Dot() }\n  One()\n  Two()\n";
+    let app = format!(
+        "import \"parts/kit.plm\"\nimport \"parts/measures.plm\"\n{}",
+        scene(&format!("{top}{calls}{}", cards(3, size)))
+    );
+    let measures = format!("library Measures {{\n{measures}}}\n");
+    map_of(name, &[("app.plm", &app), ("parts/kit.plm", kit), ("parts/measures.plm", &measures)])
+}
+
+#[test]
+fn the_library_that_sees_the_measures_is_preferred() {
+    let map = measured("sees", "", "WIDE, 64", "  let WIDE = 456\n");
+    let found = step(&map);
+    assert!(found.contains("new component in parts/measures.plm"), "{map}");
+    assert!(!found.contains("does not see"), "{map}");
+}
+
+#[test]
+fn measures_no_library_sees_are_told_with_their_declarations() {
+    let top = "  let WIDE = 456\n  let HIGH = 64\n";
+    let map = measured("unseen", top, "WIDE, HIGH", "  let OTHER = 1\n");
+    let found = step(&map);
+    assert!(found.contains("new component in parts/kit.plm"), "{map}");
+    assert!(found.contains("parts/kit.plm does not see `WIDE` (app.plm:4), `HIGH` (app.plm:5)"), "{map}");
+    assert!(
+        found.contains("move that `let` into parts/kit.plm when the file that declares it already imports parts/kit.plm or can import it without a circle (add that import), else make it a parameter of the component"),
+        "{map}"
+    );
+    let kit = "library Kit {\n  component Dot() {\n    size: 4, 4\n    ellipse { at: 2, 2; radius: 2 }\n  }\n}\n";
+    let calls = "  component One() { Dot() }\n  component Two() { Dot() }\n  One()\n  Two()\n";
+    let app = format!("import \"parts/kit.plm\"\n{}", scene(&format!("{top}{calls}{}", cards(3, "WIDE, HIGH"))));
+    let json = Project::new("unseen-json", &[("app.plm", &app), ("parts/kit.plm", kit)]).told(&[
+        "--structure",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        json.contains("\"unseen\":[{\"name\":\"WIDE\",\"path\":\"app.plm\",\"line\":3},{\"name\":\"HIGH\",\"path\":\"app.plm\",\"line\":4}]"),
+        "{json}"
+    );
+}
+
+#[test]
+fn literal_measures_keep_the_choice() {
+    let map = measured("literal", "", "456, 64", "  let WIDE = 456\n");
+    let found = step(&map);
+    assert!(found.contains("new component in parts/kit.plm"), "{map}");
+    assert!(!found.contains("does not see"), "{map}");
+}
+
+#[test]
+fn a_name_that_is_not_resolved_keeps_the_choice() {
+    // Nothing declares it, or a component declares it for itself.
+    let map = measured("nowhere", "", "456, 64; color: NOPE", "  let OTHER = 1\n");
+    let found = step(&map);
+    assert!(found.contains("fixed: color: NOPE"), "{map}");
+    assert!(found.contains("new component in parts/kit.plm"), "{map}");
+    assert!(!found.contains("does not see"), "{map}");
+    let mut shapes = String::new();
+    for at in 0..3 {
+        writeln!(shapes, "    box {{ at: {at}, 500; size: 300, 30; corner: 16; color: TONE }}").unwrap();
+    }
+    let local = format!("  let TONE = #123456\n  component Row(TONE: color) {{\n{shapes}  }}\n  Row(#111111)\n");
+    let map = measured("parameter", &local, "8, 8", "  let OTHER = 1\n");
+    let found = step(&map);
+    assert!(found.contains("fixed: color: TONE"), "{map}");
+    assert!(!found.contains("does not see"), "{map}");
+}

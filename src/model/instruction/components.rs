@@ -1,6 +1,7 @@
 //! The second step: which copied drawings become a component, what is fixed in it, what becomes a
 //! parameter and where it goes. Data only: the words are written by the view.
 
+use super::measures::Unseen;
 use super::project::{Placement, common_folder, default_name, folder_of};
 use crate::model::drawings::{Candidate, Drawing, Drawings, Site, Spot, push_new};
 use crate::model::structure::{Role, Unit, UnitKind, is_aside};
@@ -120,6 +121,8 @@ pub struct Piece {
     pub moved: Option<Moved>,
     /// The components that are not the destination.
     pub refused: Vec<Refused>,
+    /// The names of its fixed values that the library of a new component does not see.
+    pub unseen: Vec<Unseen>,
     /// The files that have to import its file, with the path to write.
     pub importers: Vec<(String, String)>,
 }
@@ -323,7 +326,13 @@ impl Placement<'_> {
 
     /// A library of the folder that holds the most generic components the scene reaches, in a
     /// library or not, among the folders with a library that the places can import without a circle.
-    fn generic_library(&self, scene: &str, places: &BTreeSet<&str>) -> Option<GenericLibrary> {
+    /// In that folder, a library that sees the fixed values comes before one that does not.
+    fn generic_library(
+        &self,
+        scene: &str,
+        places: &BTreeSet<&str>,
+        sees_values: impl Fn(&str) -> bool,
+    ) -> Option<GenericLibrary> {
         let map = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene))?;
         let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
         let mut in_file: BTreeMap<&str, usize> = BTreeMap::new();
@@ -352,13 +361,21 @@ impl Placement<'_> {
             if libraries.is_empty() {
                 without_library.push(if folder.is_empty() { "./".to_owned() } else { folder.to_owned() });
             }
+            let mut chosen = None;
             for (Reverse(generics), path) in libraries {
-                if !self.circle(path, places.iter().copied()) {
-                    let path = path.to_owned();
-                    let is_top = most == Some(count);
-                    return Some(GenericLibrary { path, generics, passed_over, without_library, is_top });
+                if self.circle(path, places.iter().copied()) {
+                    passed_over.push(path.to_owned());
+                } else if sees_values(path) {
+                    chosen = Some((generics, path));
+                    break;
+                } else {
+                    chosen.get_or_insert((generics, path));
                 }
-                passed_over.push(path.to_owned());
+            }
+            if let Some((generics, path)) = chosen {
+                let path = path.to_owned();
+                let is_top = most == Some(count);
+                return Some(GenericLibrary { path, generics, passed_over, without_library, is_top });
             }
         }
         None
@@ -376,7 +393,13 @@ impl Placement<'_> {
 
     /// The destination of the layers drawn in `files`: a component that exists and can be called
     /// from all of them, else one to move, else a new one. No home: a library of its own.
-    fn decide<'path>(&'path self, scene: &str, layers: &[&Drawing], places: &BTreeSet<&'path str>) -> Decided<'path> {
+    fn decide<'path>(
+        &'path self,
+        scene: &str,
+        layers: &[&Drawing],
+        places: &BTreeSet<&'path str>,
+        fixed: &[(String, Vec<String>)],
+    ) -> Decided<'path> {
         let candidates: BTreeSet<&Candidate> = layers.iter().flat_map(|layer| &layer.candidates).collect();
         let (mut callable, mut movable, mut refused) = (Vec::new(), Vec::new(), Vec::new());
         for component in candidates {
@@ -421,7 +444,9 @@ impl Placement<'_> {
             // Who calls a component that moves imports its library too: known before choosing it.
             files.extend(self.caller_files(&moved.called.component));
         }
-        let home = self.generic_library(scene, &files).map(|one| Home::Folder {
+        // A component that moves holds its values already.
+        let sees_values = |library: &str| moved.is_some() || self.unseen(library, fixed, places).is_empty();
+        let home = self.generic_library(scene, &files, sees_values).map(|one| Home::Folder {
             path: one.path,
             generics: one.generics,
             passed_over: one.passed_over,
@@ -587,7 +612,12 @@ impl Placement<'_> {
         let (mut homeless, mut asking) = (Vec::new(), Vec::new());
         for draft in drafts {
             let Some(scene) = scenes.get_mut(draft.scene) else { continue };
-            let Decided { home, moved, refused, files } = self.decide(&scene.path, &draft.layers, &draft.files);
+            let (fixed, parameters) = written(&draft.written);
+            let Decided { home, moved, refused, files } = self.decide(&scene.path, &draft.layers, &draft.files, &fixed);
+            let unseen = match &home {
+                Some(Home::Folder { path, .. }) if moved.is_none() => self.unseen(path, &fixed, &draft.files),
+                _ => Vec::new(),
+            };
             let rank = scene.pieces.len();
             if home.is_none() {
                 homeless.push((draft.scene, rank, draft.files.clone(), files.clone()));
@@ -595,7 +625,6 @@ impl Placement<'_> {
             asking.push((draft.scene, rank, files));
             let reads: BTreeSet<&str> =
                 draft.layers.iter().flat_map(|layer| layer.reads.iter().map(String::as_str)).collect();
-            let (fixed, parameters) = written(&draft.written);
             let has_later_values = draft.written.len() > draft.places.len() && !parameters.is_empty();
             scene.pieces.push(Piece {
                 shape: draft.layers.iter().map(|layer| layer.shape.as_str()).collect::<Vec<_>>().join(" + "),
@@ -607,6 +636,7 @@ impl Placement<'_> {
                 home,
                 moved,
                 refused,
+                unseen,
                 importers: Vec::new(),
             });
         }

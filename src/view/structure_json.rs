@@ -226,8 +226,12 @@ fn piece(piece: &Piece) -> String {
     });
     let importers =
         piece.importers.iter().map(|(file, path)| format!("{{\"file\":{},\"import\":{}}}", quoted(file), quoted(path)));
+    let unseen = piece
+        .unseen
+        .iter()
+        .map(|one| format!("{{\"name\":{},\"path\":{},\"line\":{}}}", quoted(&one.name), quoted(&one.path), one.line));
     format!(
-        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"moved\":{},\"refused\":{},\"importers\":{}}}",
+        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"moved\":{},\"refused\":{},\"unseen\":{},\"importers\":{}}}",
         quoted(&piece.shape),
         list(piece.places.iter().map(|layers| spots(layers))),
         list(fixed),
@@ -236,6 +240,7 @@ fn piece(piece: &Piece) -> String {
         piece.home.as_ref().map_or_else(|| "null".to_owned(), home),
         moved(piece.moved.as_ref()),
         list(piece.refused.iter().map(refused)),
+        list(unseen),
         list(importers),
     )
 }

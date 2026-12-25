@@ -1,7 +1,7 @@
 //! The lines of the second step, written so that a person or a program without any other context
 //! can follow it. The rules of the language it tells were tried with `pleamar --check`.
 
-use crate::model::instruction::{Called, ComponentStep, Home, Piece, Refused, SceneStep, Why};
+use crate::model::instruction::{Called, ComponentStep, Home, Piece, Refused, SceneStep, Unseen, Why};
 use crate::view::common::{
     ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines, unchecked_files,
 };
@@ -34,6 +34,15 @@ fn refused_line(one: &Refused) -> String {
             one.called.uses.join(", ")
         ),
     }
+}
+
+/// What the destination does not see, and what to do then.
+fn unseen_line(path: &str, unseen: &[Unseen]) -> String {
+    let each: Vec<String> = unseen.iter().map(|one| format!("`{}` ({}:{})", one.name, one.path, one.line)).collect();
+    format!(
+        "    {path} does not see {}. Default: for each, move that `let` into {path} when the file that declares it already imports {path} or can import it without a circle (add that import), else make it a parameter of the component",
+        each.join(", ")
+    )
 }
 
 fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
@@ -92,6 +101,9 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
                 format!(": {}; a library of {folder}", reasons.join("; "))
             };
             lines.push(format!("    destination: new component in {path}{why}"));
+            if !piece.unseen.is_empty() {
+                lines.push(unseen_line(path, &piece.unseen));
+            }
         }
         Home::SameFile(path) => {
             lines.push(format!("    destination: new component in {path}, where all its places are"));

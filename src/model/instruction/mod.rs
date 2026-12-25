@@ -3,6 +3,7 @@
 
 mod components;
 mod destination;
+mod measures;
 mod project;
 
 use crate::model::drawings::{Drawings, drawings};
@@ -12,6 +13,7 @@ use crate::model::values::{Answer, Files, Judgement, Local, Sort, Value, judgeme
 use project::Placement;
 
 pub use components::{Called, ComponentStep, Home, Moved, Parameter, Piece, Refused, Repeat, SceneStep, Why};
+pub use measures::Unseen;
 use std::collections::BTreeSet;
 
 /// How many values an instruction cites.
@@ -202,7 +204,8 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
-    let project = Placement { files, map, judgement: &judgement };
+    let locals = measures::locals(sources);
+    let project = Placement { files, map, judgement: &judgement, locals };
     let step = project.instruction();
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);

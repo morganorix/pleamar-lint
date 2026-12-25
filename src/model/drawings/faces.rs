@@ -1,7 +1,6 @@
 //! The face of a component: the measures that its `size:` declares and the corner that covers them.
 
-use super::measure::Atom;
-use super::measure::Env;
+use super::measure::{Atom, Env};
 use super::reading::{Component, Element};
 use super::{Candidate, Lets, fixed_in, is_drawn};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +44,9 @@ pub(super) fn lets_of<'files, 'atoms>(
 
 /// Whether an ellipse is stretched: what it covers is then not its radius, and it is not a round one.
 fn is_stretched(element: &Element) -> bool {
-    let is_one = |scale: &String| scale.split(',').all(|one| one.trim() == "1");
+    let is_one = |scale: &String| {
+        scale.split(',').all(|one| one.trim().parse::<f64>().is_ok_and(|value| (value - 1.0).abs() < f64::EPSILON))
+    };
     element.kind == "ellipse" && element.written.get("scale").is_some_and(|scale| !is_one(scale))
 }
 

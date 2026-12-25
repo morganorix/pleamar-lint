@@ -142,6 +142,42 @@ fn loop_of_three_stages_is_told_once_on_its_weakest_link() {
 }
 
 #[test]
+fn two_loops_that_share_their_weakest_link_are_both_told() {
+    let pieces: [Piece<'_>; 9] = [
+        ("v/a/a.plm", "A", &["B"]),
+        ("v/b/b1.plm", "B", &["C"]),
+        ("v/b/b2.plm", "B2", &["C"]),
+        ("v/b/b3.plm", "B3", &["D"]),
+        ("v/b/b4.plm", "B4", &["D"]),
+        ("v/c/c.plm", "C", &["T"]),
+        ("v/c/c2.plm", "C2", &["T"]),
+        ("v/d/d.plm", "D", &["T", "U"]),
+        ("v/a/t.plm", "T", &[]),
+    ];
+    let mut pieces = pieces.to_vec();
+    pieces.push(("v/a/u.plm", "U", &[]));
+    let findings = found(&pieces);
+    assert_eq!(places(&findings), [("v/a/a.plm", 3, true), ("v/a/a.plm", 3, true)], "{findings:?}");
+    let messages: Vec<&str> = findings.iter().map(|one| one.message.as_str()).collect();
+    assert!(messages[0].contains("`v/a` → `v/b` → `v/c` → `v/a`"), "{messages:?}");
+    assert!(messages[1].contains("`v/a` → `v/b` → `v/d` → `v/a`"), "{messages:?}");
+    let text = structure(&files(&pieces), "layers-two-loops", false);
+    assert!(text.contains("loop: a → b → c → a") && text.contains("loop: a → b → d → a"), "{text}");
+    assert!(text.contains("v/: a < c, d < b"), "{text}");
+}
+
+#[test]
+fn a_call_by_mount_does_not_count() {
+    let mut mounted = files(&downward(&[("v/high/g.plm", "G", &[])]));
+    mounted.push((
+        "v/low/f.plm".to_owned(),
+        "library LF {\n    component F() {\n        mount G from \"v/high/g.plm\"\n    }\n}\n".to_owned(),
+    ));
+    let findings = check(&mounted);
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
 fn skipped_stage_is_one_doubt_unless_what_is_called_is_a_tool() {
     let pieces: [Piece<'_>; 5] = [
         ("v/a/a.plm", "A", &["B", "C", "C2"]),
@@ -191,9 +227,11 @@ fn structure_tells_the_order_the_shared_pairs_and_the_loops() {
     ]);
     let text = structure(&files, "layers-order", false);
     assert!(text.contains("v/: c, e < b < a, d"), "{text}");
-    assert!(text.contains("`v/e` and `v/d` call each other (links: 1 and 1)"), "{text}");
+    assert!(text.contains("shared: `e` and `d` call each other (links: 1 and 1)"), "{text}");
     let json = structure(&files, "layers-order-json", true);
     assert!(json.contains("\"layers\":[{\"folder\":\"v\",\"order\":[[\"v/c\""), "{json}");
+    assert!(json.contains("\"shared\":[{\"from\":\"v/e\",\"to\":\"v/d\",\"links\":1,\"back\":1}]"), "{json}");
+    assert!(json.contains("\"loops\":[]"), "{json}");
     let none = structure(&[("s.plm".to_owned(), "scene S {}\n".to_owned())], "layers-none", false);
     assert!(none.contains("layers: none"), "{none}");
     let looped = structure(
@@ -207,4 +245,15 @@ fn structure_tells_the_order_the_shared_pairs_and_the_loops() {
         false,
     );
     assert!(looped.contains("loop: "), "{looped}");
+    let looped = structure(
+        &self::files(&[
+            ("v/a/a.plm", "A", &["B"]),
+            ("v/b/b.plm", "B", &["C"]),
+            ("v/c/c.plm", "C", &["T"]),
+            ("v/a/t.plm", "T", &[]),
+        ]),
+        "layers-loop-json",
+        true,
+    );
+    assert!(looped.contains("\"loops\":[[\"v/"), "{looped}");
 }

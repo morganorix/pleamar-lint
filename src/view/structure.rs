@@ -3,7 +3,7 @@
 
 use crate::core::list::first_of;
 use crate::model::instruction::Advice;
-use crate::model::layers::layers;
+use crate::model::layers::{Folder, layers};
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
@@ -139,13 +139,12 @@ fn below<'stage>(folder: &str, stage: &'stage str) -> &'stage str {
 }
 
 /// The order of the folders, the pairs whose direction is shared and the circles.
-fn layer_lines(map: &Construction) -> Vec<String> {
-    let folders = layers(map);
+fn layer_lines(folders: &[Folder]) -> Vec<String> {
     if folders.is_empty() {
         return vec!["layers: none (no folder calls another)".to_owned()];
     }
     let mut lines = vec!["layers, from the bottom up".to_owned()];
-    for one in &folders {
+    for one in folders {
         let short = |stage: &String| below(&one.folder, stage).to_owned();
         let ranks: Vec<String> =
             one.ranks.iter().map(|rank| rank.iter().map(short).collect::<Vec<_>>().join(", ")).collect();
@@ -154,12 +153,14 @@ fn layer_lines(map: &Construction) -> Vec<String> {
         for pair in one.pairs.iter().filter(|pair| !pair.is_clear()) {
             lines.push(format!(
                 "    shared: `{}` and `{}` call each other (links: {} and {})",
-                pair.upper, pair.lower, pair.forward, pair.backward
+                short(&pair.upper),
+                short(&pair.lower),
+                pair.forward,
+                pair.backward
             ));
         }
         for found in &one.loops {
-            let round: Vec<String> = found.stages.iter().chain(found.stages.first()).map(short).collect();
-            lines.push(format!("    loop: {}", round.join(" → ")));
+            lines.push(format!("    loop: {}", found.round(short)));
         }
     }
     lines
@@ -169,6 +170,16 @@ fn layer_lines(map: &Construction) -> Vec<String> {
 /// that several scenes reach is told under the first one.
 #[must_use]
 pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> Vec<String> {
+    lines_with_layers(map, advice, review, &layers(map))
+}
+
+/// Like [`structure_lines`], with the `folders` of the layers already deduced.
+pub(super) fn lines_with_layers(
+    map: &Construction,
+    advice: &Advice,
+    review: &Review,
+    folders: &[Folder],
+) -> Vec<String> {
     let repeated = map.repeated_names();
     let (unresolved, of_the_engine) = (map.doubts_of(DoubtKind::Unresolved), map.doubts_of(DoubtKind::OfTheEngine));
     let mut lines = vec![
@@ -209,7 +220,7 @@ pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> 
         lines.push("files no scene reaches".to_owned());
         grouped(map, &repeated, &map.unreached, &mut lines);
     }
-    lines.extend(layer_lines(map));
+    lines.extend(layer_lines(folders));
     lines.push(format!("total: {}", totals(map)));
     let titles = [
         (DoubtKind::Unresolved, "unresolved calls and missing files", unresolved),

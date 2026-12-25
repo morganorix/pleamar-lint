@@ -14,7 +14,8 @@ use crate::model::configuration::NoOptions;
 use crate::model::drawings::{Candidate, Face, Shape, ShapeScene, Spot, shapes_by_scene};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::redrawn::{located, named, one_by_place};
+use crate::model::rules::redrawn::{named, one_by_place};
+use crate::model::rules::with_file_index;
 use std::collections::BTreeMap;
 
 /// Name of the kind of rule.
@@ -118,6 +119,6 @@ impl Rule for RedrawnShape {
             let places = gather(scene).into_iter();
             places.map(|(at, place)| (judged(at.0.line, &place), at)).collect::<Vec<_>>()
         });
-        located(files, one_by_place(judged_by_scene.into_iter().flatten()))
+        with_file_index(files, one_by_place(judged_by_scene.into_iter().flatten()))
     }
 }

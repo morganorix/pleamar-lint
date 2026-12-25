@@ -808,6 +808,7 @@ the arguments or the default values, a few calls followed). Else the corner is u
 reaches is compared, whatever its role (one caller is enough). A fill and a border one above the other are one
 finding; a ring (`stroke`) and a filled shape are not the same shape. An `ellipse` of radius `r`, shape or zone,
 covers `2r, 2r` with a corner of `r`: a `34, 34` box with `corner: 17` and an ellipse of radius 17 are one shape.
+An ellipse stretched by `scale:` (any value but `1`) is not compared.
 An `image` is never compared and gives no corner nor fill to a face: what it holds makes it, not its size.
 Each scene is judged by itself; a place that several scenes reach is told once, a fault before a doubt.
 
@@ -870,15 +871,17 @@ most calls go.
 - For a call from a file to a unit of another file, their deepest common folder is taken; the two stages are its direct
   subfolders that lead to each file (`src/View/Page/x.plm` to `src/View/Widget/Links/y.plm`: `src/View/Page` and
   `src/View/Widget`). Not counted: a file directly in the common folder, a test, example or prototype, a generated file,
-  a call that is ambiguous or not resolved.
+  a call that is ambiguous or not resolved, a call by `mount`.
 - Links are counted, one caller and one called component, not repetitions. A direction is clear when at most one link
   in **five** goes the other way.
 - A clear pair: each call against it is a **fault**, with both counts. A shared pair: **one doubt**, on the first call of
   the rarer direction (at equal counts, the first in the order of the paths).
 - A circle of three stages or more, each pair being clear: one **doubt** on the first call of its weakest step, which
-  cites the circle.
+  cites the circle. Circles that share their weakest step are each told; a circle that a shorter call cuts across is
+  said by the shorter one.
 - A stage that calls over the one between (`A` calls `C`, while `A` calls `B` and `B` calls `C`): one **doubt** per pair,
-  unless `C` is a tool, that is, called by two stages or more besides `A`.
+  unless `C` is a tool, that is, called by two stages or more besides `A`. It is judged only when the three pairs have a
+  clear direction.
 - A project without two stages that call each other has no finding.
 
 `--structure` tells the order that is deduced ([structure](structure.md#layers)).

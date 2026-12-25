@@ -8,7 +8,7 @@ use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::layers::{Folder, Pair, Site, layers};
 use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::redrawn::located;
+use crate::model::rules::with_file_index;
 use crate::model::structure::construction;
 use std::collections::BTreeSet;
 
@@ -55,11 +55,9 @@ fn of_pair(pair: &Pair) -> Vec<(&Site, bool, String)> {
 fn of_folder(folder: &Folder) -> Vec<(&Site, bool, String)> {
     let mut found: Vec<_> = folder.pairs.iter().flat_map(of_pair).collect();
     for one in &folder.loops {
-        let round: Vec<String> =
-            one.stages.iter().chain(one.stages.first()).map(|stage| format!("`{stage}`")).collect();
         let message = format!(
             "layers in a circle: {}; this is its weakest step ({}): which call is wrong?",
-            round.join(" → "),
+            one.round(|stage| format!("`{stage}`")),
             links(one.links)
         );
         found.push((&one.site, true, message));
@@ -97,6 +95,6 @@ impl Rule for LayerCall {
             let finding = if is_doubt { LineFinding::doubt } else { LineFinding::new };
             (site.path.clone(), finding(site.line, message))
         });
-        located(files, findings)
+        with_file_index(files, findings)
     }
 }

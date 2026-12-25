@@ -323,6 +323,17 @@ fn source_of(lines: &[&str], line: usize) -> String {
     line.checked_sub(1).and_then(|index| lines.get(index)).copied().unwrap_or_default().to_owned()
 }
 
+/// Each finding of `findings`, given with the path of its file, with the index of that file in
+/// `files` instead: what a rule that compares several files returns.
+fn with_file_index(
+    files: &[Source<'_>],
+    findings: impl Iterator<Item = (String, LineFinding)>,
+) -> Vec<(usize, LineFinding)> {
+    findings
+        .filter_map(|(path, finding)| Some((files.iter().position(|source| source.path == path)?, finding)))
+        .collect()
+}
+
 /// A finding of the file `path`, whose trimmed `lines` are given.
 fn located<'file>(path: &'file str, lines: &'file [&str]) -> impl Fn(usize, &'static str, String) -> Finding + 'file {
     move |line, rule, message| Finding {

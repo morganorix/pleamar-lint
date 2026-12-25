@@ -15,7 +15,7 @@ use crate::model::stages::Stages;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::triage::LeftOnPurpose;
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
-use crate::view::structure::{said, structure_lines};
+use crate::view::structure::{lines_with_layers, said};
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
 const FORMAT_VERSION: u32 = 1;
@@ -351,6 +351,7 @@ fn units(map: &Construction) -> String {
     }))
 }
 
+/// The layers of one common folder: its order, its shared pairs and its circles.
 fn folder(one: &Folder) -> String {
     let shared = one.pairs.iter().filter(|pair| !pair.is_clear()).map(|pair| {
         format!(
@@ -597,7 +598,8 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
     let step = step.as_ref();
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
-    let lines = structure_lines(map, advice, review);
+    let folders = layers(map);
+    let lines = lines_with_layers(map, advice, review, &folders);
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
@@ -617,6 +619,6 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         component_instruction(second.as_ref()),
         configuration(review),
         later(stages, step_later.as_ref(), *to_check_first),
-        list(layers(map).iter().map(folder)),
+        list(folders.iter().map(folder)),
     )
 }

@@ -2,7 +2,6 @@
 
 use crate::model::drawings::{Candidate, Spot};
 use crate::model::finding::LineFinding;
-use crate::model::rule::Source;
 use std::collections::BTreeMap;
 
 /// The components of `originals`, as a message names them.
@@ -22,14 +21,4 @@ pub(super) fn one_by_place(
         }
     }
     held.into_iter().map(|((spot, _), finding)| (spot.path, finding))
-}
-
-/// Each finding with the index of its file in `files`.
-pub(super) fn located(
-    files: &[Source<'_>],
-    findings: impl Iterator<Item = (String, LineFinding)>,
-) -> Vec<(usize, LineFinding)> {
-    findings
-        .filter_map(|(path, finding)| Some((files.iter().position(|source| source.path == path)?, finding)))
-        .collect()
 }

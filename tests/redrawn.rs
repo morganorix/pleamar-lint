@@ -513,6 +513,8 @@ fn a_scaled_ellipse_is_never_taken_for_a_round_one() {
     assert!(findings.is_empty(), "{findings:?}");
     let findings = shapes_beside(boxed, "A()", "ellipse { at: 5, 5; radius: (W - 6) / 2; scale: 1, 1 }");
     assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    let findings = shapes_beside(boxed, "A()", "ellipse { at: 5, 5; radius: (W - 6) / 2; scale: 1.0 }");
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
 }
 
 #[test]

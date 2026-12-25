@@ -10,7 +10,8 @@ use crate::model::configuration::NoOptions;
 use crate::model::drawings::{Candidate, Seen, Spot, motions_by_scene};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::redrawn::{located, named, one_by_place};
+use crate::model::rules::redrawn::{named, one_by_place};
+use crate::model::rules::with_file_index;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Name of the kind of rule.
@@ -102,6 +103,6 @@ impl Rule for RedrawnMotion {
             let places = gather(&seen).into_iter();
             places.filter_map(|(at, place)| Some((judged(at.0.line, &place)?, at)))
         });
-        located(files, one_by_place(judged_by_scene))
+        with_file_index(files, one_by_place(judged_by_scene))
     }
 }

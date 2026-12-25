@@ -55,6 +55,15 @@ pub struct Loop {
     pub site: Site,
 }
 
+impl Loop {
+    /// The circle back to its first stage, each stage as `written` writes it.
+    #[must_use]
+    pub fn round(&self, written: impl Fn(&String) -> String) -> String {
+        let each: Vec<String> = self.stages.iter().chain(self.stages.first()).map(written).collect();
+        each.join(" → ")
+    }
+}
+
 /// A stage that calls another over the one that is between them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skip {
@@ -137,7 +146,6 @@ fn pairs(directions: &Directions) -> Vec<Pair> {
     for ((from, to), direction) in directions {
         let other = directions.get(&(to.clone(), from.clone()));
         let weight = |one: &Direction| (one.links.len(), one.sites.first().cloned());
-        // Of the two directions, one is told: the heavier one, else the one that starts later.
         if other.is_some_and(|other| weight(other) > weight(direction)) {
             continue;
         }
@@ -157,30 +165,34 @@ fn pairs(directions: &Directions) -> Vec<Pair> {
 /// The calls of the clear pairs, from each stage to those below it.
 type Below<'pairs> = BTreeMap<&'pairs str, BTreeSet<&'pairs str>>;
 
-/// The shortest way from `start` to `end`, both included.
-fn way<'pairs>(below: &Below<'pairs>, start: &'pairs str, end: &str) -> Option<Vec<&'pairs str>> {
+/// The ways from `start` to `end`, both included, the shortest first. No way has a shortcut: a
+/// stage does not call one that comes two steps or more after it, or the shorter way says the circle.
+/// Their number grows fast with that of the stages, of which a folder has few.
+fn ways<'pairs>(below: &Below<'pairs>, start: &'pairs str, end: &str) -> Vec<Vec<&'pairs str>> {
     let mut ways = vec![vec![start]];
-    let mut seen = BTreeSet::from([start]);
+    let mut found = Vec::new();
     let mut next = 0;
-    while let Some(found) = ways.get(next).cloned() {
+    while let Some(way) = ways.get(next).cloned() {
         next += 1;
-        let &last = found.last()?;
+        let Some((&last, before)) = way.split_last() else { continue };
         if last == end {
-            return Some(found);
+            found.push(way);
+            continue;
         }
+        let is_shortcut = |one: &str| before.iter().any(|early| below.get(early).is_some_and(|set| set.contains(one)));
         for &one in below.get(last).into_iter().flatten() {
-            if seen.insert(one) {
-                let mut longer = found.clone();
+            if !way.contains(&one) && !is_shortcut(one) {
+                let mut longer = way.clone();
                 longer.push(one);
                 ways.push(longer);
             }
         }
     }
-    None
+    found
 }
 
-/// The circles of the clear pairs. Each one is told on its weakest link, which is then left out of
-/// `below`: what remains has no circle.
+/// The circles of the clear pairs. Those of one link are all told on it, the weakest one first, and
+/// it is then left out of `below`: what remains has no circle.
 fn loops<'pairs>(pairs: &'pairs [Pair], below: &mut Below<'pairs>) -> Vec<Loop> {
     let mut clear: Vec<&Pair> = pairs.iter().filter(|pair| pair.is_clear()).collect();
     for pair in &clear {
@@ -189,11 +201,16 @@ fn loops<'pairs>(pairs: &'pairs [Pair], below: &mut Below<'pairs>) -> Vec<Loop> 
     clear.sort_by_key(|pair| (pair.forward, &pair.first_forward));
     let mut found = Vec::new();
     for pair in clear {
-        let Some(back) = way(below, &pair.lower, &pair.upper) else { continue };
-        let stages = std::iter::once(pair.upper.as_str()).chain(back);
-        let mut stages: Vec<String> = stages.map(str::to_owned).collect();
-        stages.pop();
-        found.push(Loop { stages, links: pair.forward, site: pair.first_forward.clone() });
+        let back = ways(below, &pair.lower, &pair.upper);
+        if back.is_empty() {
+            continue;
+        }
+        for mut way in back {
+            way.pop();
+            let stages = std::iter::once(pair.upper.as_str()).chain(way);
+            let stages = stages.map(str::to_owned).collect();
+            found.push(Loop { stages, links: pair.forward, site: pair.first_forward.clone() });
+        }
         if let Some(lower) = below.get_mut(pair.upper.as_str()) {
             lower.remove(pair.lower.as_str());
         }

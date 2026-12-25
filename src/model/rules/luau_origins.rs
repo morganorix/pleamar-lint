@@ -4,7 +4,7 @@
 //! What cannot be read whole gives nothing: one value unknown among several leaves the write a doubt.
 
 use crate::model::rules::luau_blocks::Origin;
-use crate::model::rules::luau_code::{LuauCode, is_name};
+use crate::model::rules::luau_code::{LuauCode, content, is_name};
 use crate::model::rules::luau_project::{Call, Entry, Given, Key, Place, Project, Table};
 use std::collections::BTreeSet;
 
@@ -259,9 +259,10 @@ impl<'text> Project<'_, 'text> {
         let last = to.checked_sub(1)?;
         if code.text(last) == "]" {
             let open = code.opening_of(last).filter(|&open| open > from)?;
-            let (tables, is_sure) = self.tables_of(Place { to: open, ..place }, trail)?;
-            let entries = tables.iter().flat_map(|&table| self.entries(table));
-            return Values::gather(entries.map(|entry| self.follow(entry.place, trail)))
+            let table_read = Place { to: open, ..place };
+            let (tables, is_sure) = self.tables_of(table_read, trail)?;
+            let entries = self.indexed(&tables, table_read, last)?;
+            return Values::gather(entries.iter().map(|entry| self.follow(entry.place, trail)))
                 .map(|values| values.surely(is_sure));
         }
         if last == from || code.target_start(to) != Some(from) {
@@ -336,8 +337,8 @@ impl<'text> Project<'_, 'text> {
         if code.text(last) == "]" {
             let whole = Place { to: code.opening_of(last).filter(|&open| open > from)?, ..place };
             let (lists, is_sure) = self.tables_of(whole, trail)?;
-            let entries = lists.iter().flat_map(|&table| self.entries(table));
-            return self.all_tables(entries.map(|entry| entry.place), is_sure, trail);
+            let entries = self.indexed(&lists, whole, last)?;
+            return self.all_tables(entries.iter().map(|entry| entry.place), is_sure, trail);
         }
         if code.target_start(to) != Some(from) {
             return None;
@@ -353,6 +354,41 @@ impl<'text> Project<'_, 'text> {
         let (tables, is_sure) = self.tables_of(owner, trail)?;
         let places = self.fields(owner, &tables, field, Some)?;
         self.all_tables(places.into_iter().flatten(), is_sure, trail)
+    }
+
+    /// The entries of `tables` that `list[…]` may read, the `]` being at `close`: all of them unless
+    /// the index is written, as a number or a text. Nothing when one table has no sure entry there,
+    /// or when a cell of a table that `list` names is changed.
+    fn indexed(&self, tables: &[Table], list: Place, close: usize) -> Option<Vec<Entry<'text>>> {
+        let code = self.code(list.file)?;
+        let all = || Some(tables.iter().flat_map(|&table| self.entries(table)).copied().collect());
+        // `list.to` is the `[`.
+        if close != list.to + 2 {
+            return all();
+        }
+        let index = code.text(list.to + 1);
+        let (rank, key) = (index.parse::<usize>().ok(), content(index));
+        if rank.is_none() && key.is_none() {
+            return all();
+        }
+        let names = (list.from..list.to).map(|word| code.text(word)).filter(|word| is_name(word));
+        let names = names.collect::<BTreeSet<_>>();
+        if (0..code.count()).any(|word| names.contains(code.text(word)) && code.is_changed(word)) {
+            return None;
+        }
+        let entry = |&table: &Table| {
+            let entries = self.entries(table);
+            // `[1] = …` or `[name] = …` may be what is read.
+            if entries.iter().any(|entry| entry.key == Key::Other) {
+                return None;
+            }
+            match rank {
+                Some(rank) => entries.iter().filter(|entry| entry.key == Key::Rank).nth(rank.checked_sub(1)?),
+                None => entries.iter().rfind(|entry| key.map(Key::Name) == Some(entry.key)),
+            }
+            .copied()
+        };
+        tables.iter().map(entry).collect()
     }
 
     /// The tables that the name at `place` may be.

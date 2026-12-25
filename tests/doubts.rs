@@ -867,3 +867,48 @@ fn a_value_read_before_a_key_of_a_table_is_not_written() {
         assert_eq!((doubts.len(), places(&faults)), (0, vec![("p.luau", 1)]), "{logic}: {doubts:?} {faults:?}");
     }
 }
+
+/// The names cited by the faults of `logic`, and the number of doubts.
+fn cited(logic: &str) -> (Vec<String>, usize) {
+    let (doubts, faults) = written(&[("p.luau", logic)]);
+    let names = faults.iter().filter_map(|fault| fault.2.split('`').nth(1).map(str::to_owned));
+    (names.collect(), doubts.len())
+}
+
+#[test]
+fn a_written_index_reads_only_its_entry() {
+    let row = "for _, p in ipairs({ { \"http\", \"good\", \"fine\" } }) do\n fact[p[2]] = 1\nend\n";
+    assert_eq!(written(&[("p.luau", row)]), (Vec::new(), Vec::new()));
+    assert_eq!(cited(&row.replace("good", "typo")), (vec!["typo".to_owned()], 0));
+    let callback =
+        "for _, p in ipairs({ { \"http\", \"px\", \"typo\" } }) do\n on(function() fact[p[3]] = 1 end)\nend\n";
+    assert_eq!(cited(callback), (vec!["typo".to_owned()], 0));
+    let key = "local L = { other = \"http\", [\"cle\"] = \"typo\" }\nfact[L[\"cle\"]] = 1\n";
+    assert_eq!(cited(key), (vec!["typo".to_owned()], 0));
+    // Named keys have no rank.
+    let ranks = "local L = { name = \"http\", \"good\", \"typo\" }\nfact[L[2]] = 1\n";
+    assert_eq!(cited(ranks), (vec!["typo".to_owned()], 0));
+    let nested = "local L = { { \"http\" }, { \"good\", \"http\" } }\nfact[L[2][1]] = 1\n";
+    assert_eq!(written(&[("p.luau", nested)]), (Vec::new(), Vec::new()));
+    assert_eq!(cited(&nested.replace("\"good\"", "\"typo\"")), (vec!["typo".to_owned()], 0));
+}
+
+#[test]
+fn an_index_without_a_sure_entry_announces_no_fault() {
+    for logic in [
+        "local L = { \"typo\" }\nfact[L[2]] = 1\n",
+        "local L = { a = \"typo\" }\nfact[L[\"b\"]] = 1\n",
+        "for _, p in ipairs({ { \"typo\", \"good\" }, { \"typo\" } }) do\n fact[p[2]] = 1\nend\n",
+        "local L = { \"typo\", [1] = \"good\" }\nfact[L[1]] = 1\n",
+        "for _, p in ipairs({ { \"http\", \"typo\" } }) do\n p[2] = n\n fact[p[2]] = 1\nend\n",
+    ] {
+        let (names, doubts) = cited(logic);
+        assert!(names.is_empty() && doubts > 0, "{logic}: {names:?} {doubts}");
+    }
+}
+
+#[test]
+fn an_index_that_is_not_written_reads_every_entry() {
+    let logic = "local L = { \"good\", \"typo\" }\nfact[L[i]] = 1\n";
+    assert_eq!(cited(logic), (vec!["typo".to_owned()], 0));
+}

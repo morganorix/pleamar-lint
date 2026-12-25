@@ -5,6 +5,7 @@ use crate::model::configuration::Ignored;
 use crate::model::error::Error;
 use crate::service::git::Repository;
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -33,11 +34,11 @@ pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Res
 
 /// The files under `root` that `skipped` does not accept; `unread` says whether the walk goes on
 /// past a folder or an entry that cannot be read.
-fn walked(
+fn walked<Stop>(
     root: &Path,
     skipped: impl Fn(&str) -> bool,
-    mut unread: impl FnMut(&Path, Error) -> Result<(), Error>,
-) -> Result<Vec<String>, Error> {
+    mut unread: impl FnMut(&Path, Error) -> Result<(), Stop>,
+) -> Result<Vec<String>, Stop> {
     let mut found = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -65,11 +66,11 @@ fn walked(
 }
 
 /// The value of `read`; when there is none, `path` is given to `unread`.
-fn readable<Value>(
+fn readable<Value, Stop>(
     read: std::io::Result<Value>,
     path: &Path,
-    unread: &mut impl FnMut(&Path, Error) -> Result<(), Error>,
-) -> Result<Option<Value>, Error> {
+    unread: &mut impl FnMut(&Path, Error) -> Result<(), Stop>,
+) -> Result<Option<Value>, Stop> {
     match read {
         Ok(value) => Ok(Some(value)),
         Err(error) => unread(path, read_error(path, &error)).map(|()| None),
@@ -82,12 +83,13 @@ fn ignored_by_git(root: &Path) -> BTreeSet<String> {
 }
 
 /// Every file of the project, those of `[project] ignore` too, and what cannot be read. Those of
-/// `read` are always among them: they are what is left when the list cannot be made.
+/// `read` are always among them: they are what is left when `root` cannot be read.
 #[must_use]
 pub fn listed_readable_files(root: &Path, read: &[String]) -> (Vec<String>, Vec<String>) {
     let by_git = ignored_by_git(root);
     let mut shut = Vec::new();
-    let walk = walked(
+    // Nothing stops this walk: what cannot be read is only named.
+    let walk: Result<_, Infallible> = walked(
         root,
         |path| by_git.contains(path),
         |path, _| {
@@ -96,10 +98,7 @@ pub fn listed_readable_files(root: &Path, read: &[String]) -> (Vec<String>, Vec<
             Ok(())
         },
     );
-    let mut files = walk.unwrap_or_else(|error| {
-        shut.push(error.to_string());
-        Vec::new()
-    });
+    let Ok(mut files) = walk;
     files.extend(read.iter().cloned());
     files.sort_unstable();
     files.dedup();
@@ -291,7 +290,7 @@ mod tests {
         let mut named = Vec::new();
         let mut unread = |path: &Path, _| {
             named.push(path.to_path_buf());
-            Ok(())
+            Ok::<_, Infallible>(())
         };
         let failing = Err::<(), _>(std::io::Error::other("broken"));
         assert!(matches!(readable(failing, Path::new("a/b"), &mut unread), Ok(None)));

@@ -428,3 +428,45 @@ fn a_noted_rule_that_is_there_or_belongs_to_the_program_is_never_said_gone() {
     }
     assert!(line_with(&found, "rule `old-rule`").contains("no longer in the configuration"), "{found}");
 }
+
+/// What is told when the only files that answer to `patterns` are ignored ones of a hidden folder.
+fn told_of_hidden_scripts(name: &str, patterns: &str, comment: &str) -> String {
+    let configuration =
+        format!("[project]\n{comment}ignore = [\".claude\"]\n[rules.shell-check]\nfiles = [{patterns}]\n");
+    let files = [("app.plm", PLAIN), (".claude/a.sh", "#!/bin/sh\n"), (".claude/b.sh", "#!/bin/sh\n")];
+    told(&Project::new(name, &configuration, &files).map())
+}
+
+#[test]
+fn a_pattern_answered_only_by_hidden_ignored_files_is_told_as_ignored() {
+    let found = told_of_hidden_scripts("hidden-named", "\".claude/*.sh\"", "");
+    let line = line_with(&found, "shell-check");
+    assert!(line.contains(&at(2)) && line.contains("`ignore` leaves out all 2 files"), "{found}");
+    assert!(!found.contains("matches no file"), "{found}");
+}
+
+#[test]
+fn a_starting_pattern_beside_another_one_is_told_as_ignored() {
+    let found = told_of_hidden_scripts("hidden-beside", "\"**/*.sh\", \"bin/*\"", "");
+    let line = line_with(&found, "shell-check");
+    assert!(line.contains(&at(2)) && line.contains("`ignore` leaves out all 2 files"), "{found}");
+    assert!(!found.contains("matches no file"), "{found}");
+}
+
+#[test]
+fn a_comment_keeps_the_remark_about_hidden_ignored_files() {
+    let found = told_of_hidden_scripts("hidden-kept", "\".claude/*.sh\"", "# tools\n");
+    assert!(!found.contains("shell-check") && found.contains("1 kept on purpose"), "{found}");
+}
+
+#[test]
+fn starting_patterns_answered_only_by_hidden_ignored_files_are_only_noted() {
+    let found = told_of_hidden_scripts("hidden-starting", "\"**/*.sh\"", "");
+    assert!(found.contains("the project has no .sh file") && !found.contains("Fix:"), "{found}");
+}
+
+#[test]
+fn a_pattern_that_nothing_answers_is_told_even_with_ignored_files() {
+    let found = told_of_hidden_scripts("hidden-nothing", "\".claude/*.py\"", "");
+    assert!(line_with(&found, "shell-check").contains("matches no file"), "{found}");
+}

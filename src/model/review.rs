@@ -153,13 +153,10 @@ pub fn review(mut review: Review, facts: &Facts<'_>) -> Review {
     }
     review.notes.extend(ignored_by_aside(written, &review));
     // An ignored file of a hidden folder belongs to a tool, unless an analysed scene reaches it.
-    let due: Vec<&String> = facts
-        .all_files
-        .iter()
-        .filter(|path| !is_hidden(path) || facts.files.contains(path) || review.analysed.contains(path))
-        .collect();
+    let judged: BTreeSet<&String> = facts.files.iter().chain(&review.analysed).collect();
+    let due: Vec<&String> = facts.all_files.iter().filter(|path| !is_hidden(path) || judged.contains(path)).collect();
     for rule in &written.rules {
-        remarks.extend(hidden(rule, written, facts.files, &due, &mut review.notes));
+        remarks.extend(hidden(rule, written, facts, &due, &mut review.notes));
         remarks.extend(frozen(rule, facts));
     }
     remarks.extend(noted(written, facts.baseline));
@@ -230,12 +227,17 @@ fn unknown_extensions(patterns: &[String], all_files: &[&String]) -> Vec<String>
         .collect()
 }
 
-/// What keeps a rule from judging.
+/// The files of `paths` that one of `patterns` matches.
+fn matched<'path>(paths: &[&'path String], patterns: &[Pattern]) -> Vec<&'path String> {
+    paths.iter().copied().filter(|path| patterns.iter().any(|one| one.matches(path))).collect()
+}
+
+/// What keeps a rule from judging; `due` is every file but those of a tool.
 fn hidden(
     rule: &WrittenRule,
     written: &Written,
-    files: &[String],
-    all_files: &[&String],
+    facts: &Facts<'_>,
+    due: &[&String],
     notes: &mut Vec<String>,
 ) -> Option<Remark> {
     let name = &rule.name;
@@ -254,7 +256,9 @@ fn hidden(
     let (wanted, left) = (matching(patterns), matching(&rule.exclude.1));
     let is_wanted = |path: &String| wanted.iter().any(|one| one.matches(path));
     let is_left = |path: &String| left.iter().any(|one| one.matches(path));
-    let targeted: Vec<&String> = all_files.iter().copied().filter(|path| is_wanted(path)).collect();
+    let mut listed = due;
+    let mut targeted = matched(listed, &wanted);
+    let every: Vec<&String>;
     if targeted.is_empty() {
         // A pattern for a kind of file that a starting project names and this one has not is no mistake.
         let starting: Option<Vec<&str>> =
@@ -264,10 +268,17 @@ fn hidden(
             notes.push(format!("rule `{name}` has nothing to read: the project has no {ends} file"));
             return None;
         }
-        let seen = format!("`files` of rule `{name}` matches no file of the project");
-        return told(*line, seen, "the rule judges nothing and the run says `ok`", "correct the patterns of `files`");
+        // Any other pattern may be answered by the ignored files of a tool: they are then what it names.
+        every = facts.all_files.iter().collect();
+        listed = &every;
+        targeted = matched(listed, &wanted);
+        if targeted.is_empty() {
+            let seen = format!("`files` of rule `{name}` matches no file of the project");
+            let fix = "correct the patterns of `files`";
+            return told(*line, seen, "the rule judges nothing and the run says `ok`", fix);
+        }
     }
-    let read: Vec<&String> = files.iter().filter(|path| is_wanted(path)).collect();
+    let read: Vec<&String> = facts.files.iter().filter(|path| is_wanted(path)).collect();
     let excluded = read.iter().filter(|path| is_left(path)).count();
     let due = targeted.iter().filter(|path| !is_left(path)).count();
     if due > 0 && excluded == read.len() {
@@ -280,7 +291,7 @@ fn hidden(
         // No answer of the map depends on it: a comment may keep it.
         return Some(remark(rule, Gravity::Hides, line, told));
     }
-    let unknown = unknown_extensions(patterns, all_files);
+    let unknown = unknown_extensions(patterns, listed);
     if !unknown.is_empty() {
         let seen = format!("`files` of rule `{name}` names {}, and the project has no such file", unknown.join(", "));
         return told(*line, seen, "what was meant to be read is not", "correct the patterns of `files`");

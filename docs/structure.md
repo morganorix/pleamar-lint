@@ -374,12 +374,14 @@ Each remark gives `config.toml:line`, what is seen, why it counts and a correcti
 
 - **Distorts**: ignored files that a main scene reaches.
 - **Hides**: `ignore` leaving out every file that a rule reads (the line is that of `ignore`; an ignored file of a
-  folder whose name starts with a dot is one of them only when an analysed scene reaches it); a rule turned off; a rule whose `files` matches no file of the project; a pattern ending with `*.<extension>` whose
-  extension no file of the project has and that the configuration of `--init` does not write; a rule whose `exclude`
-  takes all its files away, or 9 in 10 or more of 10 files or more (both numbers are told); the number of faults noted
-  in the baseline, by rule (a rule that is no longer in the configuration has no line). A rule whose patterns are
-  `**/*.<extension>`, with the extensions of `--init` only, and whose kind of file the project does not have at all is
-  only noted, without any correction.
+  folder whose name starts with a dot is one of them only when an analysed scene reaches it, or when nothing else
+  answers to patterns that are not all `**/*.<extension>` with the extensions of `--init`); a rule turned off; a rule
+  whose `files` matches no file of the project; a pattern ending with `*.<extension>` whose extension no file of the
+  project has and that the configuration of `--init` does not write; a rule whose `exclude` takes all its files away, or
+  9 in 10 or more of 10 files or more (both numbers are told); the number of faults noted in the baseline, by rule (a
+  rule that is no longer in the configuration has no line). A rule whose patterns are `**/*.<extension>`, with the
+  extensions of `--init` only, and whose kind of file the project does not have at all is only noted, without any
+  correction.
 - **Freezes**: a limit (`max_lines`, `max_depth`, `minimum_files`, `minimum_lines`, `minimum_tokens`) beyond twice
   the default of its rule; a value of `allowed` of `literal-outside-let` that the values find repeated (said as a
   doubt); an option or a message that names a `.plm` or `.luau` file the project does not have (the end of a pattern,

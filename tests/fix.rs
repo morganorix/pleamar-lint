@@ -2,9 +2,12 @@
 //! `luau-lsp` and `pleamar` are small scripts; `luau-compile` is the real one, as for `--same-logic`.
 
 mod common;
+#[path = "common/executable.rs"]
+mod executable;
 #[path = "common/repository.rs"]
 mod repository;
 
+use executable::write_executable;
 use repository::Project;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -24,8 +27,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> Project {
 }
 
 fn script(project: &Project, path: &str, content: &str) {
-    project.write(path, content);
-    fs::set_permissions(project.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&project.0.join(path), content);
 }
 
 /// A project whose `luau-types` reports, like `luau-lsp`, the lines that hold two statements.
@@ -34,13 +36,11 @@ fn split_project(name: &str, source: &str) -> (Project, PathBuf) {
     let project =
         Project::new(&format!("fix-{name}"), &[(CONFIGURATION, rules), ("src/a.luau", source), ("menu.plm", "x\n")]);
     let tools = PathBuf::from(format!("{}.tools", project.0.display()));
-    fs::create_dir_all(&tools).unwrap();
     let lsp = "#!/bin/sh\nfor argument; do last=$argument; done\n\
                grep -nE 'local .* local |\\) [a-z]+\\(|end [a-z]+ =|1 [a-z]+ =' \"$last\" | cut -d: -f1 | while read -r number; do\n\
                echo \"$last($number,1): SameLineStatement: A new statement is on the same line\"; done\nexit 0\n";
     for (tool, content) in [("luau-lsp", lsp), ("pleamar", "#!/bin/sh\ncat \"$2\"\n")] {
-        fs::write(tools.join(tool), content).unwrap();
-        fs::set_permissions(tools.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&tools.join(tool), content);
     }
     // This folder replaces `vendor/<platform>/`: without the link, only a `luau-compile` of `PATH` would be found.
     let platform = format!("vendor/{}-{}", std::env::consts::OS, std::env::consts::ARCH);

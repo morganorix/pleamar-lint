@@ -1,7 +1,7 @@
 //! The targeted scope, the cache and the retry of failures, on small git repositories built here.
 
-#[path = "common/program.rs"]
-mod program;
+#[path = "common/program_copy.rs"]
+mod program_copy;
 
 use std::fs;
 use std::path::PathBuf;
@@ -190,7 +190,7 @@ fn another_binary_or_configuration_ignores_the_cache_and_says_so() {
     project.write("src/Other.plm", "box { w: 0 }\n\n");
     project.run(&[]);
     let copy = project.0.join(".git/other-binary");
-    program::copy_program(&copy, "x");
+    program_copy::copy_program(&copy, "x");
     let other = shown(&project.run_binary(&copy.display().to_string(), &[], &[]));
     assert!(other.contains("scope: all (binary changed since the last run, cache ignored)"), "{other}");
     let external = project.0.join(".git/external.toml");

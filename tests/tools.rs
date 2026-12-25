@@ -3,10 +3,13 @@
 //! The tests that need the real tools are ignored: `cargo test --test tools -- --ignored`.
 
 mod common;
-#[path = "common/program.rs"]
+#[path = "common/executable.rs"]
+mod executable;
+#[path = "common/program_copy.rs"]
 mod program_copy;
 
 use common::text;
+use executable::write_executable;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -95,8 +98,7 @@ impl Project {
     }
 
     fn script(&self, path: &str, text: &str) {
-        self.write(path, text);
-        fs::set_permissions(self.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&self.0.join(path), text);
     }
 
     /// `(exit code, standard output and error output)`.

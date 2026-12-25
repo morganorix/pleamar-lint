@@ -2,12 +2,14 @@
 //! on aarch64 and the editor configurations of `docs/editors.md`.
 
 mod common;
+#[path = "common/executable.rs"]
+mod executable;
 
 use common::text;
+use executable::write_executable;
 use pleamar_lint::core::fingerprint::fingerprint;
 use regex::Regex;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -134,9 +136,7 @@ fn the_changelog_has_the_section_of_the_version() {
 
 /// A program of the test in `folder`, that runs `body`.
 fn program(folder: &Path, name: &str, body: &str) {
-    let path = folder.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&folder.join(name), &format!("#!/bin/sh\n{body}\n"));
 }
 
 /// Puts in `mirror` an archive holding `inside`, at `release`; its SHA-256.

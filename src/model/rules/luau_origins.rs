@@ -358,22 +358,26 @@ impl<'text> Project<'_, 'text> {
 
     /// The entries of `tables` that `list[…]` may read, the `]` being at `close`: all of them unless
     /// the index is written, as a number or a text. Nothing when one table has no sure entry there,
-    /// or when a cell of a table that `list` names is changed.
+    /// when a cell of a table that `list` names is changed, or when that table is sorted and the index
+    /// is a rank.
     fn indexed(&self, tables: &[Table], list: Place, close: usize) -> Option<Vec<Entry<'text>>> {
         let code = self.code(list.file)?;
         let all = || Some(tables.iter().flat_map(|&table| self.entries(table)).copied().collect());
-        // `list.to` is the `[`.
-        if close != list.to + 2 {
+        let opening = list.to;
+        if close != opening + 2 {
             return all();
         }
-        let index = code.text(list.to + 1);
+        let index = code.text(opening + 1);
         let (rank, key) = (index.parse::<usize>().ok(), content(index));
         if rank.is_none() && key.is_none() {
             return all();
         }
-        let names = (list.from..list.to).map(|word| code.text(word)).filter(|word| is_name(word));
-        let names = names.collect::<BTreeSet<_>>();
-        if (0..code.count()).any(|word| names.contains(code.text(word)) && code.is_changed(word)) {
+        let mut names = (list.from..list.to).filter(|&word| is_name(code.text(word)));
+        let is_doubtful = |name| {
+            code.is_any_changed(name, LuauCode::is_changed)
+                || rank.is_some() && code.is_any_changed(name, LuauCode::is_sorted)
+        };
+        if names.any(is_doubtful) {
             return None;
         }
         let entry = |&table: &Table| {
@@ -397,8 +401,7 @@ impl<'text> Project<'_, 'text> {
         let code = self.code(file)?;
         let origin = self.blocks(file)?.origin(code, from)?;
         if let Origin::Value(start) = origin {
-            let is_same = |index| !code.is_field(index) && code.text(index) == code.text(from);
-            if (0..code.count()).any(|index| is_same(index) && code.is_changed(index)) {
+            if code.is_any_changed(from, LuauCode::is_changed) {
                 return None;
             }
             return self.tables_of(self.expression(file, start)?, trail);

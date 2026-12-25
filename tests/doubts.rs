@@ -912,3 +912,35 @@ fn an_index_that_is_not_written_reads_every_entry() {
     let logic = "local L = { \"good\", \"typo\" }\nfact[L[i]] = 1\n";
     assert_eq!(cited(logic), (vec!["typo".to_owned()], 0));
 }
+
+#[test]
+fn a_changed_or_sorted_table_is_not_read_by_rank() {
+    for change in
+        ["table.sort(L)", "table.sort(L, order)", "rawset(L, 1, n)", "table.insert(L, 1, n)", "table.remove(L, 1)"]
+    {
+        let logic = format!("local L = {{ \"typo\", \"good\" }}\n{change}\nfact[L[1]] = 1\n");
+        let (names, doubts) = cited(&logic);
+        assert!(names.is_empty() && doubts > 0, "{logic}: {names:?} {doubts}");
+    }
+    let logic = "local M = {}\nM.L = { \"typo\", \"good\" }\ntable.sort(M.L)\nfact[M.L[1]] = 1\n";
+    let (names, doubts) = cited(logic);
+    assert!(names.is_empty() && doubts > 0, "{logic}: {names:?} {doubts}");
+}
+
+#[test]
+fn a_sorted_table_keeps_its_entries_and_its_keys() {
+    let every = "local L = { \"typo\", \"good\" }\ntable.sort(L)\nfor _, name in ipairs(L) do\n fact[name] = 1\nend\n";
+    assert_eq!(cited(every), (vec!["typo".to_owned()], 0));
+    let unknown = "local L = { \"typo\", \"good\" }\ntable.sort(L)\nfact[L[i]] = 1\n";
+    assert_eq!(cited(unknown), (vec!["typo".to_owned()], 0));
+    let key = "local L = { [\"cle\"] = \"typo\" }\ntable.sort(L)\nfact[L[\"cle\"]] = 1\n";
+    assert_eq!(cited(key), (vec!["typo".to_owned()], 0));
+}
+
+#[test]
+fn a_field_of_the_same_name_is_not_the_table() {
+    for change in ["other.L[1] = n", "table.insert(other.L, n)", "table.sort(other.L)", "rawset(other.L, 1, n)"] {
+        let logic = format!("local L = {{ \"typo\" }}\n{change}\nfact[L[1]] = 1\n");
+        assert_eq!(cited(&logic), (vec!["typo".to_owned()], 0), "{logic}");
+    }
+}

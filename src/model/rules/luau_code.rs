@@ -221,16 +221,31 @@ impl<'text> LuauCode<'text> {
         self.words.len()
     }
 
-    /// Whether the table whose name, or last field, is at `index` is changed there: `name[…] = …` or
-    /// `table.insert(name, …)`.
+    /// Whether the table whose name, or last field, is at `index` is changed there: `name[…] = …`,
+    /// `table.insert(name, …)` or `rawset(name, …)`.
     pub(super) fn is_changed(&self, index: usize) -> bool {
         let is_filled = self.text(index + 1) == "["
             && self.target_end(index).is_some_and(|end| ASSIGNING.contains(&self.text(end)));
+        is_filled || self.is_argument_of(index, &["insert", "remove", "clear", "move", "rawset"])
+    }
+
+    /// Whether the table at `index` is put in another order there: `table.sort(name)`.
+    pub(super) fn is_sorted(&self, index: usize) -> bool {
+        self.is_argument_of(index, &["sort"])
+    }
+
+    /// Whether the table at `index` is the first argument of one of `functions`.
+    fn is_argument_of(&self, index: usize, functions: &[&str]) -> bool {
         let given = self.target_start(index + 1).and_then(|start| start.checked_sub(2));
-        let is_given = given.is_some_and(|function| {
-            self.text(function + 1) == "(" && matches!(self.text(function), "insert" | "remove" | "clear" | "move")
-        });
-        is_filled || is_given && self.text(index + 1) != "."
+        self.text(index + 1) != "."
+            && given.is_some_and(|function| self.text(function + 1) == "(" && functions.contains(&self.text(function)))
+    }
+
+    /// Whether `change` holds somewhere in the file for the name at `name`. A field is only the same
+    /// name as a field: `other.list` is not the table `list`.
+    pub(super) fn is_any_changed(&self, name: usize, change: impl Fn(&Self, usize) -> bool) -> bool {
+        let is_same = |index| self.text(index) == self.text(name) && self.is_field(index) == self.is_field(name);
+        (0..self.count()).any(|index| is_same(index) && change(self, index))
     }
 
     /// The name given at `index`: a text, or a constant of the file.

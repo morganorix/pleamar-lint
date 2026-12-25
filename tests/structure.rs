@@ -616,7 +616,7 @@ fn triples(head: &str) -> String {
 fn an_original_is_called_from_its_own_file() {
     let atoms = ATOMS.replace(
         "library Atoms {\n",
-        "library Atoms {\n  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n",
+        "library Atoms {\n  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n",
     );
     let scene = format!("{}  Pair()\n}}\n", triples("import \"atoms.plm\"\nscene App {\n  surface { size: 1, 1 }\n"));
     let other = format!("{}}}\n", triples("import \"atoms.plm\"\nscene Other {\n  surface { size: 1, 1 }\n"));
@@ -636,7 +636,7 @@ fn an_original_is_called_from_its_own_file() {
 
 #[test]
 fn an_original_that_would_close_a_circle_is_said_and_not_proposed() {
-    let kit = "import \"atoms.plm\"\nimport \"places.plm\"\nlibrary Kit {\n  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n}\n";
+    let kit = "import \"atoms.plm\"\nimport \"places.plm\"\nlibrary Kit {\n  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n}\n";
     let mut places = String::from("import \"atoms.plm\"\nlibrary Places {\n");
     for number in 0..3 {
         writeln!(
@@ -965,8 +965,13 @@ fn an_animation_that_reads_a_state_is_not_compared_further() {
         "{map}"
     );
 
-    let map = boxes("state-drawings", |_| "; show: there".to_owned()).map();
-    assert!(!map.contains("not compared further"), "{map}");
+    let drawn = boxes("state-drawings", |_| "; show: there".to_owned());
+    let scene = fs::read_to_string(drawn.0.join("app.plm")).unwrap();
+    fs::write(drawn.0.join("app.plm"), scene.replace("scene App {\n", "scene App {\n  fact there = 0\n")).unwrap();
+    let map = drawn.map();
+    let step = from(&map, "step 5: ");
+    assert!(step.contains("the state `there`"), "{map}");
+    assert!(!step.contains("not compared further"), "{map}");
 }
 
 #[test]
@@ -996,7 +1001,7 @@ fn finishing_tells_five_entries_and_how_many_more() {
 fn original_project(name: &str, written: bool) -> Project {
     let atoms = ATOMS.replace(
         "library Atoms {\n",
-        "library Atoms {\n  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n  component Dot() { box { size: 1, 1 } }\n  component Bar() { box { size: 2, 1 } }\n",
+        "library Atoms {\n  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n  component Dot() { box { size: 1, 1 } }\n  component Bar() { box { size: 2, 1 } }\n",
     );
     let mut scene = triples("import \"atoms.plm\"\nscene App {\n  surface { size: 1, 1 }\n");
     if written {
@@ -1023,7 +1028,7 @@ fn mixed_gestures_say_which_entries_each_list_is_for() {
 
 #[test]
 fn a_stage_with_nothing_to_propose_gives_way_to_the_next() {
-    let kit = "import \"atoms.plm\"\nimport \"places.plm\"\nlibrary Kit {\n  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n}\n";
+    let kit = "import \"atoms.plm\"\nimport \"places.plm\"\nlibrary Kit {\n  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n  component Holder() {\n    Pair()\n  }\n}\n";
     let mut places = String::from("import \"atoms.plm\"\nlibrary Places {\n");
     for number in 0..3 {
         writeln!(
@@ -1164,4 +1169,98 @@ fn the_page_step_says_how_a_surnamed_import_is_read_in_the_part() {
     let scene = format!("import \"atoms.plm\"\n{}", pages(1001, SECOND_PAGE));
     let map = Project::new("page-no-surname", &[("app.plm", &scene), ("atoms.plm", ATOMS)]).map();
     assert!(!from(&map, "step 4: ").contains(said), "{map}");
+}
+
+/// `ATOMS` with `Pair` declared as `pair`, and a second caller so that it is shared.
+fn paired(name: &str, pair: &str, scene: &str) -> Project {
+    let atoms = ATOMS
+        .replace("library Atoms {\n", &format!("library Atoms {{\n{pair}  component Holder() {{\n    Pair()\n  }}\n"));
+    let scene = scene.replacen("  surface { size: 100, 100 }\n", "  surface { size: 100, 100 }\n  Pair()\n", 1);
+    Project::new(name, &[("app.plm", &scene), ("atoms.plm", &atoms)])
+}
+
+/// The step 3 of `paired` with the rows of `ATOMS`.
+fn paired_step(name: &str, pair: &str) -> String {
+    let map = paired(name, pair, &rows(3, "")).map();
+    from(&map, "step 3: ").to_owned()
+}
+
+#[test]
+fn a_component_that_writes_more_than_the_sequence_is_not_its_original() {
+    for (name, more) in [
+        ("more-shape", "    box { size: 1, 1 }\n"),
+        ("more-call", "    group { Glyph(1) }\n"),
+        ("more-rule", "    prop seen = 0\n"),
+    ] {
+        let pair = format!("  component Pair(n: number = 0) {{\n    Glyph(n)\n    Caption(7)\n{more}  }}\n");
+        let step = paired_step(name, &pair);
+        assert!(step.contains("Glyph + Caption: 4 places"), "{name}: {step}");
+        assert!(!step.contains("call `Pair`"), "{name}: {step}");
+        assert!(step.contains("write the component in the destination"), "{name}: {step}");
+    }
+    let filled = "  component Pair(n: number = 0) {\n    row {\n      fill: #111\n      Glyph(n)\n      Caption(7)\n    }\n  }\n";
+    let step = paired_step("more-fill", filled);
+    assert!(!step.contains("call `Pair`"), "{step}");
+}
+
+#[test]
+fn a_component_that_writes_all_that_varies_hard_is_not_the_original() {
+    let step = paired_step("hard", "  component Pair() {\n    Glyph(0)\n    Caption(7)\n  }\n");
+    assert!(step.contains("Glyph + Caption: 4 places"), "{step}");
+    assert!(!step.contains("call `Pair`"), "{step}");
+}
+
+#[test]
+fn an_original_with_a_part_of_the_parameters_names_what_it_lacks() {
+    let pair = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n";
+    let mut scene = rows(3, "");
+    for number in 0..3 {
+        scene = scene.replacen(
+            &format!("Glyph({number})\n    Caption(7)"),
+            &format!("Glyph({number})\n    Caption({number})"),
+            1,
+        );
+    }
+    let map = paired("lacks", pair, &scene).map();
+    let step = from(&map, "step 3: ");
+    assert!(step.contains("call `Pair`"), "{map}");
+    assert!(step.contains("note: `Pair` lacks a parameter for: Caption argument 1"), "{map}");
+}
+
+#[test]
+fn an_original_that_is_parameterized_is_called() {
+    let exact = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n";
+    let wrapped = "  component Pair(n: number = 0) {\n    size: 10, 10\n    let twice = n * 2\n    row {\n      gap: 2\n      Glyph(twice)\n      Caption(7)\n    }\n  }\n";
+    for (name, pair) in [("exact", exact), ("wrapped", wrapped)] {
+        let step = paired_step(name, pair);
+        assert!(step.contains("call `Pair`"), "{name}: {step}");
+        assert!(step.contains("Glyph + Caption: 3 places"), "{name}: {step}");
+        assert!(!step.contains("lacks a parameter"), "{name}: {step}");
+    }
+}
+
+#[test]
+fn a_cut_library_does_not_read_the_surnames_of_the_scene() {
+    let said = "a component imported `as name` is called";
+    let library = pages(1002, SECOND_PAGE)
+        .replace("scene App {\n  surface { size: 100, 100 }\n", "library Big {\n component Long() {\n")
+        + "}\n";
+    let scene =
+        "import \"atoms.plm\" as k\nimport \"big.plm\"\nscene App {\n  surface { size: 100, 100 }\n  Long()\n}\n";
+    let files = [("app.plm", scene), ("big.plm", &library), ("atoms.plm", ATOMS)];
+    let map = Project::new("cut-library", &files).map();
+    let step = from(&map, "step 4: ");
+    assert!(step.contains("in big.plm, where the block was"), "{map}");
+    assert!(!step.contains(said), "{map}");
+}
+
+#[test]
+fn a_long_file_with_nothing_to_cut_leaves_the_next_one() {
+    // Two pages that open and close on the same lines: each holds the other, neither can be cut.
+    let nested = "    page one \"One\" { box { size: 1, 1 } page two \"Two\" { box { size: 2, 2 } } }\n";
+    let first = pages(1100, "").replace("    page one \"One\" {\n      box { size: 1, 1 }\n    }\n", nested);
+    let first = first.replacen("scene App {\n", "scene App {\n  include \"long.plm\"\n", 1);
+    let second = pages(1002, SECOND_PAGE).replace("scene App {\n  surface { size: 100, 100 }\n", "part Long {\n");
+    let map = Project::new("next-long", &[("app.plm", &first), ("long.plm", &second)]).map();
+    assert!(from(&map, "step 4: ").contains("in long.plm, where the block was"), "{map}");
 }

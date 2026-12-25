@@ -274,18 +274,24 @@ components are settled, gives its step. Tests, examples and prototypes do not co
 generated files, follow the rules of the first two stages.
 
 - **Assembled pieces (step 3).** The same sequence of calls to two different components or more, next to each other in
-  one block, in the same order, at three places or more. Arguments are not compared: they are the future parameters,
-  and those that vary are told. Components of the engine count like the others. A sequence inside a longer one at the
-  same places is told once. `absent`: no shared component calls others; `bypassed`: some do. When a component already
-  writes the sequence, the places call it: the destination and the imports are those of its file, and a sequence whose
-  original cannot be imported (a circle, or a file that no step changes) is told as left and not proposed. For a new
-  library, each `import` line to write in it is given; the engine's components need none.
+  one block, in the same order, at three places or more. Arguments are not compared: they are the future parameters, and
+  those that vary are told. Components of the engine count like the others. A sequence inside a longer one at the same
+  places is told once. `absent`: no shared component calls others; `bypassed`: some do. A component is the original of a
+  sequence, which the places then call, only when its body writes that sequence and nothing else that is seen or acts
+  (no other call, shape, zone or rule; `let`, `size` and a `row`, `column` or `group` around do not count), and when one
+  argument at least of those that vary from place to place already depends there on one of its parameters. Those it
+  writes hard are named: ``note: `X` lacks a parameter for: …``. In any other case, and in doubt, there is no original:
+  where that component writes the sequence counts as a place, as when several write it. With an original, the
+  destination and the imports are those of its file, and a sequence whose original cannot be imported (a circle, or a
+  file that no step changes) is told as left and not proposed. For a new library, each `import` line to write in it is
+  given; the engine's components need none.
 - **Pages and scenes (step 4).** A file that writes several pages in place (a `page` block of `pages`, or a `surface`
   or `popup` block that draws something itself) **and** has more than 1000 lines of code (neither blank nor only a
   comment). A `surface` or `popup` whose drawing comes from its `page` blocks alone is not counted. The threshold was fixed before any trial, as the default of Pylint for a module (`max-module-lines`).
   `absent`: the scene has no `part` and mounts no piece; `bypassed`: it has some. Blocks shown by different values of
-  one name (`show: tab == 1`) may be pages too: that is told as a doubt and not counted. The step proposes one cut at
-  a time, into a `part` and an `include`, never of a block that holds other counted pages. It gives the exact
+  one name (`show: tab == 1`) may be pages too: that is told as a doubt and not counted. The step proposes one cut at a
+  time, into a `part` and an `include`, never of a block that holds other counted pages: the long files are looked at in
+  order, up to the first that has a block to cut. It gives the exact
   `include` line to write; the new part needs no `import`.
 - **Finishing (step 5).** The copied animations and the repeated drawings, as
   [Drawings and animations](#drawings-and-animations) finds them: nothing more is counted.
@@ -298,12 +304,14 @@ for each scene, then `and N more`.
 The destinations of steps 3 and 5 are never in the folders of a test, an example, a prototype, a generated file or
 another group of scenes, and so are the `widgets` and `pages` folders they reuse.
 
-A stage that is `to check` stops the later ones: the text then names the first one, in the order of the steps
-(`nothing to propose until …`, `values` for the values, `generic components` for the drawings) and says what to check
-first. Pages with no block that can be cut alone give way to finishing. A stage whose entries are all `left as it is` gives way to
-the next one, which keeps those lines. An animation is compared by the state it reads only: with none, what varies is
-`not compared: read the places`, and with one, the state is followed by `not compared further: read the places`. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or
-pages have their line; the others are counted (`N other scenes: no piece to assemble, no page to move`); tests, examples and prototypes are counted apart (`not told, see the JSON`).
+A stage that is `to check` stops the later ones: the text then names the first one, in the order of the steps (`nothing
+to propose until …`, `values` for the values, `generic components` for the drawings) and says what to check first.
+Finishing takes over from pages only when no long file has a block that can be cut alone. A stage whose entries are all
+`left as it is` gives way to the next one, which keeps those lines. An animation is compared by the state it reads only:
+with none, what varies is `not compared: read the places`, and with one, the state is followed by `not compared further:
+read the places`. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or pages
+have their line; the others are counted (`N other scenes: no piece to assemble, no page to move`); tests, examples and
+prototypes are counted apart (`not told, see the JSON`).
 
 ## JSON
 

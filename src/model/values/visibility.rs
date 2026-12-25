@@ -17,7 +17,7 @@ impl Files<'_> {
     }
 
     /// Whether `path` is the scene or one of its parts: a library and a mounted file are not.
-    fn is_part_of_a_scene(&self, path: &str) -> bool {
+    pub(in crate::model) fn is_part_of_a_scene(&self, path: &str) -> bool {
         !self.mounted.contains(path) && self.by_path.get(path).is_some_and(|file| !file.is_library)
     }
 

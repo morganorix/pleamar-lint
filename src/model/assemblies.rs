@@ -14,7 +14,26 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Argument {
     label: String,
     text: String,
+    /// The names it reads.
+    names: Vec<String>,
 }
+
+/// What a generic or shared component writes, to tell whether it is the original of a sequence.
+#[derive(Debug, Default)]
+struct Body {
+    /// Its parameters, and the `let` of its body that read one.
+    parameters: BTreeSet<String>,
+    /// How many calls it writes, at any depth.
+    calls: usize,
+    /// It writes something else that is seen or acts: a shape, a zone, a rule…
+    has_more: bool,
+}
+
+/// The blocks that only arrange what they hold.
+const ARRANGING_BLOCKS: [&str; 3] = ["row", "column", "group"];
+
+/// The properties that only arrange, in such a block or in the body of a component.
+const ARRANGING_PROPERTIES: [&str; 4] = ["size", "gap", "align", "padding"];
 
 /// A call in a block.
 #[derive(Debug, Clone)]
@@ -24,6 +43,11 @@ struct Item {
     name: String,
     spot: Spot,
     arguments: Vec<Argument>,
+}
+
+fn names_of(value: &[Token]) -> Vec<String> {
+    let names = value.iter().filter_map(|token| name_of(Some(token)));
+    names.map(|name| name.split('.').next().unwrap_or(name).to_owned()).collect()
 }
 
 /// Calls that follow one another in one block.
@@ -50,6 +74,8 @@ pub struct Sequence {
     pub original: Option<String>,
     /// The file of that original.
     pub original_in: Option<String>,
+    /// What varies and that the original has no parameter for.
+    pub lacks: Vec<String>,
     /// The files of the components called, for those that are of the project, each with the
     /// surname that the calls give it (`menu.Row`).
     pub from: Vec<(String, Option<String>)>,
@@ -82,7 +108,7 @@ fn arguments_of(statement: &[Token]) -> Vec<Argument> {
             (true, Some(name)) => (format!("`{name}:`"), argument.get(2..).unwrap_or_default()),
             _ => (format!("argument {}", at + 1), argument),
         };
-        found.push(Argument { label, text: written_of(value) });
+        found.push(Argument { label, text: written_of(value), names: names_of(value) });
     }
     let after = if statement.get(1).is_some_and(|token| token.kind == Kind::Mark("(")) {
         statement.get(inside.len() + 3..).unwrap_or_default()
@@ -90,13 +116,51 @@ fn arguments_of(statement: &[Token]) -> Vec<Argument> {
         statement.get(1..).unwrap_or_default()
     };
     if !after.is_empty() {
-        found.push(Argument { label: "what follows".to_owned(), text: written_of(after) });
+        found.push(Argument { label: "what follows".to_owned(), text: written_of(after), names: names_of(after) });
     }
     found
 }
 
-/// The runs of calls of `source`.
-fn runs_of(source: &Source<'_>, map: &Construction, sites: &Sites<'_>, is_generated: bool) -> Vec<Run> {
+/// The parameters of the declaration `component Name(a: number, …)`.
+fn parameters_of(declaration: &[Token]) -> BTreeSet<String> {
+    let after = declaration.get(2..).unwrap_or_default();
+    if after.first().is_none_or(|token| token.kind != Kind::Mark("(")) {
+        return BTreeSet::new();
+    }
+    let each = between_commas(bracketed(after)).into_iter();
+    each.filter_map(|one| name_of(one.first()).map(str::to_owned)).collect()
+}
+
+impl Body {
+    /// Reads one statement of the body that is not a component call.
+    fn read(&mut self, statement: &[Token], ends: Option<&str>) {
+        let Some(head) = name_of(statement.first()) else {
+            self.has_more |= !statement.is_empty();
+            return;
+        };
+        if head == "let" {
+            let reads_one =
+                names_of(statement.get(2..).unwrap_or_default()).iter().any(|name| self.parameters.contains(name));
+            if let Some(name) = name_of(statement.get(1)).filter(|_| reads_one) {
+                self.parameters.insert(name.to_owned());
+            }
+        } else if ARRANGING_BLOCKS.contains(&head) {
+            // Its name at most: what is written on the line of a block is not judged.
+            self.has_more |= ends != Some("{") || statement.len() > 2;
+        } else {
+            self.has_more |= !ARRANGING_PROPERTIES.contains(&head);
+        }
+    }
+}
+
+/// The runs of calls of `source`, and what its generic and shared components write.
+fn runs_of(
+    source: &Source<'_>,
+    map: &Construction,
+    sites: &Sites<'_>,
+    is_generated: bool,
+    bodies: &mut BTreeMap<usize, Body>,
+) -> Vec<Run> {
     let owner = |component: &str| {
         map.units.iter().position(|unit| {
             unit.path == source.path
@@ -114,18 +178,24 @@ fn runs_of(source: &Source<'_>, map: &Construction, sites: &Sites<'_>, is_genera
         items.clear();
     };
     for (statement, ends) in statements(&tokens(source.text)) {
+        let mut is_call = false;
+        let around = blocks.last().and_then(|block| block.0);
         if let Some(head) = name_of(statement.first()) {
             let line = statement.first().map_or(0, |token| token.line);
             let site = sites.get(&(source.path, line, head));
             if let Some((carrier, items)) = blocks.last_mut() {
                 match site {
                     Some(unit) => {
+                        is_call = true;
                         let key = unit.map_or_else(|| head.to_owned(), |unit| format!("{unit}"));
                         let mut arguments = arguments_of(&statement);
                         if ends == Some("{") {
                             // What a call holds between braces is not compared: it is told as varying.
-                            arguments
-                                .push(Argument { label: "block between braces".to_owned(), text: line.to_string() });
+                            arguments.push(Argument {
+                                label: "block between braces".to_owned(),
+                                text: line.to_string(),
+                                names: Vec::new(),
+                            });
                         }
                         items.push(Item {
                             key,
@@ -138,12 +208,21 @@ fn runs_of(source: &Source<'_>, map: &Construction, sites: &Sites<'_>, is_genera
                 }
             }
         }
+        if let Some(body) = around.and_then(|unit| bodies.get_mut(&unit)) {
+            if is_call {
+                body.calls += 1;
+            } else {
+                body.read(&statement, ends);
+            }
+        }
         match ends {
             Some("{") => {
-                let around = blocks.last().and_then(|block| block.0);
                 let declared = (name_of(statement.first()) == Some("component"))
                     .then(|| name_of(statement.get(1)).and_then(owner))
                     .flatten();
+                if let Some(unit) = declared {
+                    bodies.entry(unit).or_default().parameters = parameters_of(&statement);
+                }
                 blocks.push((declared.or(around), Vec::new()));
             }
             Some("}") => {
@@ -218,8 +297,17 @@ fn is_inside(short: &(Vec<String>, Vec<Start>), long: &(Vec<String>, Vec<Start>)
         })
 }
 
+/// An argument that is written differently from one place to another.
+struct Varying {
+    /// The call of the sequence, and the label of the argument.
+    position: usize,
+    label: String,
+    /// As it is said.
+    told: String,
+}
+
 /// What varies and what does not among the places of a sequence.
-fn compared(places: &[Vec<&Item>]) -> (Vec<String>, Vec<String>) {
+fn compared(places: &[Vec<&Item>]) -> (Vec<Varying>, Vec<String>) {
     let (mut varies, mut fixed) = (Vec::new(), Vec::new());
     for position in 0..places.first().map_or(0, Vec::len) {
         let calls: Vec<&Item> = places.iter().filter_map(|place| place.get(position).copied()).collect();
@@ -237,17 +325,46 @@ fn compared(places: &[Vec<&Item>]) -> (Vec<String>, Vec<String>) {
                 if is_twice { format!("{name} (call {}) {label}", position + 1) } else { format!("{name} {label}") };
             match each.iter().next() {
                 Some(Some(one)) if each.len() == 1 => fixed.push(format!("{told} = {one}")),
-                _ => varies.push(told),
+                _ => varies.push(Varying { position, label: label.to_owned(), told }),
             }
         }
     }
     (varies, fixed)
 }
 
+/// The items of each place.
+fn places_of<'run>(runs: &'run [Run], starts: &[Start], length: usize) -> Vec<Vec<&'run Item>> {
+    starts
+        .iter()
+        .filter_map(|&(run, at)| runs.get(run)?.items.get(at..at + length))
+        .map(|items| items.iter().collect())
+        .collect()
+}
+
+/// What the component `unit` lacks a parameter for, when it is the original of the sequence that
+/// its run `own` writes: it writes those calls and nothing else, and one argument at least of what
+/// varies among `places` depends there on one of its parameters. Nothing when it is not.
+fn lacking(own: &Run, body: &Body, length: usize, places: &[Vec<&Item>]) -> Option<Vec<String>> {
+    if body.has_more || body.calls != length || own.items.len() != length {
+        return None;
+    }
+    let (varies, _) = compared(places);
+    let depends = |one: &Varying| {
+        let argument = own.items.get(one.position).into_iter().flat_map(|item| &item.arguments);
+        let mut argument = argument.filter(|argument| argument.label == one.label);
+        argument.any(|argument| argument.names.iter().any(|name| body.parameters.contains(name)))
+    };
+    let (given, lacks): (Vec<&Varying>, Vec<&Varying>) = varies.iter().partition(|one| depends(one));
+    (!given.is_empty()).then(|| lacks.into_iter().map(|one| one.told.clone()).collect())
+}
+
+/// A sequence to tell: its calls, where it starts, and its original with what that one lacks.
+type Kept = (Vec<String>, Vec<Start>, Option<(usize, Vec<String>)>);
+
 /// The sequences of the runs of a scene, and whether generated files hide one.
-fn sequences(runs: &[Run], map: &Construction) -> (Vec<Sequence>, bool) {
+fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -> (Vec<Sequence>, bool) {
     let mut is_hidden = false;
-    let mut kept: Vec<(Vec<String>, Vec<Start>, Option<usize>)> = Vec::new();
+    let mut kept: Vec<Kept> = Vec::new();
     for (keys, starts) in frequent(runs) {
         if keys.iter().collect::<BTreeSet<_>>().len() < 2 {
             continue;
@@ -255,13 +372,18 @@ fn sequences(runs: &[Run], map: &Construction) -> (Vec<Sequence>, bool) {
         let of = |start: &Start| runs.get(start.0);
         let edited: Vec<Start> =
             starts.iter().copied().filter(|one| of(one).is_some_and(|run| !run.is_generated)).collect();
-        // One shared component that writes the sequence is its original; several are copies.
+        // One shared component that writes the sequence may be its original; several are copies.
         let carriers: BTreeSet<usize> = edited.iter().filter_map(|one| of(one)?.carrier).collect();
-        let original = carriers.first().copied().filter(|_| carriers.len() == 1);
-        let counted: Vec<Start> = edited
-            .into_iter()
-            .filter(|one| original.is_none() || of(one).is_some_and(|run| run.carrier != original))
-            .collect();
+        let carrier = carriers.first().copied().filter(|_| carriers.len() == 1);
+        let original = carrier.and_then(|unit| {
+            let (inside, outside): (Vec<Start>, Vec<Start>) =
+                edited.iter().copied().partition(|one| of(one).is_some_and(|run| run.carrier == carrier));
+            let places = places_of(runs, &outside, keys.len());
+            let lacks = lacking(of(inside.first()?)?, bodies.get(&unit)?, keys.len(), &places)?;
+            Some((unit, lacks))
+        });
+        let is_its_own = |one: &Start| original.is_some() && of(one).is_some_and(|run| run.carrier == carrier);
+        let counted: Vec<Start> = edited.into_iter().filter(|one| !is_its_own(one)).collect();
         if counted.len() < COMMON {
             is_hidden |= starts.len() >= COMMON && starts.iter().any(|one| of(one).is_some_and(|run| run.is_generated));
             continue;
@@ -274,12 +396,9 @@ fn sequences(runs: &[Run], map: &Construction) -> (Vec<Sequence>, bool) {
         .zip(&plain)
         .filter(|(_, short)| !plain.iter().any(|long| is_inside(short, long)))
         .map(|((keys, starts, original), _)| {
-            let places: Vec<Vec<&Item>> = starts
-                .iter()
-                .filter_map(|&(run, at)| runs.get(run)?.items.get(at..at + keys.len()))
-                .map(|items| items.iter().collect())
-                .collect();
+            let places = places_of(runs, starts, keys.len());
             let (varies, fixed) = compared(&places);
+            let unit_of = |original: &Option<(usize, Vec<String>)>| map.units.get(original.as_ref()?.0);
             let from: BTreeSet<(String, Option<String>)> = keys
                 .iter()
                 .zip(places.first().into_iter().flatten())
@@ -295,10 +414,11 @@ fn sequences(runs: &[Run], map: &Construction) -> (Vec<Sequence>, bool) {
             Sequence {
                 calls: places.first().into_iter().flatten().map(|item| item.name.clone()).collect(),
                 places: spots,
-                varies,
+                varies: varies.into_iter().map(|one| one.told).collect(),
                 fixed,
-                original: original.and_then(|unit| map.units.get(unit)).map(|unit| unit.name.clone()),
-                original_in: original.and_then(|unit| map.units.get(unit)).map(|unit| unit.path.clone()),
+                original: unit_of(original).map(|unit| unit.name.clone()),
+                original_in: unit_of(original).map(|unit| unit.path.clone()),
+                lacks: original.as_ref().map(|one| one.1.clone()).unwrap_or_default(),
                 from: from.into_iter().collect(),
             }
         })
@@ -340,17 +460,18 @@ pub(in crate::model) fn assemblies(
         .filter(|call| !call.is_ambiguous)
         .map(|call| ((call.path.as_str(), call.line, call.name.as_str()), call.unit))
         .collect();
+    let mut bodies = BTreeMap::new();
     let runs: BTreeMap<&str, Vec<Run>> = sources
         .iter()
         .map(|source| {
             let is_generated = files.by_path.get(source.path).is_some_and(|file| file.is_generated);
-            (source.path, runs_of(source, map, &sites, is_generated))
+            (source.path, runs_of(source, map, &sites, is_generated, &mut bodies))
         })
         .collect();
     let scenes = map.scenes.iter().filter_map(|scene| {
         let unit = map.units.get(scene.scene)?;
         let here: Vec<Run> = scene.files.iter().filter_map(|path| runs.get(path.as_str())).flatten().cloned().collect();
-        let (sequences, is_hidden) = sequences(&here, map);
+        let (sequences, is_hidden) = sequences(&here, map, &bodies);
         let answer = Answer::of_scene(
             !sequences.is_empty(),
             has_composite(map, scene),

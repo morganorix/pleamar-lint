@@ -221,6 +221,9 @@ impl Placement<'_> {
             path.clone_into(&mut task.destination);
             task.importers = importers;
             task.notes.push(format!("`{name}` already writes it: call it"));
+            if !one.lacks.is_empty() {
+                task.notes.push(format!("`{name}` lacks a parameter for: {}", one.lacks.join("; ")));
+            }
         } else {
             let Some((destination, is_new, importers)) = self.shared_home(&one.places) else {
                 return Err(format!("{}: {NO_HOME}", task.title));
@@ -257,19 +260,21 @@ impl Placement<'_> {
         (found, left)
     }
 
-    /// One cut at a time: the biggest page of the longest file of the first scene, among those that
-    /// hold no other page.
+    /// One cut at a time: the biggest page, among those that hold no other page, of the first
+    /// long file that has one. The scenes, and the long files of each, are looked at in order.
     fn page_tasks(&self, stages: &Stages) -> Vec<SceneTasks> {
         let scenes = stages.pages.iter().filter(|scene| !scene.aside);
-        let mut found = scenes.filter(|scene| matches!(scene.answer, Answer::Absent | Answer::Bypassed));
-        let Some((scene, file)) = found.find_map(|scene| scene.files.first().map(|file| (scene, file))) else {
-            return Vec::new();
-        };
-        let holds_another = |block: &Block| {
-            file.pages.iter().any(|other| other != block && block.line <= other.line && other.end <= block.end)
-        };
-        let mut blocks: Vec<_> = file.pages.iter().filter(|block| !holds_another(block)).collect();
-        blocks.sort_by_key(|block| (std::cmp::Reverse(block.end.saturating_sub(block.line)), block.line));
+        let wanted = scenes.filter(|scene| matches!(scene.answer, Answer::Absent | Answer::Bypassed));
+        let found =
+            wanted.flat_map(|scene| scene.files.iter().map(move |file| (scene, file))).find_map(|(scene, file)| {
+                let holds_another = |block: &Block| {
+                    file.pages.iter().any(|other| other != block && block.line <= other.line && other.end <= block.end)
+                };
+                let mut blocks: Vec<_> = file.pages.iter().filter(|block| !holds_another(block)).collect();
+                blocks.sort_by_key(|block| (std::cmp::Reverse(block.end.saturating_sub(block.line)), block.line));
+                (!blocks.is_empty()).then_some((scene, file, blocks))
+            });
+        let Some((scene, file, blocks)) = found else { return Vec::new() };
         let Some(block) = blocks.first() else { return Vec::new() };
         let name = block.what.split_whitespace().nth(1).unwrap_or(&block.what);
         let folder = self.page_folder(&file.path);
@@ -279,10 +284,11 @@ impl Placement<'_> {
             format!("in {}, where the block was, write: include \"{}\"", file.path, relative(&file.path, &destination)),
             "the new file needs no `import`: a part reads what the scene and its other parts import".to_owned(),
         ];
-        // A part reads what the scene and its other parts import: the surname may be written there.
-        // A library or a mounted file of the scene keeps its imports to itself.
+        // The scene and its parts read what any of them imports, the surname too; a library and a
+        // mounted file read their own imports only (`Files::is_part_of_a_scene`).
+        let is_part = |path: &str| self.files.is_part_of_a_scene(path);
         let shared = self.files_of(&scene.path).iter().map(String::as_str);
-        let shared = shared.filter(|path| !self.is_library(path) && !self.map.mounted.contains(*path));
+        let shared = shared.filter(|path| is_part(&file.path) && is_part(path));
         let has_surname = std::iter::once(file.path.as_str())
             .chain(shared)
             .any(|path| self.files.by_path.get(path).is_some_and(|written| written.joins != written.imports));

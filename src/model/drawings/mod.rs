@@ -36,6 +36,13 @@ pub struct Candidate {
     pub line: usize,
 }
 
+/// Adds `value` unless it is there.
+pub(in crate::model) fn push_new(found: &mut Vec<String>, value: &str) {
+    if !found.iter().any(|one| one == value) {
+        found.push(value.to_owned());
+    }
+}
+
 /// What is written at one place of a drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
@@ -43,8 +50,8 @@ pub struct Site {
     pub block: usize,
     /// `at:` or `from:`, as written.
     pub position: Option<String>,
-    /// Each property of its shapes and zones, as written.
-    pub written: BTreeMap<String, String>,
+    /// Each property of its shapes and zones, as written: each writing once.
+    pub written: BTreeMap<String, Vec<String>>,
 }
 
 /// One drawing written at three places or more.
@@ -259,14 +266,9 @@ fn copies_of<'drawn>(
             })
             .collect();
         let spot = Spot { path: path.to_owned(), line: first.line };
-        let mut written: BTreeMap<String, String> = BTreeMap::new();
+        let mut written: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (name, value) in stack.elements.iter().flat_map(|element| &element.written) {
-            let said = written.entry(name.clone()).or_default();
-            if said.is_empty() {
-                said.clone_from(value);
-            } else if !said.split(" / ").any(|one| one == value) {
-                *said = format!("{said} / {value}");
-            }
+            push_new(written.entry(name.clone()).or_default(), value);
         }
         let position = (!position.is_empty()).then(|| position.to_owned());
         let there = Site { block, position, written };
@@ -372,9 +374,12 @@ fn said<'scene>(
     match word {
         Word::Written(written) => written.clone(),
         Word::Own => "_".to_owned(),
-        Word::Local(atoms, text) => match value_of(atoms, |name| lets.value(path, name, DEPTH)) {
+        Word::Local(atoms, text, name) => match value_of(atoms, |name| lets.value(path, name, DEPTH)) {
             Some(value) => shown(value),
-            None => held(lets, path, text, depth, room),
+            None => match depth.checked_sub(1) {
+                Some(below) => held(lets, path, text, below, room),
+                None => name.clone(),
+            },
         },
         Word::Name(name) if !state_read(lets.scene, std::iter::once(name.as_str())).is_empty() => "_".to_owned(),
         Word::Name(name) => {

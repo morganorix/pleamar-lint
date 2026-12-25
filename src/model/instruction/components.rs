@@ -2,7 +2,7 @@
 //! parameter and where it goes. Data only: the words are written by the view.
 
 use super::project::{Placement, common_folder, default_name, folder_of};
-use crate::model::drawings::{Candidate, Drawing, Drawings, Site, Spot};
+use crate::model::drawings::{Candidate, Drawing, Drawings, Site, Spot, push_new};
 use crate::model::structure::{Role, Unit, UnitKind, is_aside};
 use crate::model::values::Answer;
 use std::cmp::Reverse;
@@ -22,8 +22,8 @@ const MEASURES: [&str; 3] = ["size", "radius", "corner"];
 pub struct Parameter {
     /// The property.
     pub property: String,
-    /// What each place writes, `-` when it writes nothing.
-    pub values: Vec<String>,
+    /// What each place writes, `-` when it writes nothing: several writings when its layers differ.
+    pub values: Vec<Vec<String>>,
 }
 
 /// A component that already draws the piece.
@@ -44,8 +44,15 @@ pub struct Called {
 pub enum Home {
     /// It exists: the most called first.
     Call(Vec<Called>),
-    /// A new component in the library of the folder of the generic ones.
-    Folder(String),
+    /// A new component in a library of the folder of the generic ones.
+    Folder {
+        /// Its path.
+        path: String,
+        /// How many generic components it declares.
+        generics: usize,
+        /// The libraries ranked before it, which would be imported in a circle.
+        passed_over: Vec<String>,
+    },
     /// A new component in the file that holds every place.
     SameFile(String),
     /// A new component in a library for the places of several files.
@@ -57,6 +64,35 @@ pub enum Home {
     },
 }
 
+/// Why a component that draws some of a piece is not its destination as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// It carries only these layers.
+    Layers(Vec<String>),
+    /// Importing its library from the places would make a circle of imports.
+    Circle,
+    /// It is outside a library, this file cannot see it, and it reads state: it cannot move.
+    Unseen(String),
+}
+
+/// A component that draws some of a piece and is not its destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// The component.
+    pub called: Called,
+    /// Why.
+    pub why: Why,
+}
+
+/// A component to move into the library of the destination, then to call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    /// The component.
+    pub called: Called,
+    /// A file of the places that cannot see it.
+    pub unseen_by: String,
+}
+
 /// One drawing, or the layers of one, to make a component of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
@@ -65,15 +101,30 @@ pub struct Piece {
     /// Each place: the first line of each layer.
     pub places: Vec<Vec<Spot>>,
     /// What every place writes alike.
-    pub fixed: Vec<(String, String)>,
+    pub fixed: Vec<(String, Vec<String>)>,
     /// What differs.
     pub parameters: Vec<Parameter>,
     /// The state of the scene the places read.
     pub reads: Vec<String>,
-    /// Where it goes.
-    pub home: Home,
+    /// Where it goes: nothing until the libraries of all the pieces are decided.
+    pub home: Option<Home>,
+    /// The component to move there.
+    pub moved: Option<Moved>,
+    /// The components that are not the destination.
+    pub refused: Vec<Refused>,
     /// The files that have to import its file, with the path to write.
     pub importers: Vec<(String, String)>,
+}
+
+/// A drawing told under an earlier scene, with the places that scene does not reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repeat {
+    /// Kind, measures and corner.
+    pub shape: String,
+    /// The scene that tells it.
+    pub scene: String,
+    /// The new places.
+    pub places: Vec<Vec<Spot>>,
 }
 
 /// What one scene has to do.
@@ -85,6 +136,8 @@ pub struct SceneStep {
     pub path: String,
     /// The most copied first.
     pub pieces: Vec<Piece>,
+    /// What an earlier scene already tells.
+    pub repeats: Vec<Repeat>,
     /// How many are left out.
     pub more: usize,
 }
@@ -106,6 +159,8 @@ pub struct ComponentStep {
     pub left_aside: Vec<(String, usize)>,
     /// Whether some file involved is a `strict` library.
     pub has_strict: bool,
+    /// Whether some animation is written several times.
+    pub has_animations: bool,
 }
 
 /// A piece with no home yet: its scene, its rank there and the files of its places.
@@ -154,18 +209,15 @@ fn beside<'drawing>(layer: &'drawing Drawing, spot: &Spot, site: &Site) -> Optio
 }
 
 /// What the layers write at each place, as fixed values and parameters.
-fn written(places: &[Vec<(&Spot, &Site)>]) -> (Vec<(String, String)>, Vec<Parameter>) {
-    let merged: Vec<BTreeMap<&str, String>> = places
+fn written(places: &[Vec<(&Spot, &Site)>]) -> (Vec<(String, Vec<String>)>, Vec<Parameter>) {
+    let merged: Vec<BTreeMap<&str, Vec<String>>> = places
         .iter()
         .map(|layers| {
-            let mut found: BTreeMap<&str, String> = BTreeMap::new();
-            for (name, value) in layers.iter().flat_map(|(_, site)| &site.written) {
-                let value = value.replace(" , ", ", ").replace(" . ", ".");
-                let said = found.entry(name).or_default();
-                if said.is_empty() {
-                    *said = value;
-                } else if !said.split(" / ").any(|one| one == value) {
-                    *said = format!("{said} / {value}");
+            let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for (name, values) in layers.iter().flat_map(|(_, site)| &site.written) {
+                for value in values {
+                    let value = value.replace(" , ", ", ").replace(" . ", ".");
+                    push_new(found.entry(name).or_default(), &value);
                 }
             }
             found
@@ -174,18 +226,14 @@ fn written(places: &[Vec<(&Spot, &Site)>]) -> (Vec<(String, String)>, Vec<Parame
     let names: BTreeSet<&str> = merged.iter().flat_map(|one| one.keys().copied()).collect();
     let (mut fixed, mut parameters) = (Vec::new(), Vec::new());
     for name in names {
-        let values: Vec<String> =
-            merged.iter().map(|one| one.get(name).cloned().unwrap_or_else(|| "-".to_owned())).collect();
+        let values: Vec<Vec<String>> =
+            merged.iter().map(|one| one.get(name).cloned().unwrap_or_else(|| vec!["-".to_owned()])).collect();
         let is_same = values.windows(2).all(|pair| pair.first() == pair.last());
         // The measures are those of the drawing, however each place writes them: each writing is told.
         if is_same || MEASURES.contains(&name) {
-            let mut writings: Vec<&str> = Vec::new();
-            for value in &values {
-                if !writings.contains(&value.as_str()) {
-                    writings.push(value);
-                }
-            }
-            fixed.push((name.to_owned(), writings.join(" / ")));
+            let mut writings = Vec::new();
+            values.iter().flatten().for_each(|value| push_new(&mut writings, value));
+            fixed.push((name.to_owned(), writings));
         } else {
             parameters.push(Parameter { property: name.to_owned(), values });
         }
@@ -193,54 +241,96 @@ fn written(places: &[Vec<(&Spot, &Site)>]) -> (Vec<(String, String)>, Vec<Parame
     (fixed, parameters)
 }
 
+/// The library of a generic folder, when one can be used.
+struct GenericLibrary {
+    path: String,
+    generics: usize,
+    passed_over: Vec<String>,
+}
+
+/// What is decided of the destination of a piece.
+struct Decided {
+    home: Option<Home>,
+    moved: Option<Moved>,
+    refused: Vec<Refused>,
+}
+
+/// A piece before its destination: the files of its places, those of other scenes included.
+struct Draft<'drawn> {
+    scene: usize,
+    layers: Vec<&'drawn Drawing>,
+    places: Vec<Vec<Spot>>,
+    fixed: Vec<(String, Vec<String>)>,
+    parameters: Vec<Parameter>,
+    files: BTreeSet<&'drawn str>,
+}
+
+/// The files that need the destination of each piece: its scene, its rank there.
+type Asking<'path> = Vec<(usize, usize, BTreeSet<&'path str>)>;
+
 impl Placement<'_> {
     fn unit(&self, component: &Candidate) -> Option<&Unit> {
         self.map.units.iter().find(|unit| unit.path == component.path && unit.name == component.name)
     }
 
-    /// The candidates of the layers, the most called first.
-    fn called(&self, layers: &[&Drawing]) -> Vec<Called> {
-        let candidates: BTreeSet<&Candidate> = layers.iter().flat_map(|layer| &layer.candidates).collect();
-        let mut found: Vec<Called> = candidates
-            .into_iter()
-            .map(|component| {
-                let (is_generic, uses, callers) = match self.unit(component).map(|unit| &unit.kind) {
-                    Some(UnitKind::Component(Role::Generic { callers })) => (true, Vec::new(), callers.len()),
-                    Some(UnitKind::Component(Role::Shared { callers, uses })) => (false, uses.clone(), callers.len()),
-                    _ => (false, Vec::new(), 0),
-                };
-                Called { component: component.clone(), is_generic, uses, callers }
-            })
-            .collect();
-        found.sort_by_key(|one| (Reverse(one.callers), one.component.clone()));
-        found
+    /// What is known of a component.
+    fn called(&self, component: &Candidate) -> Called {
+        let (is_generic, uses, callers) = match self.unit(component).map(|unit| &unit.kind) {
+            Some(UnitKind::Component(Role::Generic { callers })) => (true, Vec::new(), callers.len()),
+            Some(UnitKind::Component(Role::Shared { callers, uses })) => (false, uses.clone(), callers.len()),
+            _ => (false, Vec::new(), 0),
+        };
+        Called { component: component.clone(), is_generic, uses, callers }
+    }
+
+    /// The files that call a component.
+    fn caller_files(&self, component: &Candidate) -> impl Iterator<Item = &str> {
+        let callers = match self.unit(component).map(|unit| &unit.kind) {
+            Some(UnitKind::Component(Role::Generic { callers } | Role::Shared { callers, .. })) => callers.as_slice(),
+            _ => &[],
+        };
+        callers.iter().filter_map(|caller| self.path_of(*caller))
     }
 
     fn is_editable_library(&self, path: &str) -> bool {
         !is_aside(path) && self.files.by_path.get(path).is_some_and(|file| file.is_library && !file.is_generated)
     }
 
-    /// The library of the folder that holds the most generic components the scene reaches, among
-    /// those that the places can import without a circle.
-    fn generic_library(&self, scene: &str, places: &BTreeSet<&str>) -> Option<String> {
+    /// A library of the folder that holds the most generic components the scene reaches, in a
+    /// library or not, among the folders with a library that the places can import without a circle.
+    fn generic_library(&self, scene: &str, places: &BTreeSet<&str>) -> Option<GenericLibrary> {
         let map = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene))?;
-        let generics = map.reached.iter().filter_map(|unit| self.map.units.get(*unit)).filter(|unit| {
-            matches!(unit.kind, UnitKind::Component(Role::Generic { .. })) && self.is_editable_library(&unit.path)
-        });
-        let mut folders: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
-        for unit in generics {
-            *folders.entry(folder_of(&unit.path)).or_default().entry(&unit.path).or_default() += 1;
+        let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut in_file: BTreeMap<&str, usize> = BTreeMap::new();
+        for unit in map.reached.iter().filter_map(|unit| self.map.units.get(*unit)) {
+            let is_editable = !is_aside(&unit.path)
+                && self.files.by_path.get(unit.path.as_str()).is_some_and(|one| !one.is_generated);
+            if matches!(unit.kind, UnitKind::Component(Role::Generic { .. })) && is_editable {
+                *folders.entry(folder_of(&unit.path)).or_default() += 1;
+                *in_file.entry(&unit.path).or_default() += 1;
+            }
         }
-        let mut ranked: Vec<(Reverse<usize>, &str, &BTreeMap<&str, usize>)> =
-            folders.iter().map(|(folder, files)| (Reverse(files.values().sum()), *folder, files)).collect();
-        ranked.sort_by_key(|&(count, folder, _)| (count, folder));
-        ranked.into_iter().find_map(|(_, _, files)| {
-            let mut files: Vec<(Reverse<usize>, &str)> =
-                files.iter().map(|(path, count)| (Reverse(*count), *path)).collect();
-            files.sort_unstable();
-            let found = files.into_iter().find(|(_, path)| !self.circle(path, places.iter().copied()));
-            found.map(|(_, path)| path.to_owned())
-        })
+        let mut ranked: Vec<(Reverse<usize>, &str)> =
+            folders.into_iter().map(|(folder, count)| (Reverse(count), folder)).collect();
+        ranked.sort_unstable();
+        let mut passed_over = Vec::new();
+        for (_, folder) in ranked {
+            let mut libraries: Vec<(Reverse<usize>, &str)> = map
+                .files
+                .iter()
+                .map(String::as_str)
+                .filter(|path| folder_of(path) == folder && self.is_editable_library(path))
+                .map(|path| (Reverse(in_file.get(path).copied().unwrap_or_default()), path))
+                .collect();
+            libraries.sort_unstable();
+            for (Reverse(generics), path) in libraries {
+                if !self.circle(path, places.iter().copied()) {
+                    return Some(GenericLibrary { path: path.to_owned(), generics, passed_over });
+                }
+                passed_over.push(path.to_owned());
+            }
+        }
+        None
     }
 
     /// The files that need the names of a library to write the places of `files`.
@@ -253,33 +343,87 @@ impl Placement<'_> {
         found
     }
 
-    /// The home of a piece, or nothing when it needs a library of its own.
-    fn home(&self, scene: &str, called: Vec<Called>, files: &BTreeSet<&str>) -> Option<Home> {
-        if !called.is_empty() {
-            return Some(Home::Call(called));
+    /// The destination of the layers drawn in `files`: a component that exists and can be called
+    /// from all of them, else one to move, else a new one. No home: a library of its own.
+    fn decide(&self, scene: &str, layers: &[&Drawing], files: &BTreeSet<&str>) -> Decided {
+        let candidates: BTreeSet<&Candidate> = layers.iter().flat_map(|layer| &layer.candidates).collect();
+        let (mut callable, mut movable, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+        for component in candidates {
+            let called = self.called(component);
+            let carried: Vec<String> = layers
+                .iter()
+                .filter(|layer| layer.candidates.contains(component))
+                .map(|layer| layer.shape.clone())
+                .collect();
+            let path = component.path.as_str();
+            let unseen = files.iter().find(|file| **file != path && !self.sees(file, path));
+            if carried.len() < layers.len() {
+                refused.push(Refused { called, why: Why::Layers(carried) });
+            } else if self.is_library(path) {
+                if self.circle(path, files.iter().copied()) {
+                    refused.push(Refused { called, why: Why::Circle });
+                } else {
+                    callable.push(called);
+                }
+            } else if let Some(file) = unseen {
+                if called.uses.is_empty() {
+                    movable.push(Moved { called, unseen_by: (*file).to_owned() });
+                } else {
+                    refused.push(Refused { called, why: Why::Unseen((*file).to_owned()) });
+                }
+            } else {
+                callable.push(called);
+            }
         }
-        if let Some(library) = self.generic_library(scene, files) {
-            return Some(Home::Folder(library));
+        let order = |one: &Called| (Reverse(one.callers), one.component.clone());
+        callable.sort_by_key(order);
+        movable.sort_by_key(|one| order(&one.called));
+        refused.sort_by_key(|one| order(&one.called));
+        if !callable.is_empty() {
+            return Decided { home: Some(Home::Call(callable)), moved: None, refused };
         }
+        let moved = movable.into_iter().next();
+        let home = self.generic_library(scene, files).map(|one| Home::Folder {
+            path: one.path,
+            generics: one.generics,
+            passed_over: one.passed_over,
+        });
         let mut each = files.iter();
-        match (each.next(), each.next()) {
-            (Some(one), None) => Some(Home::SameFile((*one).to_owned())),
+        let home = home.or_else(|| match (each.next(), each.next()) {
+            // What is moved goes to a library.
+            (Some(one), None) if moved.is_none() => Some(Home::SameFile((*one).to_owned())),
             _ => None,
-        }
+        });
+        Decided { home, moved, refused }
+    }
+
+    /// The first folder named for components, by its whole name, among what the scenes of `files`
+    /// reach.
+    fn components_folder(&self, files: &BTreeSet<&str>) -> Option<&str> {
+        let scenes = self.map.scenes.iter().filter(|scene| !scene.aside);
+        let reading = scenes.filter(|scene| scene.files.iter().any(|file| files.contains(file.as_str())));
+        let reached: BTreeSet<&str> = reading
+            .flat_map(|scene| scene.files.iter())
+            .filter_map(|file| self.files.by_path.get_key_value(file.as_str()).map(|(path, _)| *path))
+            .filter(|path| !is_aside(path))
+            .collect();
+        reached.into_iter().map(folder_of).find_map(|folder| {
+            let mut length = 0;
+            folder.split_inclusive('/').find_map(|part| {
+                length += part.len();
+                let is_it = part.trim_end_matches('/').eq_ignore_ascii_case(default_name::COMPONENTS);
+                folder.get(..length).filter(|_| is_it)
+            })
+        })
     }
 
     /// The libraries for the groups of places that have none: one for the scenes that share a
     /// piece; a folder for them only when there are two.
     fn libraries(&self, groups: &[BTreeSet<&str>]) -> Vec<(String, bool)> {
         let name = self.cased(default_name::COMPONENTS);
-        let paths = || self.files.by_path.keys().copied().filter(|path| !is_aside(path));
-        let folder = paths().map(folder_of).find_map(|folder| {
-            let end = folder.to_lowercase().find(&format!("{}/", default_name::COMPONENTS))?;
-            folder.get(..end + default_name::COMPONENTS.len() + 1)
-        });
         let mut found: Vec<(String, bool)> = Vec::new();
         for files in groups {
-            let folder = match (folder, groups.len()) {
+            let folder = match (self.components_folder(files), groups.len()) {
                 (Some(folder), _) => folder.to_owned(),
                 (None, 1) => common_folder(files.iter().copied()).unwrap_or_default().to_owned(),
                 (None, _) => format!("{name}/"),
@@ -325,64 +469,101 @@ impl Placement<'_> {
         found
     }
 
-    /// The pieces of each main scene, and the places that need a library for each.
-    fn scene_steps<'drawn>(&self, drawn: &'drawn Drawings) -> (Vec<SceneStep>, Vec<Homeless<'drawn>>) {
-        let mut told: BTreeSet<(&str, &Spot)> = BTreeSet::new();
-        let mut scenes = Vec::new();
-        let mut homeless = Vec::new();
+    /// The pieces of each main scene, before their destinations.
+    fn drafts<'drawn>(drawn: &'drawn Drawings) -> (Vec<SceneStep>, Vec<Draft<'drawn>>) {
+        let mut told: BTreeMap<(&str, &Spot), usize> = BTreeMap::new();
+        let mut scenes: Vec<SceneStep> = Vec::new();
+        let mut drafts: Vec<Draft<'drawn>> = Vec::new();
         let judged = drawn.scenes.iter().filter(|scene| !scene.aside);
         for scene in judged.filter(|scene| matches!(scene.answer, Answer::Absent | Answer::Bypassed)) {
-            // What a scene above told is not told again.
-            let fresh: Vec<Vec<&Drawing>> = layered(&scene.drawings)
-                .into_iter()
-                .filter(|layers| {
-                    let each = layers
-                        .iter()
-                        .flat_map(|layer| layer.places.iter().map(move |spot| (layer.shape.as_str(), spot)));
-                    !each.clone().all(|one| told.contains(&one))
-                })
-                .collect();
-            let more = fresh.len().saturating_sub(CITED_PIECES);
-            let mut pieces = Vec::new();
-            for layers in fresh.into_iter().take(CITED_PIECES) {
-                told.extend(
-                    layers.iter().flat_map(|layer| layer.places.iter().map(move |spot| (layer.shape.as_str(), spot))),
-                );
+            let (mut fresh, mut repeats) = (Vec::new(), Vec::new());
+            for layers in layered(&scene.drawings) {
                 let Some(first) = layers.first() else { continue };
-                let places: Vec<Vec<(&Spot, &Site)>> = first
-                    .places
-                    .iter()
-                    .zip(&first.sites)
-                    .map(|(spot, site)| layers.iter().filter_map(|layer| beside(layer, spot, site)).collect())
-                    .collect();
-                // Two places of one position in one block find the same layer.
-                let places = if layers.len() == 1 {
+                let places: Vec<Vec<(&Spot, &Site)>> = if layers.len() == 1 {
                     first.places.iter().zip(&first.sites).map(|one| vec![one]).collect()
                 } else {
-                    places
+                    // Two places of one position in one block find the same layer.
+                    let each = first.places.iter().zip(&first.sites);
+                    each.map(|(spot, site)| layers.iter().filter_map(|layer| beside(layer, spot, site)).collect())
+                        .collect()
                 };
-                let (fixed, parameters) = written(&places);
-                let files: BTreeSet<&str> =
-                    layers.iter().flat_map(|layer| layer.places.iter().map(|spot| spot.path.as_str())).collect();
-                let home = self.home(&scene.path, self.called(&layers), &files);
-                if home.is_none() {
-                    homeless.push((scenes.len(), pieces.len(), files));
+                let spots = || layers.iter().flat_map(|layer| layer.places.iter().map(move |spot| (layer, spot)));
+                let earlier = spots().find_map(|(layer, spot)| told.get(&(layer.shape.as_str(), spot)).copied());
+                let Some(earlier) = earlier else {
+                    fresh.push((layers, places));
+                    continue;
+                };
+                // What a scene above told is told by its new places only.
+                let shape = first.shape.as_str();
+                let new: Vec<Vec<Spot>> = places
+                    .iter()
+                    .filter(|one| one.first().is_some_and(|(spot, _)| !told.contains_key(&(shape, *spot))))
+                    .map(|one| one.iter().map(|(spot, _)| (*spot).clone()).collect())
+                    .collect();
+                if let Some(draft) = drafts.get_mut(earlier).filter(|_| !new.is_empty()) {
+                    draft.files.extend(spots().map(|(_, spot)| spot.path.as_str()));
+                    told.extend(spots().map(|(layer, spot)| ((layer.shape.as_str(), spot), earlier)));
+                    let shapes: Vec<&str> = layers.iter().map(|layer| layer.shape.as_str()).collect();
+                    let above = scenes.get(draft.scene).map(|one| one.name.clone()).unwrap_or_default();
+                    repeats.push(Repeat { shape: shapes.join(" + "), scene: above, places: new });
                 }
-                let reads: BTreeSet<&str> =
-                    layers.iter().flat_map(|layer| layer.reads.iter().map(String::as_str)).collect();
-                pieces.push(Piece {
-                    shape: layers.iter().map(|layer| layer.shape.as_str()).collect::<Vec<_>>().join(" + "),
+            }
+            let more = fresh.len().saturating_sub(CITED_PIECES);
+            for (layers, places) in fresh.into_iter().take(CITED_PIECES) {
+                let spots = || layers.iter().flat_map(|layer| layer.places.iter().map(move |spot| (layer, spot)));
+                told.extend(spots().map(|(layer, spot)| ((layer.shape.as_str(), spot), drafts.len())));
+                let (fixed, parameters) = written(&places);
+                drafts.push(Draft {
+                    scene: scenes.len(),
+                    files: spots().map(|(_, spot)| spot.path.as_str()).collect(),
                     places: places.iter().map(|one| one.iter().map(|(spot, _)| (*spot).clone()).collect()).collect(),
                     fixed,
                     parameters,
-                    reads: reads.into_iter().map(str::to_owned).collect(),
-                    home: home.unwrap_or_else(|| Home::SameFile(String::new())),
-                    importers: Vec::new(),
+                    layers,
                 });
             }
-            scenes.push(SceneStep { name: scene.name.clone(), path: scene.path.clone(), pieces, more });
+            let (name, path) = (scene.name.clone(), scene.path.clone());
+            scenes.push(SceneStep { name, path, pieces: Vec::new(), repeats, more });
         }
-        (scenes, homeless)
+        (scenes, drafts)
+    }
+
+    /// The pieces of each main scene, the places that need a library, and the files that need each
+    /// destination.
+    fn scene_steps<'drawn>(
+        &'drawn self,
+        drawn: &'drawn Drawings,
+    ) -> (Vec<SceneStep>, Vec<Homeless<'drawn>>, Asking<'drawn>) {
+        let (mut scenes, drafts) = Self::drafts(drawn);
+        let (mut homeless, mut asking) = (Vec::new(), Vec::new());
+        for draft in drafts {
+            let Some(scene) = scenes.get_mut(draft.scene) else { continue };
+            let Decided { home, moved, refused } = self.decide(&scene.path, &draft.layers, &draft.files);
+            let rank = scene.pieces.len();
+            if home.is_none() {
+                homeless.push((draft.scene, rank, draft.files.clone()));
+            }
+            let mut files = draft.files;
+            // Who calls a component that moves imports it too.
+            if let Some(moved) = &moved {
+                files.extend(self.caller_files(&moved.called.component));
+            }
+            asking.push((draft.scene, rank, files));
+            let reads: BTreeSet<&str> =
+                draft.layers.iter().flat_map(|layer| layer.reads.iter().map(String::as_str)).collect();
+            scene.pieces.push(Piece {
+                shape: draft.layers.iter().map(|layer| layer.shape.as_str()).collect::<Vec<_>>().join(" + "),
+                places: draft.places,
+                fixed: draft.fixed,
+                parameters: draft.parameters,
+                reads: reads.into_iter().map(str::to_owned).collect(),
+                home,
+                moved,
+                refused,
+                importers: Vec::new(),
+            });
+        }
+        (scenes, homeless, asking)
     }
 
     /// Gives a library to each piece that has no home: pieces of scenes that meet share one.
@@ -407,7 +588,7 @@ impl Placement<'_> {
         for ((path, is_new), (_, _, pieces)) in self.libraries(&files).into_iter().zip(groups) {
             for (scene, piece) in pieces {
                 if let Some(one) = scenes.get_mut(scene).and_then(|scene| scene.pieces.get_mut(piece)) {
-                    one.home = Home::Library { path: path.clone(), is_new };
+                    one.home = Some(Home::Library { path: path.clone(), is_new });
                 }
             }
         }
@@ -440,14 +621,17 @@ impl Placement<'_> {
 
     /// The second step for what `drawn` found.
     pub(super) fn components(&self, drawn: &Drawings) -> ComponentStep {
-        let (mut scenes, homeless) = self.scene_steps(drawn);
+        let (mut scenes, homeless, asking) = self.scene_steps(drawn);
         self.settle(&mut scenes, homeless);
         let mut touched: BTreeSet<String> = BTreeSet::new();
-        for piece in scenes.iter_mut().flat_map(|scene| &mut scene.pieces) {
-            let files: BTreeSet<&str> = piece.places.iter().flatten().map(|spot| spot.path.as_str()).collect();
+        for (scene, rank, files) in asking {
+            let Some(piece) = scenes.get_mut(scene).and_then(|scene| scene.pieces.get_mut(rank)) else { continue };
             let target = match &piece.home {
-                Home::Call(called) => called.first().map(|one| one.component.path.clone()),
-                Home::Folder(path) | Home::SameFile(path) | Home::Library { path, .. } => Some(path.clone()),
+                Some(Home::Call(called)) => called.first().map(|one| one.component.path.clone()),
+                Some(Home::Folder { path, .. } | Home::SameFile(path) | Home::Library { path, .. }) => {
+                    Some(path.clone())
+                }
+                None => None,
             };
             if let Some(target) = target {
                 if self.is_new(&target) || self.is_library(&target) {
@@ -455,6 +639,7 @@ impl Placement<'_> {
                 }
                 touched.insert(target);
             }
+            touched.extend(piece.moved.iter().map(|one| one.called.component.path.clone()));
             touched.extend(files.iter().map(|path| (*path).to_owned()));
             touched.extend(piece.importers.iter().map(|(file, _)| file.clone()));
         }
@@ -479,6 +664,7 @@ impl Placement<'_> {
             unchecked: self.unchecked(&touched, &open),
             left_aside: self.drawn_aside(drawn, &scenes),
             has_strict,
+            has_animations: drawn.scenes.iter().any(|scene| !scene.aside && !scene.animations.is_empty()),
             scenes,
         }
     }

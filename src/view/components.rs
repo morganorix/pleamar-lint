@@ -1,28 +1,18 @@
 //! The lines of the second step, written so that a person or a program without any other context
 //! can follow it. The rules of the language it tells were tried with `pleamar --check`.
 
-use crate::model::drawings::Spot;
-use crate::model::instruction::{Called, ComponentStep, Home, Piece, SceneStep};
+use crate::model::instruction::{Called, ComponentStep, Home, Piece, Refused, SceneStep, Why};
 use crate::view::common::{
-    ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, counted_line, image_lines, unchecked_files,
+    ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines, unchecked_files,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Between two writings of one measure: never `/`, which divides.
+const OR: &str = " or ";
 
 /// The longest value, and the most places, whose values are written one by one.
 const SHORT: usize = 40;
 const MOST: usize = 8;
-
-/// The places, one line for each file: `path:line,line`.
-fn place_lines(places: &[Vec<Spot>]) -> impl Iterator<Item = String> {
-    let mut found: BTreeMap<&str, BTreeMap<usize, usize>> = BTreeMap::new();
-    for spot in places.iter().flatten() {
-        *found.entry(&spot.path).or_default().entry(spot.line).or_default() += 1;
-    }
-    found.into_iter().map(|(path, lines)| {
-        let each: Vec<String> = lines.into_iter().map(|(line, count)| counted_line(line, count)).collect();
-        format!("        {path}:{}", each.join(","))
-    })
-}
 
 /// A component that exists, and what is said of it.
 fn said(one: &Called) -> String {
@@ -32,7 +22,36 @@ fn said(one: &Called) -> String {
     format!("`{}` ({}:{}, {role}{uses})", component.name, component.path, component.line)
 }
 
-fn home_lines(home: &Home, lines: &mut Vec<String>) {
+fn refused_line(one: &Refused) -> String {
+    let name = said(&one.called);
+    match &one.why {
+        Why::Layers(shapes) => format!("    {name} carries only {}: not the destination", shapes.join(" + ")),
+        Why::Circle => format!(
+            "    {name} draws it, but importing its library from the places would make a circle of imports: not the destination"
+        ),
+        Why::Unseen(file) => format!(
+            "    {name} is declared outside a library and {file} cannot import it; it reads {}, so it cannot be moved: not the destination",
+            one.called.uses.join(", ")
+        ),
+    }
+}
+
+fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
+    lines.extend(piece.refused.iter().map(refused_line));
+    let Some(home) = &piece.home else { return };
+    if let Some(moved) = &piece.moved {
+        let one = &moved.called;
+        let path = match home {
+            Home::Folder { path, .. } | Home::SameFile(path) | Home::Library { path, .. } => path,
+            Home::Call(_) => return,
+        };
+        lines.push(format!("    {} is declared outside a library and {} cannot import it", said(one), moved.unseen_by));
+        lines.push(format!(
+            "    destination: move `{}` into {path}, then call it in place of each drawing; if it cannot be moved, write a new component in {path} under another name",
+            one.component.name
+        ));
+        return;
+    }
     match home {
         Home::Call(called) => {
             let Some(first) = called.first() else { return };
@@ -44,14 +63,19 @@ fn home_lines(home: &Home, lines: &mut Vec<String>) {
                     first.component.name
                 ));
             }
-            lines.push(format!(
-                "    destination: call {} in place of each drawing that is not in it; when a place differs, add it a parameter, with a default value that keeps its current callers as they are",
-                said(first)
-            ));
+            lines.push(format!("    destination: call {} in place of each drawing that is not in it", said(first)));
         }
-        Home::Folder(path) => lines.push(format!(
-            "    destination: new component in {path}, the library of the folder with the most generic components"
-        )),
+        Home::Folder { path, generics, passed_over } => {
+            let why = if passed_over.is_empty() {
+                format!(", a library of the folder with the most generic components ({generics} in this file)")
+            } else {
+                format!(
+                    ": {} would be imported in a circle; a library of the folder with the most generic components",
+                    passed_over.join(", ")
+                )
+            };
+            lines.push(format!("    destination: new component in {path}{why}"));
+        }
         Home::SameFile(path) => {
             lines.push(format!("    destination: new component in {path}, where all its places are"));
         }
@@ -61,7 +85,8 @@ fn home_lines(home: &Home, lines: &mut Vec<String>) {
     }
 }
 
-fn parameter_line(property: &str, values: &[String]) -> String {
+fn parameter_line(property: &str, values: &[Vec<String>]) -> String {
+    let values: Vec<String> = values.iter().map(|writings| writings.join(OR)).collect();
     let is_short = values.len() <= MOST && values.iter().all(|value| value.chars().count() <= SHORT);
     if is_short {
         format!("    parameter for {property}: {} (in the order of the places)", values.join(" | "))
@@ -72,9 +97,10 @@ fn parameter_line(property: &str, values: &[String]) -> String {
 
 fn piece_lines(piece: &Piece, lines: &mut Vec<String>) {
     lines.push(format!("  - {}: {}", piece.shape, counted(piece.places.len(), "place")));
-    lines.extend(place_lines(&piece.places));
+    lines.extend(spot_lines(piece.places.iter().flatten()));
     if !piece.fixed.is_empty() {
-        let each: Vec<String> = piece.fixed.iter().map(|(name, value)| format!("{name}: {value}")).collect();
+        let each: Vec<String> =
+            piece.fixed.iter().map(|(name, writings)| format!("{name}: {}", writings.join(OR))).collect();
         // `at: from: 0, 0` says `from:` once.
         let each: Vec<String> =
             each.into_iter().map(|one| one.replace("at: at:", "at:").replace("from: from:", "from:")).collect();
@@ -87,15 +113,24 @@ fn piece_lines(piece: &Piece, lines: &mut Vec<String>) {
             piece.reads.join(", ")
         ));
     }
-    home_lines(&piece.home, lines);
+    home_lines(piece, lines);
 }
 
 fn scene_lines(scene: &SceneStep, lines: &mut Vec<String>) {
-    if scene.pieces.is_empty() {
+    if scene.pieces.is_empty() && scene.repeats.is_empty() {
         return;
     }
     lines.push(format!("drawings of scene {} ({}), the most copied first", scene.name, scene.path));
     scene.pieces.iter().for_each(|piece| piece_lines(piece, lines));
+    for one in &scene.repeats {
+        lines.push(format!(
+            "  - {}: told under scene {}; {}, of the same component",
+            one.shape,
+            one.scene,
+            counted(one.places.len(), "new place")
+        ));
+        lines.extend(spot_lines(one.places.iter().flatten()));
+    }
     if scene.more > 0 {
         lines.push(format!("    and {} more: run `pleamar-lint --structure` again after this step", scene.more));
     }
@@ -109,12 +144,13 @@ fn file_lines(step: &ComponentStep, lines: &mut Vec<String>) {
     let mut files: BTreeMap<&str, Needed> = BTreeMap::new();
     for piece in step.scenes.iter().flat_map(|scene| &scene.pieces) {
         let (path, is_new) = match &piece.home {
-            Home::Call(called) => match called.first() {
+            Some(Home::Call(called)) => match called.first() {
                 Some(one) => (one.component.path.as_str(), false),
                 None => continue,
             },
-            Home::Folder(path) | Home::SameFile(path) => (path.as_str(), false),
-            Home::Library { path, is_new } => (path.as_str(), *is_new),
+            Some(Home::Folder { path, .. } | Home::SameFile(path)) => (path.as_str(), false),
+            Some(Home::Library { path, is_new }) => (path.as_str(), *is_new),
+            None => continue,
         };
         let one = files.entry(path).or_insert((is_new, BTreeSet::new()));
         one.1.extend(piece.importers.iter().map(|(file, import)| (file.as_str(), import.as_str())));
@@ -130,25 +166,46 @@ fn file_lines(step: &ComponentStep, lines: &mut Vec<String>) {
     }
 }
 
-/// The gestures, the same for every piece.
-fn gesture_lines(lines: &mut Vec<String>) {
-    let gestures = [
-        "take the images told under checks, before any change",
-        "take one drawing of the list and answer the questions below for it; if you leave it, note why and take the next one",
-        "write the component from its first place, with a parameter for each thing that differs; shapes and zones that are one above the other go together, in the order they are written; a fixed measure told with ` / ` is one per shape, or one value written under several names: check they are equal and write one that the file of the component sees",
-        "replace that first place by the call, where the drawing was (things are painted in the order they are written)",
-        "run `pleamar --check` on the scenes",
-        "replace the other places one at a time, checking after each",
-        "delete what is left of the original drawing, then run all the checks",
+const NEW_COMPONENT: [&str; 7] = [
+    "take the images told under checks, before any change",
+    "take one drawing of the list and answer the questions below for it; if you leave it, note why and take the next one",
+    "write the component from its first place, with a parameter for each thing that differs; shapes and zones that are one above the other go together, in the order they are written; a fixed measure told with ` or ` is one per shape, or one value written under several names: check they are equal and write one that the file of the component sees",
+    "replace that first place by the call, where the drawing was (things are painted in the order they are written)",
+    "run `pleamar --check` on the scenes",
+    "replace the other places one at a time, checking after each",
+    "delete what is left of the original drawing, then run all the checks",
+];
+
+const CALL_COMPONENT: [&str; 6] = [
+    "take the images told under checks, before any change",
+    "take one drawing of the list and answer the questions below for it; if you leave it, note why and take the next one",
+    "read the component and compare it with each place; if the destination says `move`, first move it into that library, add the imports told under files and run `pleamar --check`",
+    "where a place differs, add the component a parameter, with a default value that keeps its current callers as they are",
+    "replace each drawing by the call, where the drawing was, one at a time, running `pleamar --check` after each",
+    "run all the checks",
+];
+
+/// The gestures for what the pieces ask: to call a component, to make one, or both.
+fn gesture_lines(step: &ComponentStep, lines: &mut Vec<String>) {
+    let pieces = || step.scenes.iter().flat_map(|scene| &scene.pieces);
+    let is_call = |piece: &Piece| piece.moved.is_some() || matches!(piece.home, Some(Home::Call(_)));
+    let calls = pieces().any(is_call);
+    let makes = pieces().any(|piece| !is_call(piece));
+    let sets = [
+        (calls, "call an existing component", "call", CALL_COMPONENT.as_slice()),
+        (makes, "make a new component", "new component", NEW_COMPONENT.as_slice()),
     ];
-    lines.push("steps, in this order".to_owned());
-    lines.extend(gestures.iter().enumerate().map(|(number, gesture)| format!("{}. {gesture}", number + 1)));
+    for (_, goal, word, gestures) in sets.into_iter().filter(|set| set.0) {
+        let which = if calls && makes { format!(" (drawings whose destination says `{word}`)") } else { String::new() };
+        lines.push(format!("steps to {goal}{which}, in this order"));
+        lines.extend(gestures.iter().enumerate().map(|(number, gesture)| format!("{}. {gesture}", number + 1)));
+    }
 }
 
 /// The rules of the language that this step meets (`docs/11-language-reference.md` of pleamar).
 fn rule_lines(step: &ComponentStep, lines: &mut Vec<String>) {
     let has_library =
-        step.scenes.iter().flat_map(|scene| &scene.pieces).any(|piece| !matches!(piece.home, Home::SameFile(_)));
+        step.scenes.iter().flat_map(|scene| &scene.pieces).any(|piece| !matches!(piece.home, Some(Home::SameFile(_))));
     lines.push("rules of the language to keep".to_owned());
     lines.push("- `component Name(x: number, tone: color = #111) { … }` may be written anywhere in the scene or a part, even after its calls; two components cannot have the same name, imported ones included".to_owned());
     lines.push("- types of parameters: number, color, text, record, event, image, bool, gesture, spring. Arguments go by position, then by name; a parameter with a default may be left out, and after one with a default the others need one too".to_owned());
@@ -197,8 +254,12 @@ pub fn component_lines(step: &ComponentStep) -> Vec<String> {
         ));
     }
     lines.extend(unchecked_files(&step.unchecked));
-    lines.push("animations written several times are only told below: they stay as they are in this step".to_owned());
-    gesture_lines(&mut lines);
+    if step.has_animations {
+        lines.push(
+            "animations written several times are only told below: they stay as they are in this step".to_owned(),
+        );
+    }
+    gesture_lines(step, &mut lines);
     rule_lines(step, &mut lines);
     question_lines(step, &mut lines);
     lines.push("checks".to_owned());

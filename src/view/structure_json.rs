@@ -3,7 +3,9 @@
 
 use crate::core::quote::quoted;
 use crate::model::drawings::{Drawings, Spot};
-use crate::model::instruction::{Advice, ComponentStep, Entry, Home, Instruction, Piece, Target};
+use crate::model::instruction::{
+    Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, Target, Why,
+};
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
@@ -140,29 +142,65 @@ fn home(home: &Home) -> String {
             let first = called.first().map(|one| &one.component);
             ("call", first.map_or("", |one| one.path.as_str()), first.map(|one| one.name.as_str()), false)
         }
-        Home::Folder(path) => ("generic folder", path.as_str(), None, false),
+        Home::Folder { path, .. } => ("generic folder", path.as_str(), None, false),
         Home::SameFile(path) => ("same file", path.as_str(), None, false),
         Home::Library { path, is_new } => ("library", path.as_str(), None, *is_new),
     };
     let candidates = match home {
-        Home::Call(called) => list(called.iter().map(|one| {
-            format!(
-                "{{\"name\":{},\"path\":{},\"line\":{},\"generic\":{},\"reads\":{},\"callers\":{}}}",
-                quoted(&one.component.name),
-                quoted(&one.component.path),
-                one.component.line,
-                one.is_generic,
-                strings(&one.uses),
-                one.callers,
-            )
-        })),
+        Home::Call(candidates) => list(candidates.iter().map(called)),
+        _ => list([]),
+    };
+    let passed_over = match home {
+        Home::Folder { passed_over, .. } => strings(passed_over),
         _ => list([]),
     };
     format!(
-        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates}}}",
+        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over}}}",
         quoted(kind),
         quoted(path),
         optional(name),
+    )
+}
+
+fn called(one: &Called) -> String {
+    format!(
+        "{{\"name\":{},\"path\":{},\"line\":{},\"generic\":{},\"reads\":{},\"callers\":{}}}",
+        quoted(&one.component.name),
+        quoted(&one.component.path),
+        one.component.line,
+        one.is_generic,
+        strings(&one.uses),
+        one.callers,
+    )
+}
+
+fn moved(one: Option<&Moved>) -> String {
+    one.map_or_else(
+        || "null".to_owned(),
+        |one| format!("{{\"component\":{},\"unseen_by\":{}}}", called(&one.called), quoted(&one.unseen_by)),
+    )
+}
+
+fn refused(one: &Refused) -> String {
+    let (why, layers, unseen_by) = match &one.why {
+        Why::Layers(shapes) => ("layers", strings(shapes), None),
+        Why::Circle => ("circle", list([]), None),
+        Why::Unseen(file) => ("unseen", list([]), Some(file.as_str())),
+    };
+    format!(
+        "{{\"component\":{},\"why\":{},\"layers\":{layers},\"unseen_by\":{}}}",
+        called(&one.called),
+        quoted(why),
+        optional(unseen_by),
+    )
+}
+
+fn repeat(one: &Repeat) -> String {
+    format!(
+        "{{\"shape\":{},\"scene\":{},\"places\":{}}}",
+        quoted(&one.shape),
+        quoted(&one.scene),
+        list(one.places.iter().map(|layers| spots(layers))),
     )
 }
 
@@ -170,21 +208,23 @@ fn piece(piece: &Piece) -> String {
     let fixed = piece
         .fixed
         .iter()
-        .map(|(name, value)| format!("{{\"property\":{},\"value\":{}}}", quoted(name), quoted(value)));
-    let parameters = piece
-        .parameters
-        .iter()
-        .map(|one| format!("{{\"property\":{},\"values\":{}}}", quoted(&one.property), strings(&one.values)));
+        .map(|(name, writings)| format!("{{\"property\":{},\"values\":{}}}", quoted(name), strings(writings)));
+    let parameters = piece.parameters.iter().map(|one| {
+        let values = list(one.values.iter().map(strings));
+        format!("{{\"property\":{},\"values\":{values}}}", quoted(&one.property))
+    });
     let importers =
         piece.importers.iter().map(|(file, path)| format!("{{\"file\":{},\"import\":{}}}", quoted(file), quoted(path)));
     format!(
-        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"importers\":{}}}",
+        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"moved\":{},\"refused\":{},\"importers\":{}}}",
         quoted(&piece.shape),
         list(piece.places.iter().map(|layers| spots(layers))),
         list(fixed),
         list(parameters),
         strings(&piece.reads),
-        home(&piece.home),
+        piece.home.as_ref().map_or_else(|| "null".to_owned(), home),
+        moved(piece.moved.as_ref()),
+        list(piece.refused.iter().map(refused)),
         list(importers),
     )
 }
@@ -195,10 +235,11 @@ fn component_instruction(step: Option<&ComponentStep>) -> String {
         |step| {
             let scenes = step.scenes.iter().map(|scene| {
                 format!(
-                    "{{\"name\":{},\"path\":{},\"pieces\":{},\"more\":{}}}",
+                    "{{\"name\":{},\"path\":{},\"pieces\":{},\"again\":{},\"more\":{}}}",
                     quoted(&scene.name),
                     quoted(&scene.path),
                     list(scene.pieces.iter().map(piece)),
+                    list(scene.repeats.iter().map(repeat)),
                     scene.more,
                 )
             });

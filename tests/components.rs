@@ -160,7 +160,7 @@ fn a_shared_component_that_reads_state_is_never_said_generic() {
     let map = run("wifi", &format!("{row}{}", cards(3, "456, 64")));
     let found = step(&map);
     assert!(found.contains("`WifiRow` (app.plm:3, shared, reads wifi)"), "{map}");
-    assert!(!found.contains("WifiRow is generic"), "{map}");
+    assert!(!found.contains("`WifiRow` (app.plm:3, generic"), "{map}");
 }
 
 #[test]
@@ -328,5 +328,201 @@ fn a_measure_written_in_two_ways_is_told_in_both() {
     let body =
         "  let WIDE = 150\n  let LARGE = 150\n".to_owned() + &one(1, "WIDE") + &one(2, "LARGE") + &one(3, "LARGE");
     let map = run("two-writings", &body);
-    assert!(step(&map).contains("size: WIDE, 10 / LARGE, 10"), "{map}");
+    assert!(step(&map).contains("size: WIDE, 10 or LARGE, 10"), "{map}");
+}
+
+#[test]
+fn the_writings_of_two_shapes_of_one_place_are_a_list() {
+    let place = |at: usize, colour: &str| {
+        let shape = format!("box {{ at: {at}, 0; size: 9, 9; corner: 2; color: ");
+        format!("  {shape}{colour} }}\n  {shape}INK }}\n")
+    };
+    let body = "  let INK = #111111\n".to_owned() + &place(1, "PAPER / 2") + &place(2, "PAPER / 3") + &place(3, "INK");
+    let project = Project::new("layer-writings", &[("app.plm", &scene(&body))]);
+    let json = project.told(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"values\":[[\"PAPER / 2\",\"INK\"],[\"PAPER / 3\",\"INK\"],[\"INK\"]]"), "{json}");
+    let map = project.map();
+    assert!(step(&map).contains("color: PAPER / 2 or INK | PAPER / 3 or INK | INK"), "{map}");
+}
+
+#[test]
+fn two_writings_stay_apart_from_a_division() {
+    let one = |at: usize, size: &str| format!("  box {{ at: {at}, 0; size: {size}, 10; corner: 2 }}\n");
+    let app = scene(&(one(1, "300 / 2") + &one(2, "150") + &one(3, "150")));
+    let project = Project::new("division", &[("app.plm", &app)]);
+    let map = project.map();
+    assert!(step(&map).contains("size: 300 / 2, 10 or 150, 10"), "{map}");
+    assert!(step(&map).contains("told with ` or `"), "{map}");
+    let json = project.told(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"property\":\"size\",\"values\":[\"300 / 2, 10\",\"150, 10\"]"), "{json}");
+}
+
+/// A component `name` in the lines of a file, `body` its only element.
+fn component(name: &str, body: &str) -> String {
+    format!("  component {name}() {{\n    size: 10, 10\n    {body}\n  }}\n")
+}
+
+/// Two components that call `name`, so that it is generic.
+fn twice(name: &str) -> String {
+    format!(
+        "  component Left{name}() {{ {name}() }}\n  component Right{name}() {{ {name}() }}\n  Left{name}()\n  Right{name}()\n"
+    )
+}
+
+const CARD: &str = "box { at: 0, 0; size: 456, 64; corner: 16 }";
+
+#[test]
+fn an_existing_component_has_steps_of_its_own() {
+    let card = component("Card", CARD) + &twice("Card");
+    let map = run("call-steps", &format!("{card}{}", cards(3, "456, 64")));
+    let found = step(&map);
+    assert!(found.contains("steps to call an existing component"), "{map}");
+    assert!(found.contains("replace each drawing by the call"), "{map}");
+    assert!(!found.contains("write the component"), "{map}");
+    assert!(!found.contains("steps to make a new component"), "{map}");
+    let map = run("mixed-steps", &format!("{card}{}{}", cards(3, "456, 64"), cards_from(900, 3, "300, 30")));
+    let found = step(&map);
+    assert!(found.contains("steps to call an existing component (drawings whose destination says `call`)"), "{map}");
+    assert!(found.contains("steps to make a new component (drawings whose destination says `new component`)"), "{map}");
+}
+
+#[test]
+fn a_component_that_carries_one_layer_is_not_the_destination() {
+    let plate = component("Plate", "box { at: 0, 0; size: 40, 40; corner: 8 }") + &twice("Plate");
+    let both = |at: usize| {
+        format!("  box {{ at: {at}, 0; size: 40, 40; corner: 8 }}\n  box {{ at: {at}, 0; size: 20, 20; corner: 4 }}\n")
+    };
+    let map = run("one-layer", &(plate + &both(100) + &both(150) + &both(199)));
+    let found = step(&map);
+    assert!(
+        found.contains("`Plate` (app.plm:2, generic) carries only box 40, 40, corner 8: not the destination"),
+        "{map}"
+    );
+    assert!(!found.contains("call `Plate`"), "{map}");
+    assert!(found.contains("new component in app.plm"), "{map}");
+}
+
+/// A library whose two components each draw a card: places that are not in the file of the scene.
+fn rows(imports: &str) -> String {
+    let row =
+        |name: &str, count| format!("  component {name}() {{\n    size: 10, 10\n{}  }}\n", cards(count, "456, 64"));
+    format!("{imports}library Rows {{\n{}{}}}\n", row("First", 2), row("Second", 1))
+}
+
+const ROWS: &str = "  First()\n  Second()\n";
+
+#[test]
+fn a_call_from_another_file_writes_its_import() {
+    let kit = format!("library Kit {{\n{}}}\n", component("Card", CARD));
+    let app = format!("import \"lib/kit.plm\"\nimport \"lib/rows.plm\"\n{}", scene(&(twice("Card") + ROWS)));
+    let map = map_of("call-import", &[("app.plm", &app), ("lib/kit.plm", &kit), ("lib/rows.plm", &rows(""))]);
+    let found = step(&map);
+    assert!(found.contains("call `Card` (lib/kit.plm:2"), "{map}");
+    assert!(found.contains("lib/rows.plm adds `import \"kit.plm\"`"), "{map}");
+}
+
+#[test]
+fn a_call_that_would_import_in_a_circle_is_not_proposed() {
+    let kit = format!("import \"rows.plm\"\nlibrary Kit {{\n{}}}\n", component("Card", CARD));
+    let app = format!("import \"lib/kit.plm\"\n{}", scene(&(twice("Card") + ROWS)));
+    let map = map_of("call-circle", &[("app.plm", &app), ("lib/kit.plm", &kit), ("lib/rows.plm", &rows(""))]);
+    let found = step(&map);
+    assert!(found.contains("circle of imports"), "{map}");
+    assert!(!found.contains("call `Card`"), "{map}");
+    assert!(found.contains("new component in "), "{map}");
+    assert!(!found.contains("new component in lib/kit.plm"), "{map}");
+}
+
+#[test]
+fn a_component_outside_a_library_asked_by_another_file_is_moved() {
+    let app = format!("import \"lib/rows.plm\"\n{}", scene(&(component("Card", CARD) + &twice("Card") + ROWS)));
+    let map = map_of("move", &[("app.plm", &app), ("lib/rows.plm", &rows(""))]);
+    let found = step(&map);
+    assert!(found.contains("is declared outside a library and lib/rows.plm cannot import it"), "{map}");
+    assert!(found.contains("move `Card` into lib/components.plm, then call it"), "{map}");
+    assert!(found.contains("create lib/components.plm"), "{map}");
+    assert!(found.contains("app.plm adds `import \"lib/components.plm\"`"), "{map}");
+    assert!(found.contains("lib/rows.plm adds `import \"components.plm\"`"), "{map}");
+    // It reads a state of its scene: it cannot be moved.
+    let state = component("Card", "box { at: 0, 0; size: 456, 64; corner: 16; show: on }");
+    let app =
+        format!("import \"lib/rows.plm\"\n{}", scene(&(format!("  fact on = 0\n{state}") + &twice("Card") + ROWS)));
+    let map = map_of("no-move", &[("app.plm", &app), ("lib/rows.plm", &rows(""))]);
+    let found = step(&map);
+    assert!(found.contains("it reads on, so it cannot be moved"), "{map}");
+    assert!(!found.contains("call it"), "{map}");
+    assert!(found.contains("new component in lib/rows.plm, where all its places are"), "{map}");
+}
+
+#[test]
+fn an_existing_components_folder_is_one_the_scene_reaches_by_its_whole_name() {
+    let library = "library Kit {\n  let GAP = 4\n}\n";
+    let part = |name: &str, count| format!("part {name} {{\n{}}}\n", cards(count, "456, 64"));
+    let app = |import: &str| format!("import \"{import}\"\n{}", including(&["pages/a.plm", "pages/b.plm"]));
+    let found_in = |name: &str, import: &str| {
+        let files = [
+            ("app.plm", app(import)),
+            (import, library.to_owned()),
+            ("pages/a.plm", part("A", 2)),
+            ("pages/b.plm", part("B", 1)),
+            ("elsewhere/components/other.plm", library.to_owned()),
+        ];
+        let files: Vec<(&str, &str)> = files.iter().map(|(path, body)| (*path, body.as_str())).collect();
+        map_of(name, &files)
+    };
+    let map = found_in("subcomponents", "ui/subcomponents/kit.plm");
+    assert!(step(&map).contains("create pages/components.plm"), "{map}");
+    let map = found_in("components-reached", "ui/components/kit.plm");
+    assert!(step(&map).contains("create ui/components/components.plm"), "{map}");
+}
+
+#[test]
+fn generic_components_outside_a_library_choose_the_folder() {
+    let kit = format!("library Kit {{\n{}}}\n", component("Dot", "ellipse { at: 2, 2; radius: 2 }"));
+    let lib = "library Lib {\n  let GAP = 4\n}\n";
+    let dots =
+        component("Pip", "ellipse { at: 2, 2; radius: 2 }") + &component("Peg", "ellipse { at: 2, 2; radius: 2 }");
+    let part = format!("part P {{\n{dots}{}{}}}\n", twice("Pip"), twice("Peg"));
+    let app = format!(
+        "import \"ui/kit.plm\"\nimport \"parts/lib.plm\"\n{}",
+        scene(&format!("  include \"parts/p.plm\"\n{}{}", twice("Dot"), cards(3, "456, 64")))
+    );
+    let map =
+        map_of("counted", &[("app.plm", &app), ("ui/kit.plm", &kit), ("parts/lib.plm", lib), ("parts/p.plm", &part)]);
+    assert!(step(&map).contains("new component in parts/lib.plm"), "{map}");
+}
+
+#[test]
+fn two_libraries_of_one_folder_say_why_each_is_chosen() {
+    let dot = |name: &str| component(name, "ellipse { at: 2, 2; radius: 2 }");
+    let kit = format!("import \"rows.plm\"\nlibrary Kit {{\n{}{}}}\n", dot("Dot"), dot("Pip"));
+    let other = format!("library Other {{\n{}}}\n", dot("Peg"));
+    let calls = twice("Dot") + &twice("Pip") + &twice("Peg") + ROWS + &cards_from(900, 3, "300, 30");
+    let app = format!("import \"ui/kit.plm\"\nimport \"ui/other.plm\"\n{}", scene(&calls));
+    let files = [("app.plm", app.as_str()), ("ui/kit.plm", &kit), ("ui/other.plm", &other), ("ui/rows.plm", &rows(""))];
+    let map = map_of("why", &files);
+    let found = step(&map);
+    assert!(
+        found.contains(
+            "new component in ui/kit.plm, a library of the folder with the most generic components (2 in this file)"
+        ),
+        "{map}"
+    );
+    assert!(found.contains("new component in ui/other.plm: ui/kit.plm would be imported in a circle"), "{map}");
+}
+
+#[test]
+fn a_drawing_of_two_scenes_is_told_once_then_by_its_new_places() {
+    let shared = format!("part S {{\n{}}}\n", cards(3, "456, 64"));
+    let one = "scene One {\n  include \"shared.plm\"\n}\n";
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n{}}}\n", cards_from(900, 1, "456, 64"));
+    let map = map_of("repeat", &[("one.plm", one), ("two.plm", &two), ("shared.plm", &shared)]);
+    let found = step(&map);
+    assert_eq!(found.matches("destination:").count(), 1, "{map}");
+    assert!(
+        found.contains("box 456, 64, corner 16: told under scene One; 1 new place, of the same component"),
+        "{map}"
+    );
+    assert!(found.contains("two.plm:3"), "{map}");
+    assert_eq!(found.matches("shared.plm:2").count(), 1, "{map}");
 }

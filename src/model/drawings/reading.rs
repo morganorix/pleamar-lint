@@ -57,7 +57,7 @@ pub(super) enum Word {
     /// What belongs to the place: a parameter, the variable of a turn, a property it declares.
     Own,
     /// A `let` declared around it: its atoms, and what it holds as words.
-    Local(Vec<Atom>, Vec<Word>),
+    Local(Vec<Atom>, Vec<Word>, String),
     /// A name of the file or of what it sees, or one that nothing declares.
     Name(String),
 }
@@ -94,7 +94,7 @@ struct Local {
 
 /// The words of `words`, those of the `let`s it holds counted too.
 fn length(words: &[Word]) -> usize {
-    words.iter().map(|word| if let Word::Local(_, held) = word { length(held) } else { 1 }).sum()
+    words.iter().map(|word| if let Word::Local(_, held, _) = word { length(held) } else { 1 }).sum()
 }
 
 /// The tokens as written, one space between them.
@@ -188,7 +188,7 @@ impl Walk {
                 }
             }
             found.push(match self.local(first) {
-                Some(Local { atoms, text: Some(text) }) => Word::Local(atoms.clone(), text.clone()),
+                Some(Local { atoms, text: Some(text) }) => Word::Local(atoms.clone(), text.clone(), name),
                 Some(Local { text: None, .. }) => Word::Own,
                 None => Word::Name(name),
             });

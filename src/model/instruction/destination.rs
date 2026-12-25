@@ -109,9 +109,10 @@ impl Placement<'_> {
     /// The file of values to create, or the one of that name.
     fn theme(&self) -> String {
         let paths = || self.files.by_path.keys().copied().filter(|path| !is_aside(path));
+        let file_name = format!("{}.plm", default_name::THEME);
         let existing = paths().find(|path| {
             let name = path.rsplit('/').next().unwrap_or_default();
-            name.eq_ignore_ascii_case("theme.plm")
+            name.eq_ignore_ascii_case(&file_name)
                 && self.files.by_path.get(path).is_some_and(|file| file.is_library && !file.is_generated)
         });
         if let Some(path) = existing {

@@ -170,7 +170,8 @@ step is [the second one](#the-second-step-components). The thresholds below are 
   names the component declares as parameters or properties, and the state and properties of the scene. A `let` is
   never left out: it is its value when that is fixed, and otherwise what it holds (a colour, a duration, a
   percentage, a call, another name), a `let` computed from a state not being a state; beyond the depth limits its name
-  stays written. The answer does not depend on the order in which names are looked up. A name that nothing declares (`low`, `high`, `linear`) stays as written. It is listed and does not change the answer.
+  stays written. The answer does not depend on the order in which names are looked up. A name that nothing declares
+  (`low`, `high`, `linear`) stays as written. It is listed and does not change the answer.
 - **Answer**, for each scene and for the project (its main scenes, the gravest first):
 
   | Answer | When |
@@ -198,21 +199,30 @@ when the command targets such a scene, it is judged as the others, as for the va
 
 - **Entries.** For each main scene, at most five drawings, the most copied first, then `and N more`. Drawings that
   are always at the same positions of the same blocks (the layers of one plate) are one entry, in the order they are
-  written. A drawing told under an earlier scene is not told again. For each: measures, places, what is fixed (goes
-  into the component), what differs (parameters, with the value of each place when there are few and short), and the
-  states read (passed by the caller). A measure written under several names is told with each, joined by ` / `.
-- **Destination.**
+  written. A drawing told under an earlier scene is not told in full again: a reference names that scene and gives
+  only the new places. For each: measures, places, what is fixed (goes into the component), what differs
+  (parameters, with the value of each place when there are few and short), and the states read (passed by the
+  caller). A measure written under several names is told with each, joined by ` or ` (never `/`, which divides).
+- **Destination.** A component is a destination only when it carries all the layers of the drawing and every place
+  can call it, with an `import` if needed and never in a circle. Otherwise the step says why it is not.
 
   | When | Destination |
   |---|---|
-  | a generic or shared component carries the drawing | call it, or add it a parameter with a default that keeps its callers identical |
-  | several carry it | a question, the default being the most called |
-  | none, and there are generic components | a new component in the library of the folder with the most of them that the scene reaches |
+  | a component carries the drawing and the places can call it | call it |
+  | several do | a question, the default being the most called |
+  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it |
+  | else, and there are generic components | a new component in a library of the folder with the most of them |
   | no generic component, all places in one file | a new component in that file |
-  | no generic component, several files | a new library, in an existing folder; `components/` only when two libraries are needed |
+  | no generic component, several files | a new library |
 
-- **With it:** the imports to add, the gestures in order, the rules of the language that the step needs (checked
-  with `pleamar --check`, [language reference](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)),
+  Generic components count for their folder whether or not they are in a library. The folder is one the scene
+  reaches and that has a library the places can import without a circle; the line says why that library. A new
+  library goes in a folder named `components` (the whole name) that the concerned scenes reach, else in the folder
+  of the places; `components/` is created only when two libraries are needed.
+
+- **With it:** the imports to add, the gestures in order (one set to call a component, one to make one), the rules
+  of the language that the step needs (checked with `pleamar --check`,
+  [language reference](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)),
   the questions of meaning with their default, the checks (text, images, this map, the checks of the project) and
   when the step is done. The linter cannot know what was left on purpose: a later run tells it again.
 
@@ -222,8 +232,10 @@ when the command targets such a scene, it is judged as the others, as for the va
 renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and common values with their places),
 `scenes`, `duplicates` and `overrides` (`name`, `path`, `line`, `spring`, `value`, `common_path`, `common_line`,
 `common_value`), `unnameable`, `component_instruction` (`null` unless the second step is given: `scenes`, each with
-`name`, `path`, `pieces` of `shape`, `places`, `fixed`, `parameters`, `state`, `destination` (`kind`: `call`,
-`generic folder`, `same file` or `library`) and `importers`, and `more`; then `check`, `filmed`, `known_names`,
+`name`, `path`, `pieces` of `shape`, `places`, `fixed` (`property`, `values`: each writing), `parameters`
+(`property`, `values`: for each place, its writings), `state`, `destination` (`kind`: `call`, `generic folder`,
+`same file` or `library`, `candidates`, `passed_over`), `moved`, `refused` and `importers`, `again` (`shape`,
+`scene`, `places`) and `more`; then `check`, `filmed`, `known_names`,
 `unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
 files set aside that write cited values, each with its count of places), `units`, `doubts`, `components` (`answer`,

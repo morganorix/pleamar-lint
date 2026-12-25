@@ -402,7 +402,7 @@ pub(in crate::model) fn statements(all: &[Token]) -> Vec<(Vec<Token>, Option<&'s
                 let next = all.iter().skip(position + 1).find(|later| later.kind != Kind::Line);
                 let goes_on = |mark: &Kind| matches!(mark, Kind::Mark(mark) if !matches!(*mark, ")" | "]" | "{" | "}" | ";" | "~"));
                 // `->` closes the declaration of an event, and the `%` of `50%` is the unit of its number:
-                // nothing follows either.
+                // nothing follows either. `%` is never an operator (language reference §2: the remainder is `mod`).
                 let is_unit = matches!(current.as_slice(), [.., number, sign]
                     if matches!(number.kind, Kind::Number(_)) && sign.kind == Kind::Mark("%"));
                 let open =

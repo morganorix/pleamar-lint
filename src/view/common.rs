@@ -1,5 +1,20 @@
 //! The sentences and forms that both steps and the drawings share.
 
+use crate::model::drawings::Spot;
+use std::collections::BTreeMap;
+
+/// The places, one line for each file: `path:line,line`.
+pub(super) fn spot_lines<'spot>(spots: impl Iterator<Item = &'spot Spot>) -> impl Iterator<Item = String> {
+    let mut found: BTreeMap<&str, BTreeMap<usize, usize>> = BTreeMap::new();
+    for spot in spots {
+        *found.entry(&spot.path).or_default().entry(spot.line).or_default() += 1;
+    }
+    found.into_iter().map(|(path, lines)| {
+        let each: Vec<String> = lines.into_iter().map(|(line, count)| counted_line(line, count)).collect();
+        format!("        {path}:{}", each.join(","))
+    })
+}
+
 /// The words for a test, an example or a prototype.
 pub const ASIDE: &str = "test, example or prototype";
 
@@ -36,7 +51,7 @@ pub(super) fn image_lines(filmed: &[String], lines: &mut Vec<String>) {
 
 /// The files of a step that a scene to check reads, one line for those scenes.
 pub(super) fn unchecked_files(unchecked: &[(String, Vec<String>)]) -> Vec<String> {
-    let mut found: std::collections::BTreeMap<&[String], Vec<&str>> = std::collections::BTreeMap::new();
+    let mut found: BTreeMap<&[String], Vec<&str>> = BTreeMap::new();
     for (file, scenes) in unchecked {
         found.entry(scenes).or_default().push(file);
     }

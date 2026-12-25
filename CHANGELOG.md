@@ -56,7 +56,8 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
-- Rules `redrawn-shape` (a shape of the size and corner that a component declares to be, written again) and
+- Rules `redrawn-shape` (a shape of the size and corner that a component declares to be, written again; an
+  ellipse counts, an image does not, and a fault needs a `let` that both sizes are written with) and
   `redrawn-motion` (one animation written twice or more in a scene, the members of one group counting as one), in
   the starting configuration with `report = true` ([rules](docs/rules.md#redrawn-shape)).
 - `--structure` judges the last three stages instead of saying that they come later: sequences of calls assembled the

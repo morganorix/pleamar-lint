@@ -1,14 +1,15 @@
 //! `redrawn-motion`: one animation (a property, its `follow` and its reset at once, parameters and
-//! state apart; the members of one group of one block are one) written twice or more in the files
-//! of a scene, each scene judged by itself. With one generic or shared component that carries it,
+//! state apart; the members of one group of one block are one, in any order) written twice or more
+//! in the files of a scene, each scene judged by itself and two animations of one line apart. With one generic or shared component that carries it,
 //! the other places are faults, those of that component after its first one too; with none, every
 //! place is; with several, every place is a doubt. Generated files are not read.
 
 use crate::core::path::extension;
+use crate::model::configuration::NoOptions;
 use crate::model::drawings::{Candidate, Seen, Spot, motions_by_scene};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::redrawn::{NoOptions, located, named};
+use crate::model::rules::redrawn::{located, named, one_by_place};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Name of the kind of rule.
@@ -40,8 +41,8 @@ impl Configurable for RedrawnMotion {
 }
 
 /// The places of one scene that write an animation twice or more.
-fn gather(seen: &[Seen]) -> BTreeMap<Spot, Place> {
-    let mut places: BTreeMap<Spot, Place> = BTreeMap::new();
+fn gather(seen: &[Seen]) -> BTreeMap<(Spot, String), Place> {
+    let mut places: BTreeMap<(Spot, String), Place> = BTreeMap::new();
     let mut same: BTreeMap<&str, Vec<&Seen>> = BTreeMap::new();
     for one in seen {
         same.entry(&one.what).or_default().push(one);
@@ -50,7 +51,7 @@ fn gather(seen: &[Seen]) -> BTreeMap<Spot, Place> {
         let originals: BTreeSet<&Candidate> = all.iter().filter_map(|one| one.carrier.as_ref()).collect();
         let first = all.iter().filter(|one| one.carrier.is_some()).map(|one| &one.spot).min();
         for one in all {
-            let place = places.entry(one.spot.clone()).or_default();
+            let place = places.entry((one.spot.clone(), one.what.clone())).or_default();
             place.originals.extend(originals.iter().copied().cloned());
             place.others.extend(all.iter().map(|other| other.spot.clone()).filter(|spot| *spot != one.spot));
             place.is_carrier |= one.carrier.is_some();
@@ -94,16 +95,10 @@ impl Rule for RedrawnMotion {
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
         let scenes: Vec<Source<'_>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
-        // One finding for a place: a fault of one scene before a doubt of another.
-        let mut findings: BTreeMap<Spot, LineFinding> = BTreeMap::new();
-        for seen in motions_by_scene(&scenes) {
-            for (spot, place) in gather(&seen) {
-                let Some(finding) = judged(spot.line, &place) else { continue };
-                if findings.get(&spot).is_none_or(|held| held.is_doubt() && !finding.is_doubt()) {
-                    findings.insert(spot, finding);
-                }
-            }
-        }
-        located(files, findings.into_iter().map(|(spot, finding)| (spot.path, finding)))
+        let judged_by_scene = motions_by_scene(&scenes).into_iter().flat_map(|seen| {
+            let places = gather(&seen).into_iter();
+            places.filter_map(|(at, place)| Some((judged(at.0.line, &place)?, at)))
+        });
+        located(files, one_by_place(judged_by_scene))
     }
 }

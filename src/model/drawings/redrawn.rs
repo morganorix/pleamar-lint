@@ -1,7 +1,7 @@
 //! What each scene draws and moves, place by place, and the faces of the components it reaches:
 //! what `redrawn-shape` and `redrawn-motion` judge.
 
-use super::faces::{Face, Fill, Places, face_of};
+use super::faces::{Declared, Face, Fill, Places, covered, face_of, is_round, is_shape, lets_of};
 use super::measure::Env;
 use super::reading::Drawn;
 use super::{Candidate, Carriers, Lets, Outline, Spot, carrier_of, carriers, fixed_in, moves, outline_of, stacks_of};
@@ -22,7 +22,7 @@ pub(in crate::model) struct Seen {
 
 /// The shapes one above the other at one place, as one scene sees them.
 #[derive(Debug, Clone)]
-pub(in crate::model) struct Shape {
+pub(in crate::model) struct Shape<'files> {
     pub spot: Spot,
     /// Kind, measures and corner, as told.
     pub what: String,
@@ -30,30 +30,40 @@ pub(in crate::model) struct Shape {
     /// Empty when the corners are square.
     pub corner: Vec<i64>,
     pub fill: Fill,
-    /// Whether one of its measures is written with a name.
+    /// Whether one of its own measures, a zone apart, is written with a name.
     pub is_named: bool,
+    /// The `let`s its size is written with.
+    pub lets: Declared<'files>,
     /// The component it is written in.
     pub component: Option<String>,
 }
 
 /// The shapes of one scene and the faces of the components it reaches.
 #[derive(Debug, Default)]
-pub(in crate::model) struct ShapeScene {
-    pub shapes: Vec<Shape>,
-    pub faces: Vec<Face>,
+pub(in crate::model) struct ShapeScene<'files> {
+    pub shapes: Vec<Shape<'files>>,
+    pub faces: Vec<Face<'files>>,
 }
 
-/// The shapes of the file `path` whose measures are fixed.
-fn shapes_of<'files>(lets: &mut Lets<'files, 'files>, path: &'files str, drawn: &'files Drawn) -> Vec<Shape> {
+/// The shapes of the file `path` whose measures are fixed, images apart.
+fn shapes_of<'files>(lets: &mut Lets<'files, 'files>, path: &'files str, drawn: &'files Drawn) -> Vec<Shape<'files>> {
     let env = Env::new();
-    let mut fixed = fixed_in(lets, path, &env);
+    let stacks = stacks_of(drawn, &mut fixed_in(lets, path, &env));
     let mut found = Vec::new();
-    for stack in stacks_of(drawn, &mut fixed).into_values() {
-        let Some(Outline { first, told, size, corner }) = outline_of(&stack, &mut fixed) else { continue };
-        let fill = Fill::of(stack.elements.iter().copied().filter(|element| !element.is_zone));
-        let is_named = stack.elements.iter().any(|element| element.is_named);
+    for mut stack in stacks.into_values() {
+        stack.elements.retain(|element| is_shape(element));
+        let outline = outline_of(&stack, &mut fixed_in(lets, path, &env));
+        let Some(Outline { first, told, size, corner }) = outline else { continue };
+        // An ellipse covers a square that its radius rounds.
+        let corner = if is_round(first) { size.clone() } else { corner };
+        let size = covered(first, size);
+        let shapes = || stack.elements.iter().copied().filter(|element| !element.is_zone);
+        let fill = Fill::of(shapes());
+        let is_named = shapes().any(|element| element.is_named);
+        let declared = lets_of(lets, path, shapes().flat_map(|element| &element.measures.size));
         let spot = Spot { path: path.to_owned(), line: first.line };
-        found.push(Shape { spot, what: told, size, corner, fill, is_named, component: first.component.clone() });
+        let component = first.component.clone();
+        found.push(Shape { spot, what: told, size, corner, fill, is_named, lets: declared, component });
     }
     found
 }
@@ -61,7 +71,7 @@ fn shapes_of<'files>(lets: &mut Lets<'files, 'files>, path: &'files str, drawn: 
 /// What `seen` finds in each scene of the project whose scene files are `sources`.
 fn by_scene<Found>(
     sources: &[Source<'_>],
-    seen: impl for<'files> Fn(
+    mut seen: impl for<'files> FnMut(
         &mut Lets<'files, 'files>,
         &'files Construction,
         &Carriers<'_>,
@@ -80,8 +90,11 @@ fn by_scene<Found>(
     each.collect()
 }
 
-/// The shapes and faces of each scene, those of generated files left out.
-pub(in crate::model) fn shapes_by_scene(sources: &[Source<'_>]) -> Vec<ShapeScene> {
+/// What `judged` tells of the shapes and faces of each scene, those of generated files left out.
+pub(in crate::model) fn shapes_by_scene<Found>(
+    sources: &[Source<'_>],
+    mut judged: impl FnMut(&ShapeScene<'_>) -> Found,
+) -> Vec<Found> {
     by_scene(sources, |lets, map, _, files, scene| {
         let mut found = ShapeScene::default();
         let mut places = Places::new();
@@ -99,7 +112,7 @@ pub(in crate::model) fn shapes_by_scene(sources: &[Source<'_>]) -> Vec<ShapeScen
             let component = Candidate { name: unit.name.clone(), path: unit.path.clone(), line: unit.line };
             found.faces.extend(face_of(lets, &places, &unit.path, component));
         }
-        found
+        judged(&found)
     })
 }
 
@@ -109,17 +122,25 @@ pub(in crate::model) fn motions_by_scene(sources: &[Source<'_>]) -> Vec<Vec<Seen
     by_scene(sources, |lets, _, carriers, _, _| {
         let mut found: Vec<Seen> = Vec::new();
         let mut groups = BTreeMap::new();
+        // What each member of each animation of `found` says.
+        let mut parts: Vec<Vec<String>> = Vec::new();
         for (what, path, motion) in moves(lets) {
             if let Some(group) = &motion.group {
                 let at = *groups.entry((path, motion.block, group.as_str())).or_insert(found.len());
-                if let Some(one) = found.get_mut(at) {
-                    one.what = format!("{} & {what}", one.what);
+                if let Some(members) = parts.get_mut(at) {
+                    members.push(what);
                     continue;
                 }
             }
             let spot = Spot { path: path.to_owned(), line: motion.line };
             let carrier = carrier_of(carriers, path, motion.component.as_deref());
-            found.push(Seen { spot, what, carrier });
+            found.push(Seen { spot, what: String::new(), carrier });
+            parts.push(vec![what]);
+        }
+        // The members are told in one order, whatever that they are written in.
+        for (one, mut members) in found.iter_mut().zip(parts) {
+            members.sort();
+            one.what = members.join(" & ");
         }
         found
     })

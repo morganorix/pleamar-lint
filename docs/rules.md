@@ -806,22 +806,28 @@ small shape like it. The **face** of a component is that size, compared by **val
 from a zone at that size; from a component it calls with exactly these measures as arguments (parameters replaced by
 the arguments or the default values, a few calls followed). Else the corner is unknown. Every component a scene
 reaches is compared, whatever its role (one caller is enough). A fill and a border one above the other are one
-finding; a ring (`stroke`) and a filled shape are not the same shape.
+finding; a ring (`stroke`) and a filled shape are not the same shape. An `ellipse` of radius `r`, shape or zone,
+covers `2r, 2r` with a corner of `r`: a `34, 34` box with `corner: 17` and an ellipse of radius 17 are one shape.
+An `image` is never compared and gives no corner nor fill to a face: what it holds makes it, not its size.
+Each scene is judged by itself; a place that several scenes reach is told once, a fault before a doubt.
 
-- A **fault** when one component has this face with sure measures and the same corner; it names the component, its
-  file and line.
+- A **fault** when one component has this face with sure measures and the same corner, and a measure of both sizes
+  is written with the same `let` (the same declaration, through `import`, not only the same word); it names the
+  component, its file and line.
 - A **doubt** when several components have it, when its measures are only known by the default value of a parameter
-  (`w: number = WIDE`), when its corner is unknown, or when the shape is in a component that declares the same size.
+  (`w: number = WIDE`), when its corner is unknown, when the shape is in a component that declares the same size,
+  or when the values are equal without a common `let` (`same numbers as …`).
 - Never judged: the shapes of the only component that declares that size, a component with a measure that cannot be
   worked out, scenes that share no file, a generated file, and a shape **without a corner whose measures are bare
   numbers** (`10, 10`, a `1` px line): such numbers say nothing about where the shape comes from. A rounded corner,
-  or a measure written with a name (a `let`, one of a component included), is compared.
+  or a measure written with a name (a `let`, one of a component included), is compared. The name is read on the
+  shape itself: a zone at the same place does not make bare numbers comparable.
 
 ```toml
 [rules.redrawn-shape]
 files = ["**/*.plm"]
 ```
-Faulty (`Chip` declares `size: 40, H` and draws a box of that size with `corner: 4`):
+Faulty (`H` is a `let` of the file, `Chip` declares `size: 40, H` and draws a box of that size with `corner: 4`):
 ```
 box { from: 5, 5; size: 40, H; corner: 4 }
 ```
@@ -832,7 +838,8 @@ Exception: `// pleamar-lint: allow redrawn-shape -- a shadow of the chip` on the
 
 **Purpose:** one animation written twice or more in the files of a scene: a `prop`, its `follow` and its reset at
 once (`~0ms`), with the same spring and values; the names of parameters, turns and state are set apart. The members
-of one group (`lag.x`, `lag.y`) declared in one block are one animation. Each scene is judged by itself.
+of one group (`lag.x`, `lag.y`) declared in one block are one animation, in whatever order they are written. Two
+different animations of one line are judged apart. Each scene is judged by itself.
 
 - One generic or shared component carries it: every other place is a **fault** that names it, the second one inside
   that component too.

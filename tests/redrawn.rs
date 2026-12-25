@@ -15,6 +15,7 @@ use repository::Project;
 const SHAPE: &str = "redrawn-shape";
 const MOTION: &str = "redrawn-motion";
 
+/// The findings of the rule `name` on `files`, in order.
 fn found(name: &str, files: &[(&str, &str)]) -> Vec<Finding> {
     let text = format!("[rules.{name}]\nfiles = [\"**/*.plm\"]\n");
     let rules = active_rules(&Configuration::parse(&text).unwrap());
@@ -45,13 +46,14 @@ const LIBRARY: &str = "library K {
 }
 ";
 
+/// A scene that reaches `Chip` of `LIBRARY`, then writes `body`.
 fn scene(body: &str) -> String {
     format!("import \"k.plm\"\nscene S {{\n    Chip()\n    One()\n{body}}}\n")
 }
 
 #[test]
 fn shape_of_a_component_drawn_again_is_a_fault_that_names_it() {
-    let scene = scene("    box { from: 5, 5; size: 40, 20; corner: 4; color: #fff }\n");
+    let scene = scene("    box { from: 5, 5; size: 40, 2 * HALF; corner: 4; color: #fff }\n");
     let findings = found(SHAPE, &[("k.plm", LIBRARY), ("s.plm", &scene)]);
     assert_eq!(lines(&findings), (vec![("s.plm", 5)], vec![]), "{findings:?}");
     assert!(findings[0].message.contains("`Chip`") && findings[0].message.contains("k.plm:3"), "{findings:?}");
@@ -60,7 +62,7 @@ fn shape_of_a_component_drawn_again_is_a_fault_that_names_it() {
 #[test]
 fn shape_with_fill_and_border_at_one_place_is_one_finding() {
     let scene = scene(
-        "    box { from: 5, 5; size: 40, 20; corner: 4; color: #fff }\n    box { from: 5, 5; size: 40, 20; corner: 4; stroke: 1 }\n",
+        "    box { from: 5, 5; size: 40, 2 * HALF; corner: 4; color: #fff }\n    box { from: 5, 5; size: 40, 2 * HALF; corner: 4; stroke: 1 }\n",
     );
     let findings = found(SHAPE, &[("k.plm", LIBRARY), ("s.plm", &scene)]);
     assert_eq!(lines(&findings), (vec![("s.plm", 5)], vec![]), "{findings:?}");
@@ -134,7 +136,7 @@ fn shape_without_corner_nor_named_measure_or_not_computable_is_silent() {
 
 #[test]
 fn shape_in_a_generated_file_is_silent() {
-    let generated = "// generated: do not edit\nbox { from: 5, 5; size: 40, 20; corner: 4 }\n";
+    let generated = "// generated: do not edit\nbox { from: 5, 5; size: 40, 2 * HALF; corner: 4 }\n";
     let scene = scene("    include \"g.plm\"\n");
     let findings = found(SHAPE, &[("k.plm", LIBRARY), ("g.plm", generated), ("s.plm", &scene)]);
     assert!(findings.is_empty(), "{findings:?}");
@@ -143,7 +145,7 @@ fn shape_in_a_generated_file_is_silent() {
 #[test]
 fn shape_allowed_with_a_reason_is_silent() {
     let scene = scene(
-        "    // pleamar-lint: allow redrawn-shape -- a shadow of the chip\n    box { from: 5, 5; size: 40, 20; corner: 4 }\n",
+        "    // pleamar-lint: allow redrawn-shape -- a shadow of the chip\n    box { from: 5, 5; size: 40, 2 * HALF; corner: 4 }\n",
     );
     let findings = found(SHAPE, &[("k.plm", LIBRARY), ("s.plm", &scene)]);
     assert!(findings.is_empty(), "{findings:?}");
@@ -152,18 +154,18 @@ fn shape_allowed_with_a_reason_is_silent() {
 /// The findings of `redrawn-shape` for a scene that draws `shapes` and calls `calls`, the
 /// components `library` being declared in the scene file.
 fn shapes_beside(library: &str, calls: &str, shapes: &str) -> Vec<Finding> {
-    let scene = format!("scene S {{\n{calls}\n{shapes}\n}}\n{library}");
+    let scene = format!("scene S {{ let W = 40\n{calls}\n{shapes}\n}}\n{library}");
     found(SHAPE, &[("s.plm", &scene)])
 }
 
-const BOX: &str = "box { from: 5, 5; size: 40, 20; corner: 4 }";
+const BOX: &str = "box { from: 5, 5; size: W, 20; corner: 4 }";
 
 #[test]
 fn face_takes_the_corner_of_a_shape_of_its_own_size_and_computes_the_measures() {
-    let library = "component A() { let W = 2 * 20
-    size: W, 20
+    let library = "component A() { let D = W
+    size: D, 20
     box { from: 0, 0; size: 8, 8; corner: 2 }
-    box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    box { from: 0, 0; size: W, 20; corner: 4 } }";
     let findings = shapes_beside(library, "A()", BOX);
     assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
     let inner = shapes_beside(library, "A()", "box { from: 5, 5; size: 8, 8; corner: 2 }");
@@ -172,55 +174,55 @@ fn face_takes_the_corner_of_a_shape_of_its_own_size_and_computes_the_measures() 
 
 #[test]
 fn face_takes_the_corner_of_a_zone_of_its_size() {
-    let library = "component A() { size: 40, 20
-    zone box hit { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let library = "component A() { size: W, 20
+    zone box hit { from: 0, 0; size: W, 20; corner: 4 } }";
     let findings = shapes_beside(library, "A()", BOX);
     assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
-    let square = shapes_beside(library, "A()", "box { from: 5, 5; size: 40, 20; corner: 9 }");
+    let square = shapes_beside(library, "A()", "box { from: 5, 5; size: W, 20; corner: 9 }");
     assert!(square.is_empty(), "{square:?}");
 }
 
 #[test]
 fn face_takes_the_corner_of_a_component_called_with_its_measures() {
-    let library = "component A() { size: 40, 20
+    let library = "component A() { size: W, 20
     B(40, 20) }
 component B(w: number, h: number) { C(w: w, h: h) }
 component C(w: number, h: number, r: number = 4) { box { from: 0, 0; size: w, h; corner: r } }";
     let findings = shapes_beside(library, "A()", BOX);
     assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
-    let other = shapes_beside(library, "A()", "box { from: 5, 5; size: 40, 20; corner: 9 }");
+    let other = shapes_beside(library, "A()", "box { from: 5, 5; size: W, 20; corner: 9 }");
     assert!(other.is_empty(), "{other:?}");
 }
 
 #[test]
 fn face_with_an_unknown_corner_is_a_doubt() {
-    let findings = shapes_beside("component A() { size: 40, 20\n children }", "A()", BOX);
+    let findings = shapes_beside("component A() { size: W, 20\n children }", "A()", BOX);
     assert_eq!(lines(&findings), (vec![], vec![("s.plm", 3)]), "{findings:?}");
-    let endless = "component A() { size: 40, 20\n B(40, 20) }\ncomponent B(w: number, h: number) { B(w, h) }";
+    let endless = "component A() { size: W, 20\n B(40, 20) }\ncomponent B(w: number, h: number) { B(w, h) }";
     let findings = shapes_beside(endless, "A()", BOX);
     assert_eq!(lines(&findings), (vec![], vec![("s.plm", 3)]), "{findings:?}");
 }
 
 #[test]
 fn a_component_called_once_is_an_original_and_one_the_scene_does_not_reach_is_not() {
-    let library = "component A() { size: 40, 20
-    box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let library = "component A() { size: W, 20
+    box { from: 0, 0; size: W, 20; corner: 4 } }";
     let findings = shapes_beside(library, "A()", BOX);
     assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
-    let other = format!("scene T {{\n    A()\n}}\n{library}");
-    let unrelated = found(SHAPE, &[("s.plm", &format!("scene S {{\n{BOX}\n}}\n")), ("t.plm", &other)]);
+    let other = format!("scene T {{ let W = 40\n    A()\n}}\n{library}");
+    let unrelated = found(SHAPE, &[("s.plm", &format!("scene S {{ let W = 40\n{BOX}\n}}\n")), ("t.plm", &other)]);
     assert!(unrelated.is_empty(), "{unrelated:?}");
 }
 
 #[test]
 fn shape_in_the_component_that_declares_the_size_is_silent_unless_two_declare_it() {
-    let one = "component A() { size: 40, 20
-    box { from: 0, 0; size: 40, 20; corner: 4 }
-    box { from: 1, 1; size: 40, 20; corner: 9 } }";
+    let one = "component A() { size: W, 20
+    box { from: 0, 0; size: W, 20; corner: 4 }
+    box { from: 1, 1; size: W, 20; corner: 9 } }";
     let findings = shapes_beside(one, "A()", "");
     assert!(findings.is_empty(), "{findings:?}");
-    let two = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }
-component B() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let two = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }
+component B() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
     let findings = shapes_beside(two, "A()\nB()", "");
     assert_eq!(lines(&findings).0, vec![], "{findings:?}");
     assert_eq!(lines(&findings).1.len(), 2, "{findings:?}");
@@ -228,18 +230,18 @@ component B() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
 
 #[test]
 fn component_with_a_measure_that_cannot_be_worked_out_is_silent() {
-    let library = "component A(w: number) { size: w, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
+    let library = "component A(w: number) { size: w, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
     let findings = shapes_beside(library, "A(40)", BOX);
     assert!(findings.is_empty(), "{findings:?}");
 }
 
 #[test]
 fn a_ring_is_not_a_full_shape() {
-    let full = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }";
-    let ring = "box { from: 5, 5; size: 40, 20; corner: 4; stroke: 1 }";
+    let full = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
+    let ring = "box { from: 5, 5; size: W, 20; corner: 4; stroke: 1 }";
     let findings = shapes_beside(full, "A()", ring);
     assert!(findings.is_empty(), "{findings:?}");
-    let ringed = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4; stroke: 1 } }";
+    let ringed = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4; stroke: 1 } }";
     let findings = shapes_beside(ringed, "A()", BOX);
     assert!(findings.is_empty(), "{findings:?}");
     let findings = shapes_beside(ringed, "A()", ring);
@@ -248,19 +250,115 @@ fn a_ring_is_not_a_full_shape() {
 
 #[test]
 fn two_shapes_of_one_line_are_judged_apart() {
-    let library = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20; corner: 4 } }
-component B() { size: 30, 20\n box { from: 0, 0; size: 30, 20; corner: 4 } }";
-    let shapes = "box { from: 5, 5; size: 40, 20; corner: 4 } box { from: 50, 5; size: 30, 20; corner: 4 }";
+    let library = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }
+component B() { size: W - 10, 20\n box { from: 0, 0; size: W - 10, 20; corner: 4 } }";
+    let shapes = "box { from: 5, 5; size: W, 20; corner: 4 } box { from: 50, 5; size: W - 10, 20; corner: 4 }";
     let findings = shapes_beside(library, "A()\nB()", shapes);
     assert_eq!(lines(&findings).0, vec![("s.plm", 4), ("s.plm", 4)], "{findings:?}");
 }
 
 #[test]
 fn a_let_of_a_component_is_a_named_measure() {
-    let library = "component A() { size: 40, 20\n box { from: 0, 0; size: 40, 20 } }
+    let library = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20 } }
 component B() { let W = 40\n box { from: 0, 0; size: W, 20 } }";
     let findings = shapes_beside(library, "A()\nB()", "");
-    assert_eq!(lines(&findings).0.len(), 1, "{findings:?}");
+    assert_eq!((lines(&findings).0.len(), lines(&findings).1.len()), (0, 1), "{findings:?}");
+}
+
+#[test]
+fn an_image_is_never_compared_and_gives_no_face() {
+    let library = "component A() { size: W, 20\n image { from: 0, 0; size: W, 20; corner: 9 } }";
+    let findings = shapes_beside(library, "A()", BOX);
+    assert_eq!(lines(&findings), (vec![], vec![("s.plm", 3)]), "{findings:?}");
+    assert!(findings[0].message.contains("corner is unknown"), "{findings:?}");
+    let full = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
+    let findings = shapes_beside(full, "A()", "image { from: 5, 5; size: W, 20; corner: 4 }");
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn an_ellipse_covers_twice_its_radius_with_a_corner_of_it() {
+    let zone = "component A() { size: W - 6, W - 6\n zone ellipse hit { from: 0, 0; radius: W - 23 } }";
+    let round = "box { from: 5, 5; size: W - 6, W - 6; corner: W - 23 }";
+    let findings = shapes_beside(zone, "A()", round);
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+    let findings = shapes_beside(zone, "A()", "box { from: 5, 5; size: W - 6, W - 6; corner: 9 }");
+    assert!(findings.is_empty(), "{findings:?}");
+    let boxed = "component A() { size: W - 6, W - 6\n box { from: 0, 0; size: W - 6, W - 6; corner: W - 23 } }";
+    let findings = shapes_beside(boxed, "A()", "ellipse { at: 5, 5; radius: (W - 6) / 2 }");
+    assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
+}
+
+#[test]
+fn equal_numbers_without_a_common_let_are_a_doubt() {
+    let library = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
+    let findings = shapes_beside(library, "A()", "box { from: 5, 5; size: 40, 20; corner: 4 }");
+    assert_eq!(lines(&findings), (vec![], vec![("s.plm", 3)]), "{findings:?}");
+    assert!(findings[0].message.starts_with("same numbers as `A`"), "{findings:?}");
+    // The same word, but another declaration.
+    let other = "library K {\n    let HALF = 20\n    component Tag() { size: 2 * HALF, 20\n        box { from: 0, 0; size: 40, 20; corner: 4 } }\n    component Two() { Tag() }\n}\n";
+    let scene = "import \"k.plm\"\nscene S { let HALF = 20\n    Tag()\n    Two()\n    box { from: 5, 5; size: 2 * HALF, 20; corner: 4 }\n}\n";
+    let findings = found(SHAPE, &[("k.plm", other), ("s.plm", scene)]);
+    assert_eq!(lines(&findings), (vec![], vec![("s.plm", 5)]), "{findings:?}");
+}
+
+#[test]
+fn a_zone_does_not_name_the_measures_of_a_bare_shape() {
+    let library = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20 } }";
+    let shapes = "box { at: 5, 5; size: 40, 20 }\nzone box hit { at: 5, 5; size: W, 20 }";
+    let findings = shapes_beside(library, "A()", shapes);
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn shape_is_judged_scene_by_scene() {
+    let measures = "library M {\n    let W = 40\n}\n";
+    let library = |name: &str, user: &str| {
+        format!(
+            "import \"m.plm\"\nlibrary K {{\n    component {name}() {{ size: W, 20\n        box {{ from: 0, 0; size: W, 20; corner: 4 }} }}\n    component {user}() {{ {name}() }}\n}}\n"
+        )
+    };
+    let (one, two) = (library("Chip", "One"), library("Tag", "Two"));
+    let part = "part C {\n    box { from: 5, 5; size: W, 20; corner: 4 }\n}\n";
+    let scene = |library: &str, name: &str, user: &str| {
+        format!(
+            "import \"m.plm\"\nimport \"{library}\"\nscene S {{\n    include \"c.plm\"\n    {name}()\n    {user}()\n}}\n"
+        )
+    };
+    let (first, second) = (scene("k.plm", "Chip", "One"), scene("l.plm", "Tag", "Two"));
+    let files =
+        [("c.plm", part), ("k.plm", &one), ("l.plm", &two), ("m.plm", measures), ("s.plm", &first), ("t.plm", &second)];
+    let findings = found(SHAPE, &files);
+    assert_eq!(lines(&findings), (vec![("c.plm", 2)], vec![]), "{findings:?}");
+}
+
+#[test]
+fn two_animations_of_one_line_are_judged_apart() {
+    let both = |name: &str| {
+        format!(
+            "component {name}(isOn: bool) {{\n    prop a = 0 ~quick; prop b = 0 ~400ms\n    follow a = if(isOn, 1, 0); follow b = if(isOn, 1, 0)\n    on change isOn while not isOn {{ a: 0 ~0ms; b: 0 ~0ms }}\n}}\n"
+        )
+    };
+    let scene = format!("scene S {{\n    A(true)\n    B(true)\n}}\n{}{}", both("A"), both("B"));
+    let findings = found(MOTION, &[("s.plm", &scene)]);
+    let faults = vec![("s.plm", 6), ("s.plm", 6), ("s.plm", 11), ("s.plm", 11)];
+    assert_eq!(lines(&findings), (faults, vec![]), "{findings:?}");
+}
+
+#[test]
+fn members_of_a_group_are_compared_in_any_order() {
+    let member = |axis: &str, to: u8| {
+        format!(
+            "    prop lag.{axis} = 0 ~quick\n    follow lag.{axis} = if(isOn, {to}, 0)\n    on change isOn while not isOn {{ lag.{axis}: 0 ~0ms }}\n"
+        )
+    };
+    let component =
+        |name: &str, first: String, second: String| format!("component {name}(isOn: bool) {{\n{first}{second}}}\n");
+    let one = component("A", member("x", 1), member("y", 2));
+    let two = component("B", member("y", 2), member("x", 1));
+    let scene = format!("scene S {{\n    A(true)\n    B(true)\n}}\n{one}{two}");
+    let findings = found(MOTION, &[("s.plm", &scene)]);
+    assert_eq!(lines(&findings), (vec![("s.plm", 6), ("s.plm", 14)], vec![]), "{findings:?}");
 }
 
 /// A component that fades two members of one group.
@@ -397,7 +495,7 @@ fn motion_of_unrelated_scenes_is_silent_and_an_exception_is_accepted() {
 #[test]
 fn redrawn_rules_in_report_mode_are_listed_by_the_plan_only() {
     let config = format!("[rules.{SHAPE}]\nfiles = [\"**/*.plm\"]\nreport = true\n");
-    let scene = scene("    box { from: 5, 5; size: 40, 20; corner: 4 }\n");
+    let scene = scene("    box { from: 5, 5; size: 40, 2 * HALF; corner: 4 }\n");
     let files = [(".pleamar-lint/config.toml", config.as_str()), ("k.plm", LIBRARY), ("s.plm", scene.as_str())];
     let project = Project::new("redrawn-report", &files);
     let (code, shown) = project.run(&["--all"]);

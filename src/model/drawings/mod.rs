@@ -381,6 +381,7 @@ fn carrier_of(carriers: &Carriers<'_>, path: &str, component: Option<&str>) -> O
     Some(Candidate { name: name.to_owned(), path: path.to_owned(), line })
 }
 
+/// The generic and shared components of `map`.
 fn carriers(map: &Construction) -> Carriers<'_> {
     let units = map
         .units

@@ -227,9 +227,14 @@ fn unknown_extensions(patterns: &[String], all_files: &[&String]) -> Vec<String>
         .collect()
 }
 
+/// Whether one of `patterns` matches `path`.
+fn is_matched(path: &str, patterns: &[Pattern]) -> bool {
+    patterns.iter().any(|one| one.matches(path))
+}
+
 /// The files of `paths` that one of `patterns` matches.
 fn matched<'path>(paths: &[&'path String], patterns: &[Pattern]) -> Vec<&'path String> {
-    paths.iter().copied().filter(|path| patterns.iter().any(|one| one.matches(path))).collect()
+    paths.iter().copied().filter(|path| is_matched(path, patterns)).collect()
 }
 
 /// What keeps a rule from judging; `due` is every file but those of a tool.
@@ -254,8 +259,8 @@ fn hidden(
     }
     let matching = |patterns: &[String]| patterns.iter().map(|one| Pattern::new(one)).collect::<Vec<_>>();
     let (wanted, left) = (matching(patterns), matching(&rule.exclude.1));
-    let is_wanted = |path: &String| wanted.iter().any(|one| one.matches(path));
-    let is_left = |path: &String| left.iter().any(|one| one.matches(path));
+    let is_wanted = |path: &String| is_matched(path, &wanted);
+    let is_left = |path: &String| is_matched(path, &left);
     let mut listed = due;
     let mut targeted = matched(listed, &wanted);
     let every: Vec<&String>;
@@ -280,10 +285,10 @@ fn hidden(
     }
     let read: Vec<&String> = facts.files.iter().filter(|path| is_wanted(path)).collect();
     let excluded = read.iter().filter(|path| is_left(path)).count();
-    let due = targeted.iter().filter(|path| !is_left(path)).count();
-    if due > 0 && excluded == read.len() {
+    let kept = targeted.iter().filter(|path| !is_left(path)).count();
+    if kept > 0 && excluded == read.len() {
         let told = [
-            format!("`ignore` leaves out all {due} {} that rule `{name}` reads", files_noun(due)),
+            format!("`ignore` leaves out all {kept} {} that rule `{name}` reads", files_noun(kept)),
             "the rule judges nothing and the run says `ok`".to_owned(),
             "ignore less, or remove the rule".to_owned(),
         ];
@@ -297,7 +302,7 @@ fn hidden(
         return told(*line, seen, "what was meant to be read is not", "correct the patterns of `files`");
     }
     let (line, _) = &rule.exclude;
-    if due == 0 {
+    if kept == 0 {
         let seen = format!("`exclude` of rule `{name}` takes away all its {} files", targeted.len());
         return told(*line, seen, "the rule judges nothing and the run says `ok`", "narrow `exclude`");
     }

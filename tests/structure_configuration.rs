@@ -431,8 +431,13 @@ fn a_noted_rule_that_is_there_or_belongs_to_the_program_is_never_said_gone() {
 
 /// What is told when the only files that answer to `patterns` are ignored ones of a hidden folder.
 fn told_of_hidden_scripts(name: &str, patterns: &str, comment: &str) -> String {
+    told_of_hidden_scripts_under(name, patterns, comment, "")
+}
+
+/// The same, with `options` written after the patterns of the rule.
+fn told_of_hidden_scripts_under(name: &str, patterns: &str, comment: &str, options: &str) -> String {
     let configuration =
-        format!("[project]\n{comment}ignore = [\".claude\"]\n[rules.shell-check]\nfiles = [{patterns}]\n");
+        format!("[project]\n{comment}ignore = [\".claude\"]\n[rules.shell-check]\nfiles = [{patterns}]\n{options}");
     let files = [("app.plm", PLAIN), (".claude/a.sh", "#!/bin/sh\n"), (".claude/b.sh", "#!/bin/sh\n")];
     told(&Project::new(name, &configuration, &files).map())
 }
@@ -469,4 +474,16 @@ fn starting_patterns_answered_only_by_hidden_ignored_files_are_only_noted() {
 fn a_pattern_that_nothing_answers_is_told_even_with_ignored_files() {
     let found = told_of_hidden_scripts("hidden-nothing", "\".claude/*.py\"", "");
     assert!(line_with(&found, "shell-check").contains("matches no file"), "{found}");
+}
+
+#[test]
+fn hidden_ignored_files_that_exclude_takes_away_are_told_as_excluded() {
+    let exclude = "exclude = [\".claude/*.sh\"]\n";
+    let found = told_of_hidden_scripts_under("hidden-excluded", "\".claude/*.sh\"", "", exclude);
+    let line = line_with(&found, "shell-check");
+    assert!(
+        line.contains(&at(5)) && line.contains("`exclude` of rule `shell-check` takes away all its 2 files"),
+        "{found}"
+    );
+    assert!(!found.contains("matches no file"), "{found}");
 }

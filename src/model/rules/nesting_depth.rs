@@ -14,7 +14,7 @@ use serde::Deserialize;
 /// Name of the kind of rule.
 pub const NAME: &str = "nesting-depth";
 
-const DEFAULT_MAXIMUM_DEPTH: usize = 3;
+pub(in crate::model) const DEFAULT_MAXIMUM_DEPTH: usize = 3;
 
 /// Options of `nesting-depth`.
 #[derive(Debug, Clone, Default, Deserialize)]

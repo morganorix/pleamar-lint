@@ -1,0 +1,220 @@
+//! `--structure` judges the configuration of the project: information, never a fault.
+
+mod common;
+
+use common::text;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, configuration: &str, files: &[(&str, &str)]) -> Self {
+        let root = std::env::temp_dir().join(format!("pleamar-lint-review-{name}-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut all = files.to_vec();
+        if !configuration.is_empty() {
+            all.push((".pleamar-lint/config.toml", configuration));
+        }
+        for (path, content) in all {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        }
+        Self(root)
+    }
+
+    fn run(&self, arguments: &[&str]) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint")).args(arguments).arg(&self.0).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+
+    fn map(&self) -> String {
+        self.run(&["--structure"])
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const SCENE: &str = "scene App {\n  include \"part/a.plm\"\n}\n";
+const PART: &str = "part A {\n  box { color: #ff0000 }\n  box { color: #ff0000 }\n  box { color: #ff0000 }\n}\n";
+const PLAIN: &str = "scene App {\n  box { }\n}\n";
+
+/// The lines told about the configuration.
+fn told(map: &str) -> String {
+    let mut lines = map.lines().skip_while(|line| !line.starts_with("configuration"));
+    let mut found = vec![lines.next().unwrap_or_else(|| panic!("{map}"))];
+    found.extend(lines.take_while(|line| line.starts_with("  ")));
+    found.join("\n")
+}
+
+fn at(line: usize) -> String {
+    format!(".pleamar-lint/config.toml:{line}:")
+}
+
+#[test]
+fn an_ignored_file_that_a_scene_reaches_is_told_and_opens_the_answers() {
+    let ignored =
+        Project::new("reached", "[project]\nignore = [\"part\"]\n", &[("app.plm", SCENE), ("part/a.plm", PART)]);
+    let map = ignored.map();
+    assert!(map.contains("1 files ignored by the configuration, 1 of them reached by a scene"), "{map}");
+    assert!(map.contains("summary: values: to check"), "{map}");
+    assert!(!map.contains("colour present") && !map.contains("colour not needed"), "{map}");
+    assert!(map.contains("before step 1:"), "{map}");
+    assert!(told(&map).contains(&at(2)), "{map}");
+}
+
+#[test]
+fn an_ignored_file_that_nothing_reaches_changes_nothing() {
+    let files = [("app.plm", SCENE), ("part/a.plm", PART), ("vendor/b.plm", PART)];
+    let project = Project::new("unreached", "[project]\nignore = [\"vendor\"]\n", &files);
+    let map = project.map();
+    assert!(map.contains("1 files ignored by the configuration, 0 of them reached by a scene"), "{map}");
+    assert!(map.contains("summary: values: absent"), "{map}");
+    assert!(!map.contains("before step 1:"), "{map}");
+    assert!(!told(&map).contains("ignore"), "{map}");
+}
+
+#[test]
+fn an_ignored_scene_is_counted_and_opens_the_answer_of_the_project() {
+    let files = [("app.plm", PLAIN), ("other/b.plm", PLAIN)];
+    let project = Project::new("scene", "[project]\nignore = [\"other\"]\n", &files);
+    let map = project.map();
+    assert!(map.contains("1 files ignored by the configuration, 1 of them reached"), "{map}");
+    assert!(map.contains("summary: values: to check"), "{map}");
+}
+
+#[test]
+fn an_ignored_scene_of_a_hidden_folder_is_a_tool_file_and_changes_nothing() {
+    let files = [("app.plm", PLAIN), (".tools/trial.plm", PLAIN)];
+    let project = Project::new("hidden", "[project]\nignore = [\".tools\"]\n", &files);
+    let map = project.map();
+    assert!(map.contains("1 files ignored by the configuration, 0 of them reached"), "{map}");
+    assert!(!map.contains("to check, ") && !map.contains("summary: values: to check"), "{map}");
+    assert_eq!(told(&map).lines().count(), 1, "{map}");
+}
+
+#[test]
+fn a_rule_turned_off_is_told_and_one_left_on_is_not() {
+    let off = "[rules.whitespace]\nenabled = false\nfiles = [\"**/*.plm\"]\n";
+    let map = Project::new("off", off, &[("app.plm", PLAIN)]).map();
+    assert!(told(&map).contains(&at(2)), "{map}");
+    let on = "[rules.whitespace]\nenabled = true\nfiles = [\"**/*.plm\"]\n";
+    let map = Project::new("on", on, &[("app.plm", PLAIN)]).map();
+    assert_eq!(told(&map).lines().count(), 1, "{map}");
+}
+
+#[test]
+fn a_rule_that_reads_no_file_or_excludes_all_is_told() {
+    let configuration = "[rules.whitespace]\nfiles = [\"src/**/*.plm\"]\n[rules.body-shape-property]\nfiles = [\"*.plm\"]\nexclude = [\"app.plm\"]\n[rules.captured-name]\nfiles = [\"*.plm\"]\nexclude = [\"b.plm\"]\n";
+    let project = Project::new("empty", configuration, &[("app.plm", PLAIN)]);
+    let told = told(&project.map());
+    assert!(told.contains(&at(2)) && told.contains(&at(5)), "{told}");
+    assert!(!told.contains("captured-name"), "{told}");
+}
+
+#[test]
+fn the_faults_noted_in_the_baseline_are_counted_by_rule() {
+    let configuration = "[rules.whitespace]\nfiles = [\"*.plm\"]\n[rules.captured-name]\nfiles = [\"*.plm\"]\n";
+    let baseline = "[[entry]]\nrule = \"whitespace\"\nfile = \"app.plm\"\nline = \"x\"\ncount = 3\n";
+    let files = [("app.plm", PLAIN), (".pleamar-lint/baseline.toml", baseline)];
+    let told = told(&Project::new("baseline", configuration, &files).map());
+    assert!(told.contains(&at(1)) && told.contains("3 faults"), "{told}");
+    assert!(!told.contains("captured-name"), "{told}");
+}
+
+#[test]
+fn a_limit_beyond_twice_the_default_is_told_and_twice_is_not() {
+    let configuration =
+        |depth: usize| format!("[rules.nesting-depth]\nfiles = [\"*.luau\"]\noptions = {{ max_depth = {depth} }}\n");
+    let files = [("app.plm", PLAIN), ("a.luau", "local a = 1\n")];
+    let map = Project::new("deep", &configuration(7), &files).map();
+    assert!(told(&map).contains(&at(3)), "{map}");
+    let map = Project::new("twice", &configuration(6), &files).map();
+    assert_eq!(told(&map).lines().count(), 1, "{map}");
+}
+
+#[test]
+fn an_allowed_value_that_is_repeated_is_told_as_a_doubt() {
+    let scene = "scene App {\n  text \"a\" { size: 13 }\n  text \"b\" { size: 13 }\n  text \"c\" { size: 13 }\n}\n";
+    let configuration = |value: &str| {
+        format!("[rules.literal-outside-let]\nfiles = [\"*.plm\"]\noptions = {{ allowed = [\"{value}\"] }}\n")
+    };
+    let map = Project::new("allowed", &configuration("13"), &[("app.plm", scene)]).map();
+    assert!(told(&map).contains(&at(3)) && told(&map).contains("may"), "{map}");
+    let map = Project::new("other", &configuration("2"), &[("app.plm", scene)]).map();
+    assert_eq!(told(&map).lines().count(), 1, "{map}");
+}
+
+#[test]
+fn a_message_naming_a_file_that_is_not_there_is_told() {
+    let configuration = |file: &str| {
+        format!(
+            "[rules.colors]\nkind = \"forbidden-pattern\"\nfiles = [\"*.plm\"]\noptions = {{ pattern = 'x', message = \"use {file}\" }}\n"
+        )
+    };
+    let files = [("app.plm", PLAIN), ("src/theme.plm", "library Theme {\n}\n")];
+    let map = Project::new("gone", &configuration("src/colors.plm"), &files).map();
+    assert!(told(&map).contains(&at(4)) && told(&map).contains("src/colors.plm"), "{map}");
+    let map = Project::new("there", &configuration("theme.plm"), &files).map();
+    assert_eq!(told(&map).lines().count(), 1, "{map}");
+}
+
+#[test]
+fn a_comment_keeps_a_remark_only_counted_but_never_what_is_ignored() {
+    let configuration = "[project]\n# third party\nignore = [\"part\"]\n# not wanted here\n[rules.whitespace]\nenabled = false\nfiles = [\"*.plm\"]\n[rules.captured-name]\nenabled = false # later\nfiles = [\"*.plm\"]\n[rules.body-shape-property]\nenabled = false\nfiles = [\"*.plm\"]\n";
+    let project = Project::new("kept", configuration, &[("app.plm", SCENE), ("part/a.plm", PART)]);
+    let told = told(&project.map());
+    assert!(told.contains(&at(3)) && told.contains(&at(12)), "{told}");
+    assert!(!told.contains(&at(6)) && !told.contains(&at(9)), "{told}");
+    assert!(told.contains("2 kept on purpose, with a comment"), "{told}");
+}
+
+#[test]
+fn ten_remarks_at_most_the_gravest_first() {
+    let rule =
+        |number: usize| format!("[rules.r{number}]\nkind = \"whitespace\"\nenabled = false\nfiles = [\"*.plm\"]\n");
+    let mut configuration: String = (0..11).map(rule).collect();
+    configuration.push_str("[project]\nignore = [\"part\"]\n");
+    let project = Project::new("many", &configuration, &[("app.plm", SCENE), ("part/a.plm", PART)]);
+    let told = told(&project.map());
+    assert!(told.contains("and 2 more"), "{told}");
+    assert!(told.lines().nth(1).unwrap().contains("ignore"), "{told}");
+}
+
+#[test]
+fn without_a_configuration_one_line_says_so() {
+    let map = Project::new("none", "", &[("app.plm", PLAIN)]).map();
+    assert_eq!(told(&map), "configuration: no .pleamar-lint/config.toml", "{map}");
+    assert!(!map.contains("files ignored"), "{map}");
+}
+
+#[test]
+fn the_written_starting_configuration_gets_no_reproach() {
+    let files = [("app.plm", PLAIN), ("a.luau", "local a = 1\n"), ("run.sh", "#!/bin/sh\n")];
+    let project = Project::new("init", "", &files);
+    project.run(&["--init"]);
+    let told_full = told(&project.map());
+    assert_eq!(told_full.lines().count(), 1, "{told_full}");
+    let project = Project::new("init-no-script", "", &files[..2]);
+    project.run(&["--init"]);
+    let told = told(&project.map());
+    assert!(told.contains("nothing to read") && told.contains(".sh"), "{told}");
+    assert!(!told.contains("Fix:"), "{told}");
+}
+
+#[test]
+fn json_says_the_same_and_the_project_is_not_written() {
+    let configuration = "[rules.whitespace]\nenabled = false\nfiles = [\"*.plm\"]\n";
+    let project = Project::new("json", configuration, &[("app.plm", PLAIN)]);
+    let json = project.run(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"configuration\":{") && json.contains("\"line\":2"), "{json}");
+    assert_eq!(project.map(), project.map());
+    assert_eq!(fs::read_to_string(project.0.join(".pleamar-lint/config.toml")).unwrap(), configuration);
+}

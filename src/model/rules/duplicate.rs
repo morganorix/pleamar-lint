@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 /// Name of the kind of rule.
 pub const NAME: &str = "duplicate";
 
+/// How many files hold a match before it is told, by default.
+pub(in crate::model) const DEFAULT_MINIMUM_FILES: usize = 2;
+
 /// Options of `duplicate`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +69,7 @@ impl Configurable for Duplicate {
     fn configured(options: DuplicateOptions) -> Result<Self, String> {
         let pattern = options.pattern.ok_or("option `pattern` is missing")?.0;
         let message = required_message(options.message)?;
-        let minimum_files = options.minimum_files.unwrap_or(2);
+        let minimum_files = options.minimum_files.unwrap_or(DEFAULT_MINIMUM_FILES);
         if minimum_files < 2 {
             return Err("option `minimum_files` must be 2 or more".to_owned());
         }

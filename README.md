@@ -58,6 +58,7 @@ Rules written for your project in Rust still need Rust.
   sizes) have names, which drawings and animations are written several times, and the step to take, names first,
   then a component for each copied drawing:
   `--structure` ([docs/structure.md](docs/structure.md)).
+  It also judges the project's `config.toml`, as information only.
 - Correction of what can be proven (end spaces, useless exceptions, statements sharing a line): `--fix [--dry-run]`
   ([docs/fix.md](docs/fix.md)).
 - Renaming from a map, all or nothing: `--rename MAP [--dry-run]` ([docs/rename.md](docs/rename.md)).

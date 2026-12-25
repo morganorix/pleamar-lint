@@ -59,7 +59,9 @@ impl Answer {
             (false, false) => Self::NotNeeded,
         };
         let is_open = unread.has_missing && matches!(answer, Self::Absent | Self::NotNeeded);
-        if is_open || (unread.is_hidden && answer != Self::Bypassed) { Self::ToCheck } else { answer }
+        // An ignored file may also hold the repetition that `present` denies.
+        let is_skewed = unread.has_ignored && answer != Self::Bypassed;
+        if is_open || is_skewed || (unread.is_hidden && answer != Self::Bypassed) { Self::ToCheck } else { answer }
     }
 
     /// The answer of a project: the gravest of those that could be judged, `to check` only when
@@ -79,6 +81,8 @@ pub(in crate::model) struct Unread {
     pub has_missing: bool,
     /// Generated files may hold repetitions.
     pub is_hidden: bool,
+    /// The configuration ignores a file that is reached.
+    pub has_ignored: bool,
 }
 
 /// A place that writes a value.
@@ -160,6 +164,8 @@ pub struct SceneReport {
     pub sorts: Vec<SortReport>,
     /// What it joins and that is not there.
     pub missing: Vec<String>,
+    /// The files it reaches that the configuration ignores.
+    pub ignored: Vec<String>,
     /// The generated files whose values could make a value common.
     pub generated: Vec<String>,
     /// Its duplicates and overrides.
@@ -375,7 +381,11 @@ impl<'files> Files<'files> {
                 let answer = Answer::of_scene(
                     !common.is_empty(),
                     !declared.is_empty(),
-                    Unread { has_missing: !scene.missing.is_empty(), is_hidden: hidden.contains(&sort) },
+                    Unread {
+                        has_missing: !scene.missing.is_empty(),
+                        is_hidden: hidden.contains(&sort),
+                        has_ignored: !scene.ignored.is_empty(),
+                    },
                 );
                 SortReport { sort, answer, common, names: declared }
             })
@@ -386,6 +396,7 @@ impl<'files> Files<'files> {
             aside: scene.aside,
             sorts,
             missing: scene.missing.clone(),
+            ignored: scene.ignored.clone(),
             generated: involved.into_iter().collect(),
             shadows: self.shadows(&scene.files),
         }
@@ -492,6 +503,12 @@ pub(in crate::model) fn judgement(files: &Files<'_>, map: &Construction) -> Judg
     let main: Vec<&SceneReport> = scenes.iter().filter(|scene| !scene.aside).collect();
     let mut sorts: Vec<SortReport> = Sort::ALL.into_iter().map(|sort| merged(sort, &main)).collect();
     files.name_merged(&mut sorts, map);
+    // A scene left out, or one that reaches an ignored file, opens the answers of the project.
+    if map.is_skewed {
+        for report in sorts.iter_mut().filter(|report| report.answer != Answer::Bypassed) {
+            report.answer = Answer::ToCheck;
+        }
+    }
     let answer = Answer::of_project(&sorts.iter().map(|report| report.answer).collect::<Vec<_>>());
     let paths: BTreeSet<String> =
         map.scenes.iter().filter(|scene| !scene.aside).flat_map(|scene| scene.files.iter().cloned()).collect();

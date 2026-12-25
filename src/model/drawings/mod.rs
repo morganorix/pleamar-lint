@@ -508,7 +508,7 @@ fn scene_drawings<'scene>(
     let answer = Answer::of_scene(
         !drawings.is_empty(),
         has_generics,
-        Unread { has_missing: !scene.missing.is_empty(), is_hidden },
+        Unread { has_missing: !scene.missing.is_empty(), is_hidden, has_ignored: !scene.ignored.is_empty() },
     );
     Some(SceneDrawings {
         name: unit.name.clone(),
@@ -551,7 +551,10 @@ pub(in crate::model) fn drawings(files: &Files<'_>, map: &Construction) -> Drawi
         })
         .map(|(_, shape)| *shape)
         .collect();
-    let answer = Answer::of_project(&judged.iter().map(|scene| scene.answer).collect::<Vec<_>>());
+    let mut answer = Answer::of_project(&judged.iter().map(|scene| scene.answer).collect::<Vec<_>>());
+    if map.is_skewed && answer != Answer::Bypassed {
+        answer = Answer::ToCheck;
+    }
     let generics: BTreeSet<usize> = main.iter().flat_map(|scene| generics_of(map, scene)).collect();
     Drawings {
         answer,

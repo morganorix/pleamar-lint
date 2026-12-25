@@ -128,8 +128,12 @@ fn perform(Request { root, configuration, format, .. }: &Request, action: &Actio
 }
 
 /// `--structure` as text, or as one JSON object.
-fn structure_output(structure::Report { map, advice }: &structure::Report, format: Format) -> Vec<String> {
-    if format == Format::Json { vec![structure_json(map, advice)] } else { structure_lines(map, advice) }
+fn structure_output(structure::Report { map, advice, review }: &structure::Report, format: Format) -> Vec<String> {
+    if format == Format::Json {
+        vec![structure_json(map, advice, review)]
+    } else {
+        structure_lines(map, advice, review)
+    }
 }
 
 /// The request of the command line and of the `LINT*` variables.

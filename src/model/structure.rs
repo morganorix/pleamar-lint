@@ -105,6 +105,8 @@ pub struct SceneMap {
     pub files: Vec<String>,
     /// The paths it joins that are not among the files of the project, as `file:line: path`.
     pub missing: Vec<String>,
+    /// The files it reaches that the configuration ignores.
+    pub ignored: Vec<String>,
     /// A test, an example or a prototype, in a project that has other scenes.
     pub aside: bool,
     /// The names that hold something that changes in this scene.
@@ -209,6 +211,8 @@ impl Construction {
 /// The map of a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Construction {
+    /// Whether a main scene, ignored or not, reaches a file that the configuration ignores.
+    pub is_skewed: bool,
     /// Every unit, sorted by file then name.
     pub units: Vec<Unit>,
     /// The scenes, the one that reaches the most first.
@@ -629,6 +633,7 @@ impl<'files> Project<'files> {
                     reached: reached.map(|(unit, _)| unit).collect(),
                     files: context.files.iter().map(|&file| self.path_of(file).to_owned()).collect(),
                     missing: self.missing_from(context),
+                    ignored: Vec::new(),
                     aside: has_main && aside(scene),
                     state: self
                         .state_of(context)
@@ -669,7 +674,7 @@ pub fn construction(sources: &[Source<'_>], libraries: &BTreeSet<String>) -> Con
         .collect();
     let mounted = project.mounted_files();
     let doubts = project.doubts.into_iter().collect();
-    Construction { units: project.units, scenes, unreached, doubts, mounted }
+    Construction { units: project.units, scenes, unreached, doubts, mounted, is_skewed: false }
 }
 
 /// The dotted `name`, then what remains of it with one part less each time: `a.b.c`, `a.b`, `a`.

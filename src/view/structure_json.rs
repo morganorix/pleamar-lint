@@ -7,6 +7,7 @@ use crate::model::instruction::{
     Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, SameName, Skipped, Target,
     Why,
 };
+use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
@@ -408,18 +409,41 @@ fn components(drawings: &Drawings) -> String {
     )
 }
 
+fn configuration(review: &Review) -> String {
+    let remarks = review.remarks.iter().map(|one| {
+        format!(
+            "{{\"line\":{},\"seen\":{},\"why\":{},\"fix\":{}}}",
+            one.line,
+            quoted(&one.seen),
+            quoted(&one.why),
+            quoted(&one.fix),
+        )
+    });
+    format!(
+        "{{\"path\":{},\"found\":{},\"ignored_files\":{},\"reached\":{},\"remarks\":{},\"more\":{},\"kept\":{},\"notes\":{}}}",
+        quoted(&review.path),
+        review.is_found,
+        review.ignored,
+        strings(&review.reached),
+        list(remarks),
+        review.more,
+        review.kept,
+        strings(&review.notes),
+    )
+}
+
 /// The object, on one line.
 #[must_use]
-pub fn structure_json(map: &Construction, advice: &Advice) -> String {
-    let Advice { judgement, step, components: second, drawings } = advice;
+pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> String {
+    let Advice { judgement, is_skewed: _, step, components: second, drawings } = advice;
     let step = step.as_ref();
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
-    let lines = structure_lines(map, advice);
+    let lines = structure_lines(map, advice, review);
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         list(judgement.sorts.iter().map(sort)),
@@ -433,5 +457,6 @@ pub fn structure_json(map: &Construction, advice: &Advice) -> String {
         strings(&trimmed),
         components(drawings),
         component_instruction(second.as_ref()),
+        configuration(review),
     )
 }

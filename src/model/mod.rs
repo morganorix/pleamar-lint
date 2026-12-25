@@ -15,6 +15,7 @@ pub mod logic;
 pub mod plan;
 pub mod proof;
 pub mod rename;
+pub mod review;
 pub mod rule;
 pub mod rules;
 pub mod scope;

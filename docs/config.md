@@ -2,6 +2,7 @@
 
 Each project keeps its configuration in `<project>/.pleamar-lint/config.toml`; `--config FILE` gives another one.
 Nothing specific to a project is written in the program.
+`pleamar-lint --structure` also judges the file, as information only ([structure.md](structure.md#the-configuration)).
 
 ```toml
 [project]

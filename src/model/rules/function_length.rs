@@ -13,7 +13,7 @@ use serde::Deserialize;
 /// Name of the kind of rule.
 pub const NAME: &str = "function-length";
 
-const DEFAULT_MAXIMUM_LINES: usize = 40;
+pub(in crate::model) const DEFAULT_MAXIMUM_LINES: usize = 40;
 
 /// Options of `function-length`.
 #[derive(Debug, Clone, Default, Deserialize)]

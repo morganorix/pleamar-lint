@@ -26,6 +26,10 @@ use std::sync::LazyLock;
 pub const NAME: &str = "similar-code";
 
 /// What the finding says when the configuration gives no `message`.
+/// Length of a copied block, by default.
+pub(in crate::model) const DEFAULT_MINIMUM_LINES: usize = 8;
+/// Words and signs of a copied block, by default.
+pub(in crate::model) const DEFAULT_MINIMUM_TOKENS: usize = 50;
 const DEFAULT_MESSAGE: &str = "block copied: share it";
 
 /// The words of the languages read (Luau, pleamar, shell), kept as they are in a shape.
@@ -250,14 +254,14 @@ impl Configurable for SimilarCode {
     type Options = SimilarCodeOptions;
 
     fn configured(options: SimilarCodeOptions) -> Result<Self, String> {
-        let minimum_lines = options.minimum_lines.unwrap_or(8);
+        let minimum_lines = options.minimum_lines.unwrap_or(DEFAULT_MINIMUM_LINES);
         if minimum_lines < 2 {
             return Err("option `minimum_lines` must be 2 or more".to_owned());
         }
         let message = if options.message.is_empty() { DEFAULT_MESSAGE.to_owned() } else { options.message };
         Ok(Self {
             minimum_lines,
-            minimum_tokens: options.minimum_tokens.unwrap_or(50),
+            minimum_tokens: options.minimum_tokens.unwrap_or(DEFAULT_MINIMUM_TOKENS),
             comment: optional_comment(options.comment, "comment")?,
             message,
         })

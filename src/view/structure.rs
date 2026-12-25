@@ -2,9 +2,10 @@
 //! ones, the ones of a single caller, the parts and the root; by folder inside each group.
 
 use crate::model::instruction::Advice;
+use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
-use crate::view::common::ASIDE;
+use crate::view::common::{ASIDE, counted};
 use crate::view::drawings::drawing_summary;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -113,10 +114,34 @@ fn totals(map: &Construction) -> String {
     )
 }
 
+/// What is said of the configuration.
+fn review_lines(review: &Review) -> Vec<String> {
+    let path = &review.path;
+    if !review.is_found {
+        return vec![format!("configuration: no {path}")];
+    }
+    if review.remarks.is_empty() && review.kept == 0 && review.notes.is_empty() {
+        return vec![format!("configuration: nothing to say about {path}")];
+    }
+    let told = review.remarks.len() + review.more;
+    let mut lines = vec![format!("configuration ({path}): {}", counted(told, "remark"))];
+    for one in &review.remarks {
+        lines.push(format!("  {path}:{}: {}; why it counts: {}. Fix: {}", one.line, one.seen, one.why, one.fix));
+    }
+    if review.more > 0 {
+        lines.push(format!("  and {} more", review.more));
+    }
+    if review.kept > 0 {
+        lines.push(format!("  {} kept on purpose, with a comment", review.kept));
+    }
+    lines.extend(review.notes.iter().map(|note| format!("  note: {note}")));
+    lines
+}
+
 /// The lines of `--structure`: the summary, the values and their first step, then the map. A unit
 /// that several scenes reach is told under the first one.
 #[must_use]
-pub fn structure_lines(map: &Construction, advice: &Advice) -> Vec<String> {
+pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> Vec<String> {
     let repeated = map.repeated_names();
     let (unresolved, of_the_engine) = (map.doubts_of(DoubtKind::Unresolved), map.doubts_of(DoubtKind::OfTheEngine));
     let mut lines = vec![
@@ -128,7 +153,22 @@ pub fn structure_lines(map: &Construction, advice: &Advice) -> Vec<String> {
         ANSWER_WORDS.to_owned(),
         drawing_summary(&advice.drawings),
     ];
-    lines.extend(advice_lines(advice));
+    if review.ignored > 0 {
+        lines.insert(
+            5,
+            format!(
+                "summary: {} files ignored by the configuration, {} of them reached by a scene",
+                review.ignored,
+                review.reached.len()
+            ),
+        );
+    }
+    // After the steps, before the line about what is judged later.
+    let mut advised = advice_lines(advice);
+    let later = advised.pop();
+    lines.extend(advised);
+    lines.extend(review_lines(review));
+    lines.extend(later);
     let mut told = BTreeSet::new();
     for scene in &map.scenes {
         let Some(root) = map.units.get(scene.scene) else { continue };

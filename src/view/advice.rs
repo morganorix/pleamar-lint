@@ -16,6 +16,15 @@ const LATER: &str = "assembled pieces and pages will be judged later";
 /// What the words of the answers say, told where they are first used.
 pub const ANSWER_WORDS: &str = "  (absent: repeated and nothing names it; bypassed: names exist and code repeats values all the same; present: named, nothing repeated; not needed: nothing repeated or named; to check: a missing or generated file may change it)";
 
+/// The first paths of a list, and how many more there are.
+pub(in crate::view) fn some_of(paths: &[String]) -> String {
+    let shown = paths.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
+    match paths.len().checked_sub(3) {
+        Some(more) if more > 0 => format!("{shown} and {more} more"),
+        _ => shown,
+    }
+}
+
 /// The answer of each sort, on one line.
 fn answers(sorts: &[SortReport]) -> String {
     let each: Vec<String> =
@@ -46,6 +55,9 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
         let aside = if scene.aside { format!(", {ASIDE}") } else { String::new() };
         lines.push(format!("  scene {} ({}){aside}: {}", scene.name, scene.path, answers(&scene.sorts)));
         lines.extend(scene.missing.iter().map(|missing| format!("    not found: {missing}")));
+        if !scene.ignored.is_empty() {
+            lines.push(format!("    ignored by the configuration: {}", some_of(&scene.ignored)));
+        }
         lines.extend(scene.generated.iter().map(|path| format!("    generated, its values are not proposed: {path}")));
     }
     lines.extend(judgement.scenes.iter().filter(|scene| !scene.aside && scene.is_to_check()).map(unchecked_line));
@@ -66,6 +78,9 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
 fn unchecked_line(scene: &SceneReport) -> String {
     let mut lacks: Vec<String> = scene.missing.iter().map(|missing| format!("not found {missing}")).collect();
     lacks.extend(scene.generated.iter().map(|path| format!("generated {path}")));
+    if !scene.ignored.is_empty() {
+        lacks.push(format!("ignored by the configuration {}", some_of(&scene.ignored)));
+    }
     let open: Vec<&str> =
         scene.sorts.iter().filter(|report| report.answer == Answer::ToCheck).map(|report| report.sort.name()).collect();
     let (name, path, lacks) = (&scene.name, &scene.path, lacks.join(", "));
@@ -360,16 +375,19 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
 pub fn advice_lines(advice: &Advice) -> Vec<String> {
-    let Advice { judgement, step, components, drawings } = advice;
+    let Advice { judgement, is_skewed, step, components, drawings } = advice;
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
+    if *is_skewed {
+        lines.push("before step 1: the configuration ignores files that a scene reaches (see `configuration`): the answers they may change are `to check`, and the steps below are judged without them".to_owned());
+    }
     if let Some(step) = step {
         lines.extend(step_lines(step));
     } else if let Some(components) = components {
         lines.extend(component_lines(components));
     } else {
         lines.push("nothing to propose".to_owned());
-        if judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
+        if !*is_skewed && judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
             lines.push("  to check first: give the files that are not found, or read what generates the generated ones, then run again".to_owned());
         }
     }

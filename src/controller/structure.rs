@@ -1,12 +1,15 @@
 //! `--structure`: reads the scene files of a project and asks the model for its map.
 
 use crate::core::path::extension;
+use crate::model::baseline::{self, Baseline};
+use crate::model::configuration::Ignored;
 use crate::model::error::Error;
 use crate::model::instruction::{Advice, advice};
+use crate::model::review::{Facts, Review, leave_out, review};
 use crate::model::rule::Source;
 use crate::model::structure::{Construction, construction};
-use crate::service::configuration::ignored_by;
-use crate::service::files::{listed_files, read_text};
+use crate::service::configuration::written_at;
+use crate::service::files::{listed_files, read_text, read_text_if_present};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -20,30 +23,83 @@ pub struct Report {
     pub map: Construction,
     /// What is advised.
     pub advice: Advice,
+    /// What is said of its configuration.
+    pub review: Review,
 }
 
-/// The map of the project in `root`; `[project] ignore` of `configuration` is followed when the
-/// file exists. Nothing is written.
+/// The map of the project in `root`, with what its `configuration` does to it when the file
+/// exists: `[project] ignore` is followed. Nothing is written.
 ///
 /// # Errors
 ///
 /// [`Error::Read`] when a folder or a file cannot be read, [`Error::Configuration`] when the
 /// configuration is refused.
 pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
-    let ignored = ignored_by(configuration)?;
+    let read = written_at(configuration)?;
+    let (ignored, written) =
+        read.map_or_else(|| (Ignored::default(), None), |(ignored, written)| (ignored, Some(written)));
     let files = listed_files(root, &ignored)?;
-    let libraries: BTreeSet<String> = files
-        .iter()
-        .filter_map(|path| path.strip_suffix(MANIFEST))
-        .filter(|folder| folder.is_empty() || folder.ends_with('/'))
-        .map(|folder| folder.trim_end_matches('/').to_owned())
-        .collect();
     let mut texts = Vec::new();
     for path in files.iter().filter(|path| extension(path) == Some("plm")) {
         texts.push((path.as_str(), read_text(&root.join(path))?));
     }
     let sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source { path, text }).collect();
-    let map = construction(&sources, &libraries);
+    let mut map = construction(&sources, &libraries_of(&files));
+
+    // An ignored folder may be unreadable: it then stays unseen, as before.
+    let all_files = if ignored == Ignored::default() {
+        files.clone()
+    } else {
+        listed_files(root, &Ignored::default()).unwrap_or_else(|_| files.clone())
+    };
+    let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
+    let mut review_start = Review { path: shown(root, configuration), ignored: left_out.len(), ..Review::default() };
+    let extra: Vec<(&str, String)> = left_out
+        .iter()
+        .filter(|path| extension(path) == Some("plm"))
+        .filter_map(|path| read_text(&root.join(path)).ok().map(|text| (*path, text)))
+        .collect();
+    if !extra.is_empty() {
+        let mut every: Vec<Source<'_>> = sources.clone();
+        every.extend(extra.iter().map(|(path, text)| Source { path, text }));
+        every.sort_by_key(|source| source.path);
+        let full = construction(&every, &libraries_of(&all_files));
+        review_start.reached = leave_out(&mut map, &full, &left_out);
+    }
+
     let advice = advice(&sources, &map);
-    Ok(Report { map, advice })
+    let noted = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
+    let mut baseline = Vec::new();
+    if let Some(text) = noted {
+        if let Ok(found) = Baseline::parse(&text) {
+            baseline = found.entries();
+        } else {
+            review_start.notes.push(format!("{} cannot be read: its faults are not counted", baseline::FILE));
+        }
+    }
+    let facts = Facts {
+        written: written.as_ref(),
+        files: &files,
+        all_files: &all_files,
+        baseline: &baseline,
+        judgement: &advice.judgement,
+    };
+    let review = review(review_start, &facts);
+    Ok(Report { map, advice, review })
+}
+
+/// The folders that hold a manifest.
+fn libraries_of(files: &[String]) -> BTreeSet<String> {
+    files
+        .iter()
+        .filter_map(|path| path.strip_suffix(MANIFEST))
+        .filter(|folder| folder.is_empty() || folder.ends_with('/'))
+        .map(|folder| folder.trim_end_matches('/').to_owned())
+        .collect()
+}
+
+/// The configuration file as told: from the root of the project when it is in it.
+fn shown(root: &Path, configuration: &Path) -> String {
+    configuration.strip_prefix(root).unwrap_or(configuration).display().to_string()
 }

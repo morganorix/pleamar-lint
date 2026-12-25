@@ -109,6 +109,120 @@ impl Ignored {
     }
 }
 
+/// The configuration as written, with its lines: what `--structure` judges. No rule is built, so
+/// that the kinds of a project, unknown here, are read like the others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Written {
+    /// The lines of the file, for the comments.
+    pub lines: Vec<String>,
+    /// The line of `[project] ignore`.
+    pub ignore_line: Option<usize>,
+    /// The `[rules.<name>]` tables, in the order of their names.
+    pub rules: Vec<WrittenRule>,
+}
+
+/// One `[rules.<name>]` table as written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WrittenRule {
+    /// The key of the table.
+    pub name: String,
+    /// Its kind: `kind`, or the name.
+    pub kind: String,
+    /// The line of its header.
+    pub header: usize,
+    /// The line of `enabled = false`.
+    pub disabled: Option<usize>,
+    /// The patterns of `files`, and their line.
+    pub files: (usize, Vec<String>),
+    /// The patterns of `exclude`, and their line.
+    pub exclude: (usize, Vec<String>),
+    /// The options.
+    pub options: Vec<Setting>,
+}
+
+/// One option of a rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Setting {
+    /// Its key.
+    pub key: String,
+    /// Its line.
+    pub line: usize,
+    /// Its value, when it is a whole number.
+    pub number: Option<i64>,
+    /// The texts it holds, at any depth, with their lines.
+    pub texts: Vec<(usize, String)>,
+}
+
+impl Written {
+    /// Reads `text`; what has not the expected type is left out, as the check says it.
+    ///
+    /// # Errors
+    ///
+    /// Malformed TOML.
+    pub fn parse(text: &str) -> Result<Self, ParseError> {
+        let mut written = Self { lines: text.lines().map(str::to_owned).collect(), ..Self::default() };
+        for (key, value) in DeTable::parse(text).map_err(|error| refused(text, &error))?.into_inner() {
+            let DeValue::Table(table) = value.into_inner() else { continue };
+            for (name, value) in table {
+                let line = line_of(text, name.span().start);
+                if key.get_ref() == "project" && name.get_ref() == "ignore" {
+                    written.ignore_line = Some(line);
+                } else if key.get_ref() == "rules" {
+                    written.rules.push(written_rule(text, name.get_ref(), line, &value));
+                }
+            }
+        }
+        written.rules.sort_by(|first, second| first.name.cmp(&second.name));
+        Ok(written)
+    }
+}
+
+fn written_rule(text: &str, name: &str, header: usize, value: &toml::Spanned<DeValue<'_>>) -> WrittenRule {
+    let mut rule = WrittenRule {
+        name: name.to_owned(),
+        kind: kind_of(value).unwrap_or(name).to_owned(),
+        header,
+        ..WrittenRule::default()
+    };
+    let DeValue::Table(table) = value.get_ref() else { return rule };
+    for (key, value) in table {
+        let line = line_of(text, key.span().start);
+        let patterns = || texts_of(text, value).into_iter().map(|(_, one)| one).collect();
+        match key.get_ref().as_ref() {
+            "enabled" if matches!(value.get_ref(), DeValue::Boolean(false)) => rule.disabled = Some(line),
+            "files" => rule.files = (line, patterns()),
+            "exclude" => rule.exclude = (line, patterns()),
+            "options" => {
+                let DeValue::Table(options) = value.get_ref() else { continue };
+                for (key, value) in options {
+                    let number = match value.get_ref() {
+                        DeValue::Integer(number) => number.as_str().parse().ok(),
+                        _ => None,
+                    };
+                    rule.options.push(Setting {
+                        key: key.get_ref().to_string(),
+                        line: line_of(text, key.span().start),
+                        number,
+                        texts: texts_of(text, value),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    rule
+}
+
+/// The texts a value holds, at any depth, with their lines.
+fn texts_of(text: &str, value: &toml::Spanned<DeValue<'_>>) -> Vec<(usize, String)> {
+    match value.get_ref() {
+        DeValue::String(one) => vec![(line_of(text, value.span().start), one.to_string())],
+        DeValue::Array(all) => all.iter().flat_map(|one| texts_of(text, one)).collect(),
+        DeValue::Table(table) => table.iter().flat_map(|(_, one)| texts_of(text, one)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn refused(text: &str, error: &toml::de::Error) -> ParseError {
     ParseError { line: error.span().map(|span| line_of(text, span.start)), message: error.message().to_owned() }
 }

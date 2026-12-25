@@ -241,6 +241,8 @@ impl Placement<'_> {
 pub struct Advice {
     /// The answers about the values.
     pub judgement: Judgement,
+    /// Whether the files the configuration ignores change an answer.
+    pub is_skewed: bool,
     /// The first step, about the values.
     pub step: Option<Instruction>,
     /// The second step, about the components, once the values are settled.
@@ -260,5 +262,23 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);
     let components = (step.is_none() && is_settled && is_wanted).then(|| project.components(&drawn));
-    Advice { judgement, step, components, drawings: drawn }
+    let is_skewed = map.is_skewed && {
+        let mut naive = map.clone();
+        naive.is_skewed = false;
+        for scene in &mut naive.scenes {
+            scene.ignored.clear();
+        }
+        let answers = |judgement: &Judgement| {
+            let scenes = judgement.scenes.iter().flat_map(|scene| scene.sorts.iter().map(|report| report.answer));
+            judgement.sorts.iter().map(|report| report.answer).chain(scenes).collect::<Vec<_>>()
+        };
+        let drawn_answers = |found: &Drawings| {
+            let scenes = found.scenes.iter().map(|scene| scene.answer);
+            std::iter::once(found.answer).chain(scenes).collect::<Vec<_>>()
+        };
+        let plain = Files::new(sources, &naive);
+        answers(&self::judgement(&plain, &naive)) != answers(project.judgement)
+            || drawn_answers(&self::drawings(&plain, &naive)) != drawn_answers(&drawn)
+    };
+    Advice { judgement, is_skewed, step, components, drawings: drawn }
 }

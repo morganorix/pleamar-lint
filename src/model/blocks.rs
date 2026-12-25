@@ -3,10 +3,13 @@
 //! is its own.
 
 use crate::core::plm::{Token, name_of, tokens};
-use crate::model::assemblies::Sites;
 use crate::model::rule::Source;
 use crate::model::rules::scenes::statements;
 use crate::model::structure::{Construction, UnitKind};
+use std::collections::BTreeMap;
+
+/// The calls of each line of each file.
+pub(in crate::model) type Sites<'map> = BTreeMap<(&'map str, usize, &'map str), Option<usize>>;
 
 /// A statement that is a call of the project.
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +33,9 @@ pub(in crate::model) struct Written<'walk> {
 }
 
 /// What reads the blocks of a file.
+///
+/// Each reader keeps itself the component around a block, as they do not keep the same ones: one
+/// only the generic and shared components, another every component.
 pub(in crate::model) trait Reader {
     /// What it keeps for each open block.
     type Block;

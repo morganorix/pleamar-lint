@@ -16,6 +16,7 @@ pub mod instruction;
 pub mod level;
 pub mod logic;
 pub mod pages;
+pub mod phrases;
 pub mod plan;
 pub mod proof;
 pub mod rename;

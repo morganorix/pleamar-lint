@@ -2,7 +2,7 @@
 //! one block, written three times or more (`docs/structure.md`). Data only.
 
 use crate::core::plm::{Kind, Token, name_of};
-use crate::model::blocks::{Call, Reader, Written, walk};
+use crate::model::blocks::{Call, Reader, Sites, Written, walk};
 use crate::model::drawings::{Spot, written_of};
 use crate::model::rule::Source;
 use crate::model::rules::scenes::{between_commas, bracketed, names_in, root_of};
@@ -98,14 +98,6 @@ pub struct Near {
     pub own_values: Vec<String>,
 }
 
-/// The other cuts folded into a sequence, as they are said of it.
-#[must_use]
-pub fn folded_note(folded: &[Vec<String>]) -> Option<String> {
-    let cuts: Vec<String> = folded.iter().map(|calls| calls.join(" + ")).collect();
-    let what = if cuts.len() == 1 { "cut" } else { "cuts" };
-    (!cuts.is_empty()).then(|| format!("{} other {what} of these lines folded here: {}", cuts.len(), cuts.join("; ")))
-}
-
 /// What one scene assembles several times.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneAssemblies {
@@ -135,9 +127,6 @@ pub struct Assemblies {
     /// The comments that leave no told sequence.
     pub unused_markers: Vec<Spot>,
 }
-
-/// The calls of each line of each file.
-pub(in crate::model) type Sites<'map> = BTreeMap<(&'map str, usize, &'map str), Option<usize>>;
 
 fn arguments_of(statement: &[Token]) -> Vec<Argument> {
     let inside = bracketed(statement.get(1..).unwrap_or_default());
@@ -207,6 +196,7 @@ struct Runs<'walk> {
 type OpenRun = (Option<usize>, Vec<Item>);
 
 impl Runs<'_> {
+    /// Keeps the calls that followed one another, when there are two or more, and starts over.
     fn end(&mut self, carrier: Option<usize>, items: &mut Vec<Item>) {
         if items.len() > 1 {
             self.found.push(Run { carrier, is_generated: self.is_generated, items: std::mem::take(items) });

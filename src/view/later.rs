@@ -2,8 +2,9 @@
 //! step of the first that has something to do. The rules of the language it tells were tried with
 //! `pleamar --check`.
 
-use crate::model::assemblies::{Sequence, folded_note};
+use crate::model::assemblies::Sequence;
 use crate::model::instruction::{Advice, LaterStep, Task, TaskKind};
+use crate::model::phrases::folded_note;
 use crate::model::stages::Stages;
 use crate::model::values::Answer;
 use crate::view::common::{BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines};

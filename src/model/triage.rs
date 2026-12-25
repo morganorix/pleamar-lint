@@ -2,8 +2,8 @@
 //! only or left on purpose (`docs/structure.md`). The only place where one is dropped.
 
 use crate::core::plm::{Token, name_of};
-use crate::model::assemblies::{Sequence, Sites};
-use crate::model::blocks::{Reader, Written, walk};
+use crate::model::assemblies::Sequence;
+use crate::model::blocks::{Reader, Sites, Written, walk};
 use crate::model::drawings::Spot;
 use crate::model::exception::{Exceptions, REPEATED_SEQUENCE};
 use crate::model::rule::Source;
@@ -186,7 +186,7 @@ impl Drawn {
     }
 }
 
-/// What each component of the project writes in its body.
+/// The reader that fills what `drawn` gives, one block after another.
 #[derive(Default)]
 struct Bodies(BTreeMap<usize, Drawn>);
 

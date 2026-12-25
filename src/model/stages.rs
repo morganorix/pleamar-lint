@@ -1,10 +1,11 @@
 //! Stages 3 to 5: assembled pieces, pages and finishing, and their answers for the project.
 
-use crate::model::assemblies::{SceneAssemblies, assemblies};
-use crate::model::drawings::{Drawings, SceneDrawings};
+use crate::model::assemblies::{SceneAssemblies, Sequence, assemblies};
+use crate::model::drawings::{Drawings, SceneDrawings, Spot};
 use crate::model::pages::{ScenePages, pages};
 use crate::model::rule::Source;
 use crate::model::structure::Construction;
+use crate::model::triage::Left;
 use crate::model::values::{Answer, Files};
 use std::collections::BTreeSet;
 
@@ -13,6 +14,14 @@ use std::collections::BTreeSet;
 pub struct Stages {
     /// The sequences of each scene.
     pub assemblies: Vec<SceneAssemblies>,
+    /// The sequences of the main scenes, each once.
+    pub told: Vec<Sequence>,
+    /// How many sequences of the main scenes only assemble strokes.
+    pub strokes_only: usize,
+    /// The sequences of the main scenes that a comment leaves.
+    pub left_on_purpose: Vec<Left>,
+    /// The `repeated-sequence` comments that leave no told sequence.
+    pub unused_markers: Vec<Spot>,
     /// The long files of each scene.
     pub pages: Vec<ScenePages>,
     /// The gravest answer of the main scenes about assembled pieces.
@@ -70,18 +79,12 @@ pub(in crate::model) fn stages(
     map: &Construction,
     drawn: &Drawings,
 ) -> Stages {
-    let assemblies = assemblies(sources, files, map);
+    let assembled = assemblies(sources, files, map);
     let pages = pages(sources, files, map);
-    let of_assemblies: Vec<Answer> = assemblies.iter().filter(|one| !one.aside).map(|one| one.answer).collect();
+    let of_assemblies: Vec<Answer> = assembled.scenes.iter().filter(|one| !one.aside).map(|one| one.answer).collect();
     let of_pages: Vec<Answer> = pages.iter().filter(|one| !one.aside).map(|one| one.answer).collect();
-    // What two scenes reach counts once.
-    let mut sequences = BTreeSet::new();
-    let mut places = BTreeSet::new();
-    for sequence in assemblies.iter().filter(|one| !one.aside).flat_map(|one| &one.sequences) {
-        if sequences.insert((sequence.calls.clone(), sequence.places.clone())) {
-            places.extend(sequence.places.iter().cloned());
-        }
-    }
+    let places: BTreeSet<&Spot> = assembled.told.iter().flat_map(|one| &one.places).collect();
+    let places = places.len();
     let long: BTreeSet<&str> =
         pages.iter().filter(|one| !one.aside).flat_map(|one| &one.files).map(|file| file.path.as_str()).collect();
     let main = || drawn.scenes.iter().filter(|scene: &&SceneDrawings| !scene.aside);
@@ -90,13 +93,17 @@ pub(in crate::model) fn stages(
     Stages {
         assembled: project_answer(map, &of_assemblies),
         paged: project_answer(map, &of_pages),
-        sequences: sequences.len(),
-        places: places.len(),
+        sequences: assembled.told.len(),
+        places,
         long_files: long.len(),
         animations: animations.len(),
         drawings_left: drawings.len(),
         is_finishing_open: map.is_skewed || drawn.answer == Answer::ToCheck,
-        assemblies,
+        assemblies: assembled.scenes,
+        told: assembled.told,
+        strokes_only: assembled.strokes_only,
+        left_on_purpose: assembled.left,
+        unused_markers: assembled.unused_markers,
         pages,
     }
 }

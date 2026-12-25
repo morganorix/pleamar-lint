@@ -12,9 +12,9 @@ use crate::model::pages::LongFile;
 use crate::model::review::Review;
 use crate::model::stages::Stages;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
+use crate::model::triage::Left;
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
-use std::collections::BTreeSet;
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
 const FORMAT_VERSION: u32 = 1;
@@ -439,13 +439,25 @@ fn configuration(review: &Review) -> String {
 
 fn sequence(one: &Sequence) -> String {
     format!(
-        "{{\"calls\":{},\"places\":{},\"varies\":{},\"fixed\":{},\"original\":{},\"near\":{}}}",
+        "{{\"calls\":{},\"places\":{},\"varies\":{},\"fixed\":{},\"original\":{},\"near\":{},\"folded\":{}}}",
         strings(&one.calls),
         spots(&one.places),
         strings(&one.varies),
         strings(&one.fixed),
         optional(one.original.as_deref()),
         one.near.as_ref().map_or_else(|| "null".to_owned(), near_component),
+        list(one.folded.iter().map(Vec::as_slice).map(strings)),
+    )
+}
+
+fn left_sequence(one: &Left) -> String {
+    format!(
+        "{{\"calls\":{},\"places\":{},\"reason\":{},\"path\":{},\"line\":{}}}",
+        strings(&one.calls),
+        spots(&one.places),
+        quoted(&one.reason),
+        quoted(&one.marker.path),
+        one.marker.line,
     )
 }
 
@@ -503,10 +515,7 @@ fn later(stages: &Stages, step: Option<&LaterStep>, to_check_first: Option<&str>
             list(scene.doubts.iter().map(long_file)),
         )
     });
-    // What two scenes reach is one sequence, as the text counts it.
-    let mut told = BTreeSet::new();
-    let main = stages.assemblies.iter().filter(|one| !one.aside).flat_map(|one| &one.sequences);
-    let sequences = list(main.filter(|one| told.insert((&one.calls, &one.places))).map(sequence));
+    let sequences = list(stages.told.iter().map(sequence));
     let step = step.map_or_else(
         || "null".to_owned(),
         |step| {
@@ -532,11 +541,14 @@ fn later(stages: &Stages, step: Option<&LaterStep>, to_check_first: Option<&str>
         },
     );
     format!(
-        "{{\"assemblies\":{{\"answer\":{},\"sequences\":{sequences},\"scenes\":{}}},\
+        "{{\"assemblies\":{{\"answer\":{},\"sequences\":{sequences},\"scenes\":{},\"strokes_only\":{},\"left_on_purpose\":{},\"unused_markers\":{}}},\
          \"pages\":{{\"answer\":{},\"files\":{},\"scenes\":{}}},\
          \"finishing\":{{\"answer\":{},\"animations\":{},\"drawings_left\":{}}},\"step\":{step},\"to_check_first\":{}}}",
         quoted(stages.assembled.name()),
         list(assembled),
+        stages.strokes_only,
+        list(stages.left_on_purpose.iter().map(left_sequence)),
+        spots(&stages.unused_markers),
         quoted(stages.paged.name()),
         stages.long_files,
         list(paged),

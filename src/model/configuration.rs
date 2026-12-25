@@ -397,8 +397,12 @@ fn rule_name(key: &str, kind_name: &'static str) -> Result<&'static str, String>
     }
     let well_formed = key.starts_with(|letter: char| letter.is_ascii_lowercase())
         && key.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-');
-    if !well_formed || key == crate::model::exception::RULE || key == crate::model::baseline::RULE {
-        return Err(format!("rule name `{key}`: lower-case letters, digits and `-`, not `exception` or `baseline`"));
+    let reserved =
+        [crate::model::exception::RULE, crate::model::exception::REPEATED_SEQUENCE, crate::model::baseline::RULE];
+    if !well_formed || reserved.contains(&key) {
+        return Err(format!(
+            "rule name `{key}`: lower-case letters, digits and `-`, not `exception`, `baseline` or `repeated-sequence`"
+        ));
     }
     // The configuration is read once per run and its rule names live until the end of it:
     // leaking them gives the `&'static str` that findings carry, without a copy per finding.

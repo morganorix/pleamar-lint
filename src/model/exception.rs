@@ -5,13 +5,17 @@
 use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::rule::numbered_lines;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Text that starts an exception.
 pub const MARKER: &str = "pleamar-lint: allow";
 
 /// Name of the rule that reports malformed exceptions.
 pub const RULE: &str = "exception";
+
+/// Name that leaves a repeated sequence of calls as it is (`--structure`). It is no rule: no check
+/// judges it, and no rule of a project may take it.
+pub const REPEATED_SEQUENCE: &str = "repeated-sequence";
 
 /// Token that starts a comment in the file `relative_path`, from its extension.
 #[must_use]
@@ -34,8 +38,8 @@ pub fn comment_token_of(relative_path: &str, text: &str) -> Option<&'static str>
 /// Exceptions of one file: which rule each line allows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exceptions {
-    /// `(line of the marker, rule)`.
-    markers: BTreeSet<(usize, String)>,
+    /// `(line of the marker, rule)`, with the reason.
+    markers: BTreeMap<(usize, String), String>,
 }
 
 impl Exceptions {
@@ -55,8 +59,8 @@ impl Exceptions {
                 continue;
             };
             match parse(after_marker, known_rules) {
-                Ok(rule) => {
-                    exceptions.markers.insert((number, rule.to_owned()));
+                Ok((rule, reason)) => {
+                    exceptions.markers.insert((number, rule.to_owned()), reason.to_owned());
                 }
                 Err(message) => malformed.push(LineFinding::new(number, message)),
             }
@@ -76,8 +80,19 @@ impl Exceptions {
         let above = line.saturating_sub(1);
         [line, above]
             .into_iter()
-            .filter(|marker| *marker >= 1 && self.markers.contains(&(*marker, rule.to_owned())))
+            .filter(|marker| *marker >= 1 && self.markers.contains_key(&(*marker, rule.to_owned())))
             .collect()
+    }
+
+    /// The reason of the marker of `rule` written on `line`.
+    #[must_use]
+    pub fn reason(&self, line: usize, rule: &str) -> Option<&str> {
+        self.markers.get(&(line, rule.to_owned())).map(String::as_str)
+    }
+
+    /// Lines of the markers of `rule`.
+    pub fn lines_of<'own>(&'own self, rule: &'own str) -> impl Iterator<Item = usize> + 'own {
+        self.markers.keys().filter(move |marker| marker.1 == rule).map(|marker| marker.0)
     }
 
     /// Findings for the markers of the `judged` rules that are not in `used` (their lines): they
@@ -85,7 +100,7 @@ impl Exceptions {
     #[must_use]
     pub fn unused(&self, used: &BTreeSet<(usize, String)>, judged: impl Fn(&str) -> bool) -> Vec<LineFinding> {
         self.markers
-            .iter()
+            .keys()
             .filter(|marker| judged(&marker.1) && !used.contains(*marker))
             .map(|(line, rule)| LineFinding::new(*line, format!("{UNUSED_START}{rule}{UNUSED_END}")))
             .collect()
@@ -101,19 +116,19 @@ pub fn useless_rule(message: &str) -> Option<&str> {
     message.strip_prefix(UNUSED_START)?.strip_suffix(UNUSED_END)
 }
 
-/// The rule named by the text following [`MARKER`], or why the marker is refused.
-fn parse<'a>(text: &'a str, known_rules: &[&str]) -> Result<&'a str, String> {
+/// The rule and the reason of the text following [`MARKER`], or why the marker is refused.
+fn parse<'a>(text: &'a str, known_rules: &[&str]) -> Result<(&'a str, &'a str), String> {
     let text = text.trim_start();
     let rule = text.split_whitespace().next().unwrap_or_default();
     if rule.is_empty() || rule == "--" {
         return Err("exception without a rule name".to_owned());
     }
-    if !known_rules.contains(&rule) {
+    if rule != REPEATED_SEQUENCE && !known_rules.contains(&rule) {
         return Err(format!("exception names unknown rule `{rule}`"));
     }
     let reason = text.get(rule.len()..).unwrap_or_default().trim_start().strip_prefix("--").map(str::trim);
     match reason {
-        Some(reason) if !reason.is_empty() => Ok(rule),
+        Some(reason) if !reason.is_empty() => Ok((rule, reason)),
         _ => Err(format!("exception for `{rule}` without a reason (`-- <reason>`)")),
     }
 }

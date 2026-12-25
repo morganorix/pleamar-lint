@@ -6,6 +6,7 @@ use crate::model::drawings::{Spot, written_of};
 use crate::model::rule::Source;
 use crate::model::rules::scenes::{between_commas, bracketed, names_in, root_of, statements};
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
+use crate::model::triage::{Found, Left, Position, Sorted, markers_of, order, sorted, stroke_units, unused};
 use crate::model::values::{Answer, COMMON, Files, Unread};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +35,9 @@ const ARRANGING_BLOCKS: [&str; 3] = ["row", "column", "group"];
 
 /// The properties that only arrange, in such a block or in the body of a component.
 const ARRANGING_PROPERTIES: [&str; 4] = ["size", "gap", "align", "padding"];
+
+/// What stands for what a call holds between braces.
+const BETWEEN_BRACES: &str = "block between braces";
 
 /// A call in a block.
 #[derive(Debug, Clone)]
@@ -81,6 +85,8 @@ pub struct Sequence {
     /// The files of the components called, for those that are of the project, each with the
     /// surname that the calls give it (`menu.Row`).
     pub from: Vec<(String, Option<String>)>,
+    /// The calls of the other cuts of the same lines, told here only.
+    pub folded: Vec<Vec<String>>,
 }
 
 /// A component that may play the role of a sequence without being its original.
@@ -106,8 +112,23 @@ pub struct SceneAssemblies {
     pub sequences: Vec<Sequence>,
 }
 
+/// The sequences of the project.
+#[derive(Debug, Clone, Default)]
+pub struct Assemblies {
+    /// Those of each scene, in the order of the map.
+    pub scenes: Vec<SceneAssemblies>,
+    /// Those of the main scenes, each once.
+    pub told: Vec<Sequence>,
+    /// How many of the main scenes only assemble strokes.
+    pub strokes_only: usize,
+    /// Those of the main scenes that a comment leaves.
+    pub left: Vec<Left>,
+    /// The comments that leave no told sequence.
+    pub unused_markers: Vec<Spot>,
+}
+
 /// The calls of each line of each file.
-type Sites<'map> = BTreeMap<(&'map str, usize, &'map str), Option<usize>>;
+pub(in crate::model) type Sites<'map> = BTreeMap<(&'map str, usize, &'map str), Option<usize>>;
 
 fn arguments_of(statement: &[Token]) -> Vec<Argument> {
     let inside = bracketed(statement.get(1..).unwrap_or_default());
@@ -202,7 +223,7 @@ fn runs_of(
                         if ends == Some("{") {
                             // What a call holds between braces is not compared: it is told as varying.
                             arguments.push(Argument {
-                                label: "block between braces".to_owned(),
+                                label: BETWEEN_BRACES.to_owned(),
                                 text: line.to_string(),
                                 names: Vec::new(),
                             });
@@ -264,10 +285,10 @@ fn apart(starts: &[Start], length: usize) -> Vec<Start> {
 }
 
 /// Every sequence of two calls or more written three times or more, with where it starts.
-fn frequent(runs: &[Run]) -> Vec<(Vec<String>, Vec<Start>)> {
+fn frequent(runs: &[Run], here: &[usize]) -> Vec<(Vec<String>, Vec<Start>)> {
     let key_at = |run: usize, at: usize| runs.get(run).and_then(|run| run.items.get(at)).map(|item| item.key.clone());
     let mut level: BTreeMap<Vec<String>, Vec<Start>> = BTreeMap::new();
-    for (number, run) in runs.iter().enumerate() {
+    for (number, run) in here.iter().filter_map(|&number| Some((number, runs.get(number)?))) {
         for at in 0..run.items.len() {
             if let (Some(first), Some(second)) = (key_at(number, at), key_at(number, at + 1)) {
                 level.entry(vec![first, second]).or_default().push((number, at));
@@ -383,96 +404,146 @@ fn fit_of(own: &Run, body: &Body, length: usize, places: &[Vec<&Item>]) -> Optio
     compared(places).0.iter().any(depends).then_some(Fit::Near(own_values))
 }
 
-/// A sequence to tell: its calls, where it is written and where it counts, and the component that
-/// fits it.
-struct Kept {
+/// A sequence written often enough: its calls, where it is written and where it counts, and the
+/// component that fits it.
+struct Candidate {
     keys: Vec<String>,
     /// Every start in a file that is edited, the body of the original included.
     written: Vec<Start>,
     /// The places: without the body of the original.
     counted: Vec<Start>,
     fit: Option<(usize, Fit)>,
+    /// The scenes that write it.
+    scenes: BTreeSet<usize>,
 }
 
-/// The sequences of the runs of a scene, and whether generated files hide one.
-fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -> (Vec<Sequence>, bool) {
+/// The sequence `keys` written at `written`, with its places and the component that fits it.
+fn judged(runs: &[Run], bodies: &BTreeMap<usize, Body>, keys: Vec<String>, written: Vec<Start>) -> Candidate {
+    let of = |start: &Start| runs.get(start.0);
+    // One shared component that writes the sequence may be its original; several are copies.
+    let carriers: BTreeSet<usize> = written.iter().filter_map(|one| of(one)?.carrier).collect();
+    let carrier = carriers.first().copied().filter(|_| carriers.len() == 1);
+    let fit = carrier.and_then(|unit| {
+        let (inside, outside): (Vec<Start>, Vec<Start>) =
+            written.iter().copied().partition(|one| of(one).is_some_and(|run| run.carrier == carrier));
+        let places = places_of(runs, &outside, keys.len());
+        let fit = fit_of(of(inside.first()?)?, bodies.get(&unit)?, keys.len(), &places)?;
+        Some((unit, fit))
+    });
+    let is_original = matches!(fit, Some((_, Fit::Original)));
+    let is_its_own = |one: &Start| is_original && of(one).is_some_and(|run| run.carrier == carrier);
+    let counted: Vec<Start> = written.iter().copied().filter(|one| !is_its_own(one)).collect();
+    Candidate { keys, written, counted, fit, scenes: BTreeSet::new() }
+}
+
+/// The sequences of the runs `here` of a scene, and whether generated files hide one.
+fn candidates(runs: &[Run], here: &[usize], bodies: &BTreeMap<usize, Body>) -> (Vec<Candidate>, bool) {
     let mut is_hidden = false;
-    let mut kept: Vec<Kept> = Vec::new();
+    let mut kept: Vec<Candidate> = Vec::new();
     let mut originals_with_too_few_places: Vec<(Vec<String>, Vec<Start>)> = Vec::new();
-    for (keys, starts) in frequent(runs) {
+    for (keys, starts) in frequent(runs, here) {
         if keys.iter().collect::<BTreeSet<_>>().len() < 2 {
             continue;
         }
         let of = |start: &Start| runs.get(start.0);
         let edited: Vec<Start> =
             starts.iter().copied().filter(|one| of(one).is_some_and(|run| !run.is_generated)).collect();
-        // One shared component that writes the sequence may be its original; several are copies.
-        let carriers: BTreeSet<usize> = edited.iter().filter_map(|one| of(one)?.carrier).collect();
-        let carrier = carriers.first().copied().filter(|_| carriers.len() == 1);
-        let fit = carrier.and_then(|unit| {
-            let (inside, outside): (Vec<Start>, Vec<Start>) =
-                edited.iter().copied().partition(|one| of(one).is_some_and(|run| run.carrier == carrier));
-            let places = places_of(runs, &outside, keys.len());
-            let fit = fit_of(of(inside.first()?)?, bodies.get(&unit)?, keys.len(), &places)?;
-            Some((unit, fit))
-        });
-        let is_original = matches!(fit, Some((_, Fit::Original)));
-        let is_its_own = |one: &Start| is_original && of(one).is_some_and(|run| run.carrier == carrier);
-        let counted: Vec<Start> = edited.iter().copied().filter(|one| !is_its_own(one)).collect();
-        if counted.len() < COMMON {
+        let one = judged(runs, bodies, keys, edited);
+        if one.counted.len() < COMMON {
             is_hidden |= starts.len() >= COMMON && starts.iter().any(|one| of(one).is_some_and(|run| run.is_generated));
-            if is_original {
-                originals_with_too_few_places.push((keys, edited));
+            if matches!(one.fit, Some((_, Fit::Original))) {
+                originals_with_too_few_places.push((one.keys, one.written));
             }
             continue;
         }
-        kept.push(Kept { keys, written: edited, counted, fit });
+        kept.push(one);
     }
     // Where each is written, so that the body of an original does not tell a part of it again.
     let plain: Vec<(Vec<String>, Vec<Start>)> =
         kept.iter().map(|one| (one.keys.clone(), one.written.clone())).collect();
-    let mut found: Vec<Sequence> = kept
+    let is_part: Vec<bool> = plain
         .iter()
-        .zip(&plain)
-        .filter(|(_, short)| !plain.iter().chain(&originals_with_too_few_places).any(|long| is_inside(short, long)))
-        .map(|(Kept { keys, counted: starts, fit, .. }, _)| {
-            let places = places_of(runs, starts, keys.len());
-            let (varies, fixed) = compared(&places);
-            let fitted = fit.as_ref().and_then(|(unit, fit)| Some((map.units.get(*unit)?, fit)));
-            let original = fitted.filter(|(_, fit)| **fit == Fit::Original).map(|(unit, _)| unit);
-            let near = fitted.and_then(|(unit, fit)| match fit {
-                Fit::Near(own_values) => Some(Near { name: unit.name.clone(), own_values: own_values.clone() }),
-                Fit::Original => None,
+        .map(|short| plain.iter().chain(&originals_with_too_few_places).any(|long| is_inside(short, long)))
+        .collect();
+    let found = kept.into_iter().zip(is_part).filter(|(_, is_part)| !is_part).map(|(one, _)| one);
+    (found.collect(), is_hidden)
+}
+
+/// The places of one candidate, written and counted, and the scenes that write them.
+type Writers = (BTreeSet<Start>, BTreeSet<Start>, BTreeSet<usize>);
+
+/// One candidate for what several scenes write: the same calls with a place in common.
+fn pooled<'one>(
+    runs: &[Run],
+    bodies: &BTreeMap<usize, Body>,
+    scenes: impl Iterator<Item = (usize, &'one [Candidate])>,
+) -> Vec<Candidate> {
+    let mut found: BTreeMap<&[String], Vec<Writers>> = BTreeMap::new();
+    for (scene, candidates) in scenes {
+        for one in candidates {
+            let mut written: BTreeSet<Start> = one.written.iter().copied().collect();
+            let mut counted: BTreeSet<Start> = one.counted.iter().copied().collect();
+            let mut writers = BTreeSet::from([scene]);
+            let same = found.entry(&one.keys).or_default();
+            same.retain(|(other_written, other_counted, others)| {
+                let is_apart = counted.is_disjoint(other_counted);
+                if !is_apart {
+                    written.extend(other_written);
+                    counted.extend(other_counted);
+                    writers.extend(others);
+                }
+                is_apart
             });
-            let from: BTreeSet<(String, Option<String>)> = keys
-                .iter()
-                .zip(places.first().into_iter().flatten())
-                .filter_map(|(key, item)| {
-                    let unit = map.units.get(key.parse::<usize>().ok()?)?;
-                    let surname = item.name.rsplit_once('.').map(|(surname, _)| surname.to_owned());
-                    Some((unit.path.clone(), surname))
-                })
-                .collect();
-            let mut spots: Vec<Spot> =
-                places.iter().filter_map(|place| place.first().map(|item| item.spot.clone())).collect();
-            spots.sort();
-            Sequence {
-                calls: places.first().into_iter().flatten().map(|item| item.name.clone()).collect(),
-                places: spots,
-                varies: varies.into_iter().map(|one| one.told).collect(),
-                fixed,
-                original: original.map(|unit| unit.name.clone()),
-                original_in: original.map(|unit| unit.path.clone()),
-                near,
-                from: from.into_iter().collect(),
-            }
+            same.push((written, counted, writers));
+        }
+    }
+    let each = found.into_iter().flat_map(|(keys, same)| same.into_iter().map(move |one| (keys, one)));
+    each.map(|(keys, (written, _, scenes))| Candidate {
+        scenes,
+        ..judged(runs, bodies, keys.to_vec(), written.into_iter().collect())
+    })
+    .filter(|one| one.counted.len() >= COMMON)
+    .collect()
+}
+
+/// The sequence of a candidate, as it is told.
+fn described(runs: &[Run], map: &Construction, strokes: &BTreeSet<usize>, one: Candidate) -> Found {
+    let Candidate { keys, counted, fit, scenes, .. } = one;
+    let places = places_of(runs, &counted, keys.len());
+    let (varies, fixed) = compared(&places);
+    let fitted = fit.as_ref().and_then(|(unit, fit)| Some((map.units.get(*unit)?, fit)));
+    let original = fitted.filter(|(_, fit)| **fit == Fit::Original).map(|(unit, _)| unit);
+    let near = fitted.and_then(|(unit, fit)| match fit {
+        Fit::Near(own_values) => Some(Near { name: unit.name.clone(), own_values: own_values.clone() }),
+        Fit::Original => None,
+    });
+    let from: BTreeSet<(String, Option<String>)> = keys
+        .iter()
+        .zip(places.first().into_iter().flatten())
+        .filter_map(|(key, item)| {
+            let unit = map.units.get(key.parse::<usize>().ok()?)?;
+            let surname = item.name.rsplit_once('.').map(|(surname, _)| surname.to_owned());
+            Some((unit.path.clone(), surname))
         })
         .collect();
-    found.sort_by(|first, second| {
-        let counts = second.places.len().cmp(&first.places.len()).then(second.calls.len().cmp(&first.calls.len()));
-        counts.then_with(|| first.places.cmp(&second.places)).then_with(|| first.calls.cmp(&second.calls))
-    });
-    (found, is_hidden)
+    let is_strokes_only = keys.iter().all(|key| key.parse().is_ok_and(|unit| strokes.contains(&unit)))
+        && places.iter().flatten().all(|item| item.arguments.iter().all(|one| one.label != BETWEEN_BRACES));
+    let mut spots: Vec<Spot> = places.iter().filter_map(|place| place.first().map(|item| item.spot.clone())).collect();
+    spots.sort();
+    let sequence = Sequence {
+        calls: places.first().into_iter().flatten().map(|item| item.name.clone()).collect(),
+        places: spots,
+        varies: varies.into_iter().map(|one| one.told).collect(),
+        fixed,
+        original: original.map(|unit| unit.name.clone()),
+        original_in: original.map(|unit| unit.path.clone()),
+        near,
+        from: from.into_iter().collect(),
+        folded: Vec::new(),
+    };
+    let positions =
+        counted.iter().map(|&(run, at)| (at..at + keys.len()).map(|at| -> Position { (run, at) }).collect());
+    Found { sequence, places: positions.collect(), is_strokes_only, scenes }
 }
 
 /// Whether the scene reaches a shared component that calls others.
@@ -493,12 +564,8 @@ fn has_composite(map: &Construction, scene: &SceneMap) -> bool {
         .any(|&called| callers(called).iter().any(|caller| is_shared(caller) && scene.reached.contains(caller)))
 }
 
-/// The sequences of each scene, in the order of the map.
-pub(in crate::model) fn assemblies(
-    sources: &[Source<'_>],
-    files: &Files<'_>,
-    map: &Construction,
-) -> Vec<SceneAssemblies> {
+/// The sequences of each scene, and those of the project.
+pub(in crate::model) fn assemblies(sources: &[Source<'_>], files: &Files<'_>, map: &Construction) -> Assemblies {
     let sites: Sites<'_> = map
         .calls
         .iter()
@@ -506,29 +573,68 @@ pub(in crate::model) fn assemblies(
         .map(|call| ((call.path.as_str(), call.line, call.name.as_str()), call.unit))
         .collect();
     let mut bodies = BTreeMap::new();
-    let runs: BTreeMap<&str, Vec<Run>> = sources
+    let mut runs: Vec<Run> = Vec::new();
+    let mut in_file: BTreeMap<&str, std::ops::Range<usize>> = BTreeMap::new();
+    for source in sources {
+        let is_generated = files.by_path.get(source.path).is_some_and(|file| file.is_generated);
+        let start = runs.len();
+        runs.extend(runs_of(source, map, &sites, is_generated, &mut bodies));
+        in_file.insert(source.path, start..runs.len());
+    }
+    let scenes: Vec<(&SceneMap, Vec<Candidate>, bool)> = map
+        .scenes
         .iter()
-        .map(|source| {
-            let is_generated = files.by_path.get(source.path).is_some_and(|file| file.is_generated);
-            (source.path, runs_of(source, map, &sites, is_generated, &mut bodies))
+        .map(|scene| {
+            let here: Vec<usize> =
+                scene.files.iter().filter_map(|path| in_file.get(path.as_str())).cloned().flatten().collect();
+            let (found, is_hidden) = candidates(&runs, &here, &bodies);
+            (scene, found, is_hidden)
         })
         .collect();
-    let scenes = map.scenes.iter().filter_map(|scene| {
-        let unit = map.units.get(scene.scene)?;
-        let here: Vec<Run> = scene.files.iter().filter_map(|path| runs.get(path.as_str())).flatten().cloned().collect();
-        let (sequences, is_hidden) = sequences(&here, map, &bodies);
+
+    let strokes = stroke_units(sources, map, &sites);
+    let markers = markers_of(sources);
+    let sort = |found: Vec<Candidate>| -> Sorted {
+        sorted(found.into_iter().map(|one| described(&runs, map, &strokes, one)).collect(), &markers)
+    };
+    let numbered = || scenes.iter().enumerate();
+    let main = numbered().filter(|(_, (scene, ..))| !scene.aside);
+    let project = sort(pooled(&runs, &bodies, main.map(|(number, (_, found, _))| (number, found.as_slice()))));
+    let mut used = project.used.clone();
+    let mut found = Vec::new();
+    for (number, (scene, candidates, is_hidden)) in numbered() {
+        let Some(unit) = map.units.get(scene.scene) else { continue };
+        let mut sequences: Vec<Sequence> = if scene.aside {
+            // A test or an example is sorted by itself: it changes nothing for the others.
+            let own = sort(pooled(&runs, &bodies, std::iter::once((number, candidates.as_slice()))));
+            used.extend(own.used);
+            own.told.into_iter().map(|(one, _)| one).collect()
+        } else {
+            project.told.iter().filter(|(_, scenes)| scenes.contains(&number)).map(|(one, _)| one.clone()).collect()
+        };
+        sequences.sort_by(order);
         let answer = Answer::of_scene(
             !sequences.is_empty(),
             has_composite(map, scene),
-            Unread { has_missing: !scene.missing.is_empty(), is_hidden, has_ignored: !scene.ignored.is_empty() },
+            Unread {
+                has_missing: !scene.missing.is_empty(),
+                is_hidden: *is_hidden,
+                has_ignored: !scene.ignored.is_empty(),
+            },
         );
-        Some(SceneAssemblies {
+        found.push(SceneAssemblies {
             name: unit.name.clone(),
             path: unit.path.clone(),
             aside: scene.aside,
             answer,
             sequences,
-        })
-    });
-    scenes.collect()
+        });
+    }
+    Assemblies {
+        scenes: found,
+        told: project.told.into_iter().map(|(one, _)| one).collect(),
+        strokes_only: project.strokes_only,
+        left: project.left,
+        unused_markers: unused(&markers, &used),
+    }
 }

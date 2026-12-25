@@ -11,16 +11,25 @@ use pleamar_lint::model::level::Levels;
 use pleamar_lint::model::scope::Summary;
 use pleamar_lint::view::output::{Check, check_output};
 use repository::Project;
+use std::path::Path;
 use std::process::Command;
 
 const CONFIGURATION: &str = "[rules.whitespace]\nfiles = [\"**/*.sh\"]\nlevel = \"low\"\n\
     [rules.urgent]\nkind = \"forbidden-pattern\"\nlevel = \"critical\"\nfiles = [\"**/*.sh\"]\n\
     options = { pattern = 'BOOM', message = \"boom\" }\n";
 
+/// A project holding the configuration then `files`, all of them under `folder` (`""`: the root).
+fn prepared(name: &str, folder: &str, files: &[(&str, &str)]) -> Project {
+    let all: Vec<(String, &str)> = std::iter::once((".pleamar-lint/config.toml", CONFIGURATION))
+        .chain(files.iter().copied())
+        .map(|(path, content)| (Path::new(folder).join(path).display().to_string(), content))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = all.iter().map(|(path, content)| (path.as_str(), *content)).collect();
+    Project::new(name, &borrowed)
+}
+
 fn run(name: &str, format: &str, files: &[(&str, &str)]) -> String {
-    let mut all = vec![(".pleamar-lint/config.toml", CONFIGURATION)];
-    all.extend_from_slice(files);
-    let project = Project::new(name, &all);
+    let project = prepared(name, "", files);
     let (code, shown) = project.run(&["--all", "--format", format]);
     assert_eq!(code, 1, "{shown}");
     // The project is given as an argument: its folder is before each path of `github`.
@@ -81,10 +90,7 @@ fn json_numbers_the_findings_of_a_group_and_changes_nothing_else() {
 
 /// `--format github` on the project of `files`, all of them under `folder`, run from the folder above.
 fn run_below(name: &str, folder: &str, files: &[(&str, &str)]) -> String {
-    let mut all = vec![(format!("{folder}/.pleamar-lint/config.toml"), CONFIGURATION)];
-    all.extend(files.iter().map(|&(path, content)| (format!("{folder}/{path}"), content)));
-    let borrowed: Vec<(&str, &str)> = all.iter().map(|(path, content)| (path.as_str(), *content)).collect();
-    let project = Project::new(name, &borrowed);
+    let project = prepared(name, folder, files);
     let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
         .args(["--all", "--format", "github", folder])
         .current_dir(&project.0)
@@ -138,6 +144,7 @@ fn printed(format: Format, report: &Report) -> Vec<String> {
     check_output(format, String::new()).printed(&check).output
 }
 
+/// A light finding of `whitespace` at `line` of `path`.
 fn found(path: &str, line: usize) -> Finding {
     let message = "trailing space".to_owned();
     Finding { path: path.to_owned(), line, rule: "whitespace", message, source: String::new(), doubt: false }

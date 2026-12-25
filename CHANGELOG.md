@@ -22,6 +22,10 @@ All notable changes to this project are written here. The format follows
   part of its sequence be told again, even when the sequence has too few places outside that body to be told. A
   parameter read in a text (`"{title}"`) counts as read. JSON gains `near`, the `name` and `own_values` of that
   component or `null`, for each sequence of `later.assemblies`.
+- `--structure`, step 3: one sequence for one group of lines (the other cuts are folded into it and named); a
+  sequence shared by two scenes is told once; sequences of components that only draw strokes are counted and not told;
+  `pleamar-lint: allow repeated-sequence -- <reason>` leaves one. `repeated-sequence` is a reserved rule name. JSON
+  gains `folded` in each sequence, and `strokes_only`, `left_on_purpose` and `unused_markers` in `later.assemblies`.
 - `--structure`, step 4: the long files are looked at in order up to the first with a block to cut; a cut library is
   not told the surnames of the scene.
 - `--structure`: values `to check` are named first (`values`, also in `later.to_check_first`); an animation that reads

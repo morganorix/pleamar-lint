@@ -26,6 +26,11 @@ only when the rule it names judged that file in this run. A marker naming an unk
 naming a rule that is disabled, or that does not read the file (`files`, `exclude`), is left alone: nothing proves
 it useless. A rule comparing several files judges its markers after the comparison.
 
+`repeated-sequence` is no rule: it leaves a sequence of calls that `--structure` would tell
+([structure](structure.md#the-last-three-stages-assembled-pieces-pages-finishing)). The reason is required, and no rule
+of a project may take the name. A check accepts the marker, never says it useless, and `--fix` keeps it;
+`--structure` says which one leaves no sequence.
+
 ```
 grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language wants a literal
 ```

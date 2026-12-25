@@ -25,4 +25,5 @@ pub mod scope;
 pub mod stages;
 pub mod structure;
 pub mod tool;
+pub mod triage;
 pub mod values;

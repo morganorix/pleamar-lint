@@ -94,6 +94,13 @@ pub struct LaterStep {
 /// How many arguments of a near component are cited.
 const CITED_VALUES: usize = 5;
 
+/// The other cuts of the lines of a sequence, which are told nowhere else.
+fn folded_note(one: &Sequence) -> Option<String> {
+    let cuts: Vec<String> = one.folded.iter().map(|calls| calls.join(" + ")).collect();
+    let what = if cuts.len() == 1 { "cut" } else { "cuts" };
+    (!cuts.is_empty()).then(|| format!("{} other {what} of these lines folded here: {}", cuts.len(), cuts.join("; ")))
+}
+
 /// What is said of a component that may play the role of a sequence.
 fn doubt(near: &Near) -> String {
     let mut values: Vec<String> = near.own_values.iter().take(CITED_VALUES).cloned().collect();
@@ -247,6 +254,7 @@ impl Placement<'_> {
                 (destination, is_new, importers, writes, notes);
             task.notes.extend(one.near.as_ref().map(doubt));
         }
+        task.notes.extend(folded_note(one));
         Ok(task)
     }
 

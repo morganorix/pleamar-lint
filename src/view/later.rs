@@ -28,6 +28,26 @@ fn summaries(stages: &Stages, lines: &mut Vec<String>) {
         stages.finishing(),
         counted(stages.animations, "repeated animation")
     ));
+    set_aside_lines(stages, lines);
+}
+
+/// What the assembled pieces leave out: strokes, what a comment leaves, and useless comments.
+fn set_aside_lines(stages: &Stages, lines: &mut Vec<String>) {
+    if stages.strokes_only > 0 {
+        lines.push(format!("  {} of strokes only, not told", counted(stages.strokes_only, "sequence")));
+    }
+    lines.extend(stages.left_on_purpose.iter().map(|one| {
+        format!(
+            "  1 sequence left on purpose: {}: {} ({}:{})",
+            one.calls.join(" + "),
+            one.reason,
+            one.marker.path,
+            one.marker.line
+        )
+    }));
+    let useless = stages.unused_markers.iter();
+    lines
+        .extend(useless.map(|spot| format!("  `repeated-sequence` at {}:{} covers no sequence", spot.path, spot.line)));
 }
 
 /// The scenes that have something to do or to check, the count of the others, and the doubts

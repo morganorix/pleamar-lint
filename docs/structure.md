@@ -293,6 +293,21 @@ generated files, follow the rules of the first two stages.
   it. With an original, the destination and the imports are those of its file, and a sequence whose original cannot be
   imported (a circle, or a file that no step changes) is told as left and not proposed. For a new library, each `import`
   line to write in it is given; the engine's components need none.
+- **Which sequences are told.** They are taken in order, the most places first, then the longest.
+  - One sequence for one group of lines. A sequence is folded into those already kept when fewer than three of its
+    places are free of any call of a kept one. The kept sequence names the calls of the cuts folded into it. One that
+    keeps three places of its own stays, with all its places. A sequence with an original is never folded into one
+    without.
+  - Two scenes that share a file are sorted together: a sequence is told once, with the places of both. Tests,
+    examples and prototypes are sorted apart.
+  - Strokes only. A sequence whose components all draw only strokes is counted in one line and not told. Such a body,
+    calls followed, writes only `arc`, `line` and `path` (without `close`), `let` and `repeat`. A text, an image, a
+    `box`, a zone, a rule, content between braces, a component of the engine or one that is not found: the sequence
+    is told.
+  - Left on purpose. `// pleamar-lint: allow repeated-sequence -- <reason>` on the first line of a place of the
+    sequence, or just above, sets the whole sequence aside. One line gives its reason and where the comment is. A
+    comment that leaves no sequence told here is said by `--structure`.
+  - When nothing is left, step 3 is not given.
 - **Pages and scenes (step 4).** A file that writes several pages in place (a `page` block of `pages`, or a `surface`
   or `popup` block that draws something itself) **and** has more than 1000 lines of code (neither blank nor only a
   comment). A `surface` or `popup` whose drawing comes from its `page` blocks alone is not counted. The threshold was fixed before any trial, as the default of Pylint for a module (`max-module-lines`).
@@ -348,8 +363,10 @@ drawing is there, not five), and
 `text`: every line of the text output, without its indentation, and `later` (the last three stages: `assemblies`
 (`answer`, `sequences`, `scenes`), `pages` (`answer`, `files`, `scenes` with their `files` and `doubts`), `finishing`
 (`answer`, `animations`, `drawings_left`), `to_check_first` (the stage that stops the others, or `null`) and `step`, `null` or with `step` (3, 4 or 5), `scenes`, `check` and `left`; an entry
-also has `writes`, the `import` lines of the destination, and `original`). `assemblies.sequences` holds each sequence
-once, with `original` (the component to call, or `null`) and `near` (`null`, or the `name` and `own_values` of the
+also has `writes`, the `import` lines of the destination, and `original`). `assemblies` also has `strokes_only` (a
+count), `left_on_purpose` (`calls`, `places`, `reason`, `path`, `line`) and `unused_markers` (places of the comments).
+`assemblies.sequences` holds each sequence
+once, with `folded` (the calls of each cut folded into it), `original` (the component to call, or `null`) and `near` (`null`, or the `name` and `own_values` of the
 component that writes only this sequence with values of its own), whether step 3 is given or not. Places are one entry each, not grouped. In a piece,
 `parameters.values` may be longer than `places`: `places` lists those of the scene that tells the entry, and `values`
 also those that later scenes add (`again`), because the component takes a parameter for them too.

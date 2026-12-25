@@ -123,7 +123,7 @@ const IMPORTS_THEN: &str = "add the `import` lines given above, then ";
 
 const CALL_ORIGINAL: [&str; 4] = [
     "read every place cited and keep only those that play one role",
-    "call `NAME`, which writes it already: give it the values that each place writes; do not write another component",
+    "call `NAME`, which writes it already: give it the values that each place writes, if it takes some; do not write another component",
     "{imports}replace the calls of one place by one call of `NAME`, check, then the next places",
     "delete the calls that were replaced",
 ];

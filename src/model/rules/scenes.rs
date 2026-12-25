@@ -899,7 +899,7 @@ fn root_of(name: &str) -> &str {
 }
 
 /// Every name read by `value`, those in the holes of its texts included.
-fn names_in(value: &[Token]) -> BTreeSet<String> {
+pub(in crate::model) fn names_in(value: &[Token]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for token in value {
         let inner = match &token.kind {

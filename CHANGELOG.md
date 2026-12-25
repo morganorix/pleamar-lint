@@ -13,7 +13,9 @@ All notable changes to this project are written here. The format follows
   each place and of its body is taken from one of its parameters or written alike everywhere. A component that takes
   something that varies from a parameter but has values of its own is not proposed: its writing counts as a place, and
   a note names them (`writes only this sequence, with its own values for`). The body of an original no longer makes a
-  part of its sequence be told again.
+  part of its sequence be told again, even when the sequence has too few places outside that body to be told. A
+  parameter read in a text (`"{title}"`) counts as read. JSON gains `near`, the `name` and `own_values` of that
+  component or `null`, for each sequence of `later.assemblies`.
 - `--structure`, step 4: the long files are looked at in order up to the first with a block to cut; a cut library is
   not told the surnames of the scene.
 - `--structure`: values `to check` are named first (`values`, also in `later.to_check_first`); an animation that reads

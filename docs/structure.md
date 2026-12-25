@@ -277,7 +277,8 @@ generated files, follow the rules of the first two stages.
   one block, in the same order, at three places or more. Arguments are not compared: they are the future parameters, and
   those that vary are told. Components of the engine count like the others. A sequence inside a longer one at the same
   places is told once, the places written in the body of an original included: that body does not tell a part of its
-  sequence again. `absent`: no shared component calls others; `bypassed`: some do. A component is the original of a
+  sequence again, even when the original sequence is itself not told for lack of places outside it: a part of it
+  comes out only when it has places of its own beyond those. `absent`: no shared component calls others; `bypassed`: some do. A component is the original of a
   sequence, which the places then call, only when its body writes that sequence and nothing else that is seen or acts
   (no other call, shape, zone or rule; `let`, the properties `size`, `gap`, `align` and `padding`, and a `row`,
   `column` or `group` around, with at most its name, do not count), and when each argument of each place, and of the
@@ -348,7 +349,8 @@ drawing is there, not five), and
 (`answer`, `sequences`, `scenes`), `pages` (`answer`, `files`, `scenes` with their `files` and `doubts`), `finishing`
 (`answer`, `animations`, `drawings_left`), `to_check_first` (the stage that stops the others, or `null`) and `step`, `null` or with `step` (3, 4 or 5), `scenes`, `check` and `left`; an entry
 also has `writes`, the `import` lines of the destination, and `original`). `assemblies.sequences` holds each sequence
-once. Places are one entry each, not grouped. In a piece,
+once, with `original` (the component to call, or `null`) and `near` (`null`, or the `name` and `own_values` of the
+component that writes only this sequence with values of its own), whether step 3 is given or not. Places are one entry each, not grouped. In a piece,
 `parameters.values` may be longer than `places`: `places` lists those of the scene that tells the entry, and `values`
 also those that later scenes add (`again`), because the component takes a parameter for them too.
 

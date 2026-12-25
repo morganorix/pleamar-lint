@@ -2,7 +2,7 @@
 //! (`docs/structure.md`). `text` holds every line of the text; the other fields hold its data.
 
 use crate::core::quote::quoted;
-use crate::model::assemblies::Sequence;
+use crate::model::assemblies::{Near, Sequence};
 use crate::model::drawings::{Drawings, Spot};
 use crate::model::instruction::{
     Advice, Called, ComponentStep, Entry, Home, Instruction, LaterStep, Moved, Piece, Refused, Repeat, SameName,
@@ -439,13 +439,18 @@ fn configuration(review: &Review) -> String {
 
 fn sequence(one: &Sequence) -> String {
     format!(
-        "{{\"calls\":{},\"places\":{},\"varies\":{},\"fixed\":{},\"original\":{}}}",
+        "{{\"calls\":{},\"places\":{},\"varies\":{},\"fixed\":{},\"original\":{},\"near\":{}}}",
         strings(&one.calls),
         spots(&one.places),
         strings(&one.varies),
         strings(&one.fixed),
         optional(one.original.as_deref()),
+        one.near.as_ref().map_or_else(|| "null".to_owned(), near_component),
     )
+}
+
+fn near_component(near: &Near) -> String {
+    format!("{{\"name\":{},\"own_values\":{}}}", quoted(&near.name), strings(&near.own_values))
 }
 
 fn long_file(one: &LongFile) -> String {

@@ -1350,3 +1350,64 @@ fn a_component_that_writes_the_same_hard_values_everywhere_is_the_original() {
     let map = paired("hard-alike", pair, &scene).map();
     assert!(from(&map, "step 3: ").contains("call `Pair`"), "{map}");
 }
+
+/// A component that writes three calls, shared, in a scene with two places of them, then `after`.
+fn trio(name: &str, after: &str) -> Project {
+    let pair = "  component Dot() { box { size: 1, 1 } }\n  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n    Dot()\n  }\n";
+    let scene = rows_then(2, "Caption(7)\n    Dot()").replace("  }\n}\n", &format!("  }}\n{after}}}\n"));
+    paired(name, pair, &scene)
+}
+
+#[test]
+fn an_original_left_for_lack_of_places_still_holds_its_parts() {
+    let map = trio("few-places", "").map();
+    assert!(!map.contains("Glyph + Caption"), "{map}");
+    assert!(!map.contains("Caption + Dot"), "{map}");
+
+    // Three places outside the original: the part comes out.
+    let map = trio("few-places-part", "  group {\n    Glyph(5)\n    Caption(7)\n  }\n").map();
+    assert!(map.contains("Glyph + Caption: 4 places"), "{map}");
+    assert!(!map.contains("Caption + Dot"), "{map}");
+}
+
+#[test]
+fn the_json_carries_the_near_component_of_a_sequence() {
+    let pair = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(9)\n  }\n";
+    // A colour written several times: the values come first and step 3 is not given.
+    let scene = rows(3, "").replacen(
+        "  group {",
+        "  box { fill: #123456 }\n  box { fill: #123456 }\n  box { fill: #123456 }\n  group {",
+        1,
+    );
+    let output = paired("json-near", pair, &scene).run(&["--structure", "--format", "json"]);
+    let json = text(&output.stdout);
+    assert!(json.contains("\"step\":null"), "{json}");
+    assert!(json.contains("\"near\":{\"name\":\"Pair\",\"own_values\":[\"Caption argument 1\"]}"), "{json}");
+
+    let exact = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n";
+    let output = paired("json-exact", exact, &rows(3, "")).run(&["--structure", "--format", "json"]);
+    let json = text(&output.stdout);
+    assert!(json.contains("\"original\":\"Pair\",\"near\":null"), "{json}");
+}
+
+#[test]
+fn a_parameter_read_in_a_text_counts_as_read() {
+    let mut scene = rows(3, "");
+    for number in 0..3 {
+        scene = scene.replacen(
+            &format!("Glyph({number})\n    Caption(7)"),
+            &format!("Glyph({number})\n    Caption(\"row {number}\")"),
+            1,
+        );
+    }
+    for (name, body, is_called) in [
+        ("text-argument", "Glyph(n)\n    Caption(\"{title}\")", true),
+        ("text-let", "let label = \"{title}\"\n    Glyph(n)\n    Caption(label)", true),
+        ("text-other", "Glyph(n)\n    Caption(\"{other}\")", false),
+        ("text-let-other", "let label = \"{other}\"\n    Glyph(n)\n    Caption(label)", false),
+    ] {
+        let pair = format!("  component Pair(n: number = 0, title: text = \"a\") {{\n    {body}\n  }}\n");
+        let map = paired(name, &pair, &scene).map();
+        assert_eq!(map.contains("call `Pair`"), is_called, "{name}: {map}");
+    }
+}

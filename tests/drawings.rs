@@ -176,12 +176,21 @@ fn five_drawings_then_the_others_are_counted_and_each_line_holds_the_shape() {
     let map = project.map();
     assert!(told(&map).contains("and 2 more"), "{map}");
     let lines: Vec<&str> = source.lines().collect();
-    let cited: Vec<&str> = told(&map).lines().filter_map(|line| line.trim().strip_prefix("app.plm:")).collect();
-    assert_eq!(cited.len(), 5, "{map}");
-    for number in cited.iter().flat_map(|line| line.split(',')) {
-        let number: usize = number.parse().unwrap();
-        assert!(lines[number - 1].contains("box"), "{number}: {map}");
+    let mut size = None;
+    let mut cited = 0;
+    for line in told(&map).lines().map(str::trim) {
+        if let Some(shape) = line.strip_prefix("box ") {
+            size = Some(format!("size: {};", shape.split(", corner").next().unwrap()));
+        } else if let Some(numbers) = line.strip_prefix("app.plm:") {
+            cited += 1;
+            let size = size.as_deref().unwrap();
+            for number in numbers.split(',') {
+                let number: usize = number.parse().unwrap();
+                assert!(lines[number - 1].contains(size), "{number} {size}: {map}");
+            }
+        }
     }
+    assert_eq!(cited, 5, "{map}");
     assert_eq!(map, project.map());
     let json = project.told(&["--structure", "--format", "json"]);
     assert!(json.contains("\"components\":{\"answer\":\"absent\""), "{json}");
@@ -213,4 +222,123 @@ fn a_long_chain_of_local_lets_is_read_at_once() {
     let text = format!("scene App {{\n}}\ncomponent Chain() {{\n{chain}}}\n");
     let project = Project::new("chain", &[("app.plm", &text)]);
     assert!(project.map().contains("generic components of the project"));
+}
+
+/// An animation whose follow reads `target` when `there`.
+fn follows(name: &str, lets: &str, target: &str) -> String {
+    format!(
+        "  component {name}(there: bool, mode: choice) {{\n{lets}    prop fade_{name} = 0 ~quick\n    follow fade_{name} = if({target}, 0)\n    on change there while not there {{ fade_{name}: 0 ~0ms }}\n  }}\n"
+    )
+}
+
+#[test]
+fn an_animation_keeps_the_values_of_its_lets() {
+    let lets = "  let HEIGHT = 10\n  let WIDTH = 20\n";
+    let body = lets.to_owned()
+        + &follows("A", "", "there, HEIGHT")
+        + &follows("B", "", "there, HEIGHT")
+        + &follows("C", "", "there, WIDTH");
+    let map = run("motion-lets", &body);
+    assert!(!told(&map).contains("animation"), "{map}");
+    let body = lets.to_owned()
+        + &follows("A", "", "there, HEIGHT")
+        + &follows("B", "", "there, 10")
+        + &follows("C", "    let own = 10\n", "there, own");
+    let map = run("motion-values", &body);
+    assert!(told(&map).contains("animation ~quick: 3 places"), "{map}");
+}
+
+#[test]
+fn an_animation_keeps_the_names_nothing_declares() {
+    let body =
+        follows("A", "", "mode == low, 1") + &follows("B", "", "mode == low, 1") + &follows("C", "", "mode == high, 1");
+    let map = run("motion-choice", &body);
+    assert!(!told(&map).contains("animation"), "{map}");
+    let body = "  fact open = 0\n  fact shut = 0\n".to_owned()
+        + &follows("A", "", "open, 1")
+        + &follows("B", "", "shut, 1")
+        + &follows("C", "", "there, 1");
+    let map = run("motion-state", &body);
+    assert!(told(&map).contains("animation ~quick: 3 places"), "{map}");
+}
+
+/// `count` progress rings, each a track and a second arc of `second`.
+fn rings(from: usize, count: usize, second: &str) -> String {
+    let mut found = String::new();
+    for at in from..from + count {
+        writeln!(found, "  arc {{ at: {at}, 0; radius: 10; width: 2; span: 360deg }}").unwrap();
+        writeln!(found, "  arc {{ at: {at}, 0; radius: 10; {second} }}").unwrap();
+    }
+    found
+}
+
+#[test]
+fn the_width_and_span_of_an_arc_are_measures() {
+    let map = run("arc-same", &rings(0, 3, "width: 2; span: 90deg"));
+    assert!(told(&map).contains("arc radius 10, width 2"), "{map}");
+    assert!(told(&map).contains("3 places"), "{map}");
+    let map = run("arc-width", &(rings(0, 2, "width: 2; span: 90deg") + &rings(2, 1, "width: 4; span: 90deg")));
+    assert!(told(&map).contains("nothing drawn or animated"), "{map}");
+    let map = run("arc-span", &(rings(0, 2, "width: 2; span: 90deg") + &rings(2, 1, "width: 2; span: 180deg")));
+    assert!(told(&map).contains("nothing drawn or animated"), "{map}");
+    let body = "  fact p = 0\n".to_owned() + &rings(0, 3, "width: 2; span: p * 360deg");
+    let map = run("arc-unfixed", &body);
+    assert!(told(&map).contains("nothing drawn or animated"), "{map}");
+}
+
+#[test]
+fn a_row_or_a_column_with_a_size_and_a_fill_is_a_shape() {
+    for kind in ["row", "column"] {
+        let layouts = |fill: &str| {
+            (0..3).fold(String::new(), |body, at| {
+                format!("{body}  {kind} {{ at: {at}, 0; size: 50, 20; corner: 8{fill} }}\n")
+            })
+        };
+        let map = run(&format!("{kind}-filled"), &layouts("; fill: #222222"));
+        assert!(told(&map).contains(&format!("{kind} 50, 20, corner 8: 3 places")), "{map}");
+        let map = run(&format!("{kind}-bare"), &layouts(""));
+        assert!(told(&map).contains("nothing drawn or animated"), "{map}");
+    }
+}
+
+#[test]
+fn a_default_value_in_a_header_hides_no_let() {
+    let body =
+        "  let CARD_W = 100\n  component Deck(w: number = CARD_W) {\n".to_owned() + &cards(3, "CARD_W, 9") + "  }\n";
+    let map = run("default", &body);
+    assert!(told(&map).contains("box 100, 9, corner 16: 3 places"), "{map}");
+}
+
+#[test]
+fn a_drawing_in_several_generic_components_is_copied() {
+    let component = |name: &str, count: usize| {
+        format!("component {name}() {{\n    size: 10, 10\n{}  }}\n", cards(count, "456, 64"))
+    };
+    let calls = "  component One() {\n    Card()\n    Tile()\n  }\n  component Two() {\n    Card()\n    Tile()\n  }\n  One()\n  Two()\n";
+    let body = format!("  {}  {}{calls}", component("Card", 2), component("Tile", 1));
+    let map = run("two-carriers", &body);
+    assert!(summary(&map).starts_with("bypassed (1 repeated drawings in 3 places"), "{map}");
+    assert!(told(&map).contains("candidate: Card (app.plm:2)"), "{map}");
+    assert!(told(&map).contains("candidate: Tile ("), "{map}");
+
+    let body = format!("  {}{}", component("Card", 3), calls.replace("    Tile()\n", ""));
+    let map = run("one-carrier", &body);
+    assert!(summary(&map).starts_with("present (0 repeated"), "{map}");
+}
+
+#[test]
+fn places_of_one_line_are_told_as_for_the_values() {
+    let one = |at: usize| format!("box {{ at: {at}, 0; size: 8, 8; corner: 1 }}");
+    let body = format!("  {}; {}\n  {}\n", one(1), one(2), one(3));
+    let map = run("one-line", &body);
+    assert!(told(&map).contains("app.plm:2×2,3"), "{map}");
+    assert!(summary(&map).starts_with("absent (1 repeated drawings in 3 places"), "{map}");
+}
+
+#[test]
+fn a_chain_of_lets_deeper_than_the_limit_hides_no_other_name() {
+    let chain = (0..12).fold(String::new(), |body, at| format!("{body}  let a{at} = a{}\n", at + 1));
+    let body = chain + "  let a12 = 5\n" + &cards(3, "a0, 9") + &cards(3, "a5, 9");
+    let map = run("deep", &body);
+    assert!(told(&map).contains("box 5, 9, corner 16: 3 places"), "{map}");
 }

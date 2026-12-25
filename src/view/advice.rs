@@ -107,12 +107,14 @@ fn places(entry: &Entry) -> Vec<String> {
         .collect()
 }
 
+/// A line, and how many places it holds when there are several.
+pub(super) fn counted_line(line: usize, count: usize) -> String {
+    if count > 1 { format!("{line}×{count}") } else { line.to_string() }
+}
+
 /// One line of a file: how many times, and how the value is written there when it differs.
 fn line_of(entry: &Entry, line: usize, on_line: &[&Place]) -> String {
-    let mut told = line.to_string();
-    if on_line.len() > 1 {
-        told = format!("{told}×{}", on_line.len());
-    }
+    let mut told = counted_line(line, on_line.len());
     let mut written: Vec<&str> =
         on_line.iter().map(|place| place.written.as_str()).filter(|one| *one != entry.value.text).collect();
     written.dedup();

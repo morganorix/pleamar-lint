@@ -23,7 +23,7 @@ pub(super) fn atoms(tokens: &[Token], local: impl Fn(&str) -> Option<Vec<Atom>>)
     for token in tokens {
         match &token.kind {
             Kind::Number(written) => found.push(
-                thousandths(written.strip_suffix("px").unwrap_or(written))
+                thousandths(written.strip_suffix("px").or_else(|| written.strip_suffix("deg")).unwrap_or(written))
                     .and_then(|number| i64::try_from(number).ok())
                     .map_or(Atom::Unfixed, Atom::Number),
             ),

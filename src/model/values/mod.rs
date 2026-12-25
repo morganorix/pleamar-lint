@@ -49,6 +49,36 @@ impl Answer {
             Self::ToCheck => "to check",
         }
     }
+
+    /// The answer of a scene: whether it repeats and whether something is there to use.
+    pub(in crate::model) fn of_scene(is_repeated: bool, has_means: bool, unread: Unread) -> Self {
+        let answer = match (is_repeated, has_means) {
+            (true, true) => Self::Bypassed,
+            (true, false) => Self::Absent,
+            (false, true) => Self::Present,
+            (false, false) => Self::NotNeeded,
+        };
+        let is_open = unread.has_missing && matches!(answer, Self::Absent | Self::NotNeeded);
+        if is_open || (unread.is_hidden && answer != Self::Bypassed) { Self::ToCheck } else { answer }
+    }
+
+    /// The answer of a project: the gravest of those that could be judged, `to check` only when
+    /// none could.
+    pub(in crate::model) fn of_project(answers: &[Self]) -> Self {
+        if !answers.is_empty() && answers.iter().all(|answer| *answer == Self::ToCheck) {
+            return Self::ToCheck;
+        }
+        gravest(answers.iter().copied().filter(|answer| *answer != Self::ToCheck))
+    }
+}
+
+/// What a scene could not read.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::model) struct Unread {
+    /// A missing file may hold what is absent.
+    pub has_missing: bool,
+    /// Generated files may hold repetitions.
+    pub is_hidden: bool,
 }
 
 /// A place that writes a value.
@@ -342,17 +372,11 @@ impl<'files> Files<'files> {
                 let inventory = Self::inventory(&names);
                 let of_sort = inventory.iter().filter(|((of, _), _)| *of == sort);
                 let declared: BTreeSet<String> = of_sort.map(|(_, name)| name.name.clone()).collect();
-                let mut answer = match (common.is_empty(), declared.is_empty()) {
-                    (false, false) => Answer::Bypassed,
-                    (false, true) => Answer::Absent,
-                    (true, false) => Answer::Present,
-                    (true, true) => Answer::NotNeeded,
-                };
-                // What is missing may hold names; what is generated may hold repetitions.
-                let is_open = !scene.missing.is_empty() && matches!(answer, Answer::Absent | Answer::NotNeeded);
-                if is_open || (hidden.contains(&sort) && answer != Answer::Bypassed) {
-                    answer = Answer::ToCheck;
-                }
+                let answer = Answer::of_scene(
+                    !common.is_empty(),
+                    !declared.is_empty(),
+                    Unread { has_missing: !scene.missing.is_empty(), is_hidden: hidden.contains(&sort) },
+                );
                 SortReport { sort, answer, common, names: declared }
             })
             .collect();
@@ -468,10 +492,7 @@ pub(in crate::model) fn judgement(files: &Files<'_>, map: &Construction) -> Judg
     let main: Vec<&SceneReport> = scenes.iter().filter(|scene| !scene.aside).collect();
     let mut sorts: Vec<SortReport> = Sort::ALL.into_iter().map(|sort| merged(sort, &main)).collect();
     files.name_merged(&mut sorts, map);
-    // `to check` for the project only when no sort of any scene could be judged.
-    let judged = sorts.iter().map(|report| report.answer).filter(|answer| *answer != Answer::ToCheck);
-    let answer =
-        if sorts.iter().all(|report| report.answer == Answer::ToCheck) { Answer::ToCheck } else { gravest(judged) };
+    let answer = Answer::of_project(&sorts.iter().map(|report| report.answer).collect::<Vec<_>>());
     let paths: BTreeSet<String> =
         map.scenes.iter().filter(|scene| !scene.aside).flat_map(|scene| scene.files.iter().cloned()).collect();
     let unnameable = files.unnameable(&paths.into_iter().collect::<Vec<_>>());

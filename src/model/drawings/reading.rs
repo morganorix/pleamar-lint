@@ -5,7 +5,8 @@ use crate::core::plm::{Kind, Token, is_mark, name_of};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The elements that are drawn and may have a `size:` or a `radius:` (language reference, §8).
-const SHAPES: [&str; 7] = ["arc", "box", "ellipse", "figure", "image", "path", "shader"];
+/// A `row` or a `column` draws only with a `fill:`.
+const SHAPES: [&str; 9] = ["arc", "box", "column", "ellipse", "figure", "image", "path", "row", "shader"];
 
 /// The longest value, in atoms, that is still worked out.
 const LONGEST: usize = 64;
@@ -41,18 +42,32 @@ pub(super) struct Element {
     pub size: Vec<Vec<Atom>>,
     pub size_written: String,
     pub corner: Vec<Vec<Atom>>,
+    /// The other measures of an arc: `width:` and `span:`.
+    pub extent: BTreeMap<&'static str, Vec<Atom>>,
     /// Each property as written.
     pub written: BTreeMap<String, String>,
     /// The names it reads that nothing around it declares.
     pub reads: BTreeSet<String>,
 }
 
+/// One word of an animation, before it is compared from one place to another.
+#[derive(Debug, Clone)]
+pub(super) enum Word {
+    Written(String),
+    /// What belongs to the place: a parameter, the variable of a turn, a property it declares.
+    Own,
+    /// A `let` declared around it.
+    Local(Vec<Atom>),
+    /// A name of the file or of what it sees, or one that nothing declares.
+    Name(String),
+}
+
 /// A property that follows something and is set back at once by a rule.
 #[derive(Debug, Clone)]
 pub(super) struct Motion {
     pub line: usize,
-    /// The declaration, the `follow` and the reset, the names of the project taken out.
-    pub key: String,
+    /// The declaration, the `follow` and the reset.
+    pub words: Vec<Word>,
     /// Its spring, as told.
     pub spring: String,
     pub reads: BTreeSet<String>,
@@ -96,23 +111,6 @@ fn parts(tokens: &[Token]) -> Vec<&[Token]> {
         .collect()
 }
 
-/// The tokens with every name that is no function replaced by `_`, a dotted one once.
-fn neutral(tokens: &[Token]) -> String {
-    let mut found: Vec<String> = Vec::new();
-    for (at, token) in tokens.iter().enumerate() {
-        let one = match &token.kind {
-            Kind::Name(_) if !is_mark(tokens.get(at + 1), "(") => "_".to_owned(),
-            _ => written_of(std::slice::from_ref(token)),
-        };
-        if one == "_" && found.last().is_some_and(|last| last == ".") {
-            found.pop();
-        } else {
-            found.push(one);
-        }
-    }
-    found.join(" ")
-}
-
 /// What a block declares and what it has collected.
 #[derive(Debug, Default)]
 struct Block {
@@ -125,11 +123,11 @@ struct Block {
     /// The element this block is the body of.
     element: Option<Element>,
     /// The name a property is declared with, its line, its value and its spring.
-    declared: Vec<(String, usize, String, String)>,
-    followed: BTreeMap<String, (String, BTreeSet<String>)>,
+    declared: Vec<(String, usize, Vec<Word>, String)>,
+    followed: BTreeMap<String, (Vec<Word>, BTreeSet<String>)>,
     /// A rule: its `name: value ~0ms` are resets of the block around it.
     is_rule: bool,
-    resets: BTreeMap<String, String>,
+    resets: BTreeMap<String, Vec<Word>>,
 }
 
 #[derive(Debug, Default)]
@@ -149,6 +147,34 @@ impl Walk {
         let names = tokens.iter().filter_map(|token| name_of(Some(token)));
         let is_free = |name: &str| !self.blocks.iter().any(|block| block.local.contains_key(name));
         names.filter(|name| is_free(name)).map(str::to_owned).collect()
+    }
+
+    /// The words of `tokens`: a dotted name is one, a function stays written.
+    fn words(&self, tokens: &[Token]) -> Vec<Word> {
+        let mut found = Vec::new();
+        let mut rest = tokens.iter().enumerate().peekable();
+        while let Some((at, token)) = rest.next() {
+            let Kind::Name(first) = &token.kind else {
+                found.push(Word::Written(written_of(std::slice::from_ref(token))));
+                continue;
+            };
+            if is_mark(tokens.get(at + 1), "(") {
+                found.push(Word::Written(first.clone()));
+                continue;
+            }
+            let mut name = first.clone();
+            while rest.next_if(|(_, next)| next.kind == Kind::Mark(".")).is_some() {
+                if let Some(member) = rest.next().and_then(|(_, next)| name_of(Some(next))) {
+                    name = format!("{name}.{member}");
+                }
+            }
+            found.push(match self.local(first) {
+                Some(value) if value.contains(&Atom::Unfixed) => Word::Own,
+                Some(value) => Word::Local(value),
+                None => Word::Name(name),
+            });
+        }
+        found
     }
 
     /// Declares `name`, for the block or for the file.
@@ -181,6 +207,10 @@ impl Walk {
                 element.size_written.clone_from(&written);
             }
             "corner" => element.corner = measures,
+            "width" | "span" if element.kind == "arc" => {
+                let key = if name == "width" { "width" } else { "span" };
+                element.extent.insert(key, measures.concat());
+            }
             _ => {}
         }
         element.written.insert(name.to_owned(), written);
@@ -202,18 +232,20 @@ impl Walk {
         let reads = self.reads(value);
         if head == "prop" {
             let spring = written_of(spring).replace(' ', "");
+            let start = self.words(start);
             if let Some(block) = self.blocks.last_mut() {
-                block.declared.push((name, line, neutral(start), spring));
+                block.declared.push((name, line, start, spring));
             }
         } else if head == "follow" {
-            let followed = neutral(value);
+            let followed = self.words(value);
             if let Some(block) = self.blocks.last_mut() {
                 block.followed.insert(name, (followed, reads));
             }
-        } else if written_of(spring) == "0ms"
-            && let Some(rule) = self.blocks.iter_mut().rfind(|block| block.is_rule)
-        {
-            rule.resets.insert(name, neutral(start));
+        } else if written_of(spring) == "0ms" {
+            let reset = self.words(start);
+            if let Some(rule) = self.blocks.iter_mut().rfind(|block| block.is_rule) {
+                rule.resets.insert(name, reset);
+            }
         }
     }
 
@@ -228,10 +260,12 @@ impl Walk {
         block.is_scope = matches!(head, "component" | "repeat" | "for");
         if head == "component" {
             block.component = name_of(statement.get(1)).map(str::to_owned);
-            for token in statement.iter().skip(2) {
-                if let Some(name) = name_of(Some(token)) {
-                    block.local.insert(name.to_owned(), vec![Atom::Unfixed]);
-                }
+            // Only the names of the parameters are its own, not what their default values read.
+            let opened = statement.iter().position(|token| is_mark(Some(token), "("));
+            let closed = statement.iter().rposition(|token| is_mark(Some(token), ")"));
+            let header = opened.zip(closed).and_then(|(from, to)| statement.get(from + 1..to)).unwrap_or_default();
+            for name in parts(header).into_iter().filter_map(|part| name_of(part.first())) {
+                block.local.insert(name.to_owned(), vec![Atom::Unfixed]);
             }
         } else if head == "repeat" || head == "for" {
             if let Some(name) = name_of(statement.get(1)) {
@@ -250,6 +284,7 @@ impl Walk {
                 size: Vec::new(),
                 size_written: String::new(),
                 corner: Vec::new(),
+                extent: BTreeMap::new(),
                 written: BTreeMap::new(),
                 reads: BTreeSet::new(),
             });
@@ -271,8 +306,15 @@ impl Walk {
             let (Some((followed, reads)), Some(reset)) = (block.followed.get(&name), block.resets.get(&name)) else {
                 continue;
             };
-            let key = format!("{start} ~{spring} | {followed} | {reset}");
-            self.found.motions.push(Motion { line, key, spring, reads: reads.clone() });
+            let bar = || Word::Written("|".to_owned());
+            let words = start
+                .into_iter()
+                .chain([bar()])
+                .chain(followed.iter().cloned())
+                .chain([bar()])
+                .chain(reset.iter().cloned())
+                .collect();
+            self.found.motions.push(Motion { line, words, spring, reads: reads.clone() });
         }
     }
 

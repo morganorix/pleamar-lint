@@ -1,7 +1,7 @@
 //! The lines of `--structure` about the drawings and animations written several times.
 
 use crate::model::drawings::{Drawings, SceneDrawings, Spot};
-use crate::view::advice::ASIDE;
+use crate::view::advice::{ASIDE, counted_line};
 use std::collections::BTreeMap;
 
 /// How many drawings, and how many animations, a scene tells.
@@ -21,11 +21,14 @@ pub fn drawing_summary(drawings: &Drawings) -> String {
 
 /// The places, one line for each file: `path:line,line`.
 fn spot_lines(spots: &[Spot]) -> impl Iterator<Item = String> {
-    let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut found: BTreeMap<&str, BTreeMap<usize, usize>> = BTreeMap::new();
     for spot in spots {
-        found.entry(&spot.path).or_default().push(spot.line.to_string());
+        *found.entry(&spot.path).or_default().entry(spot.line).or_default() += 1;
     }
-    found.into_iter().map(|(path, lines)| format!("        {path}:{}", lines.join(",")))
+    found.into_iter().map(|(path, lines)| {
+        let each: Vec<String> = lines.into_iter().map(|(line, count)| counted_line(line, count)).collect();
+        format!("        {path}:{}", each.join(","))
+    })
 }
 
 /// The state read, when there is some.

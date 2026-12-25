@@ -142,11 +142,19 @@ A second judgement: what is drawn or animated several times, and whether **gener
 proposes no step yet. The thresholds below are fixed; none depends on a project.
 
 - **Shape.** A drawn element with a `size:` or a `radius:`: `arc`, `box`, `ellipse`, `figure`, `image`, `path`,
-  `shader` ([language reference, §8](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)).
-  Its measures are its kind, its dimensions and its `corner`. A measure is **fixed** when it is made of numbers, of
-  `let`s with a fixed value that the file sees, and of calculations between them (`+ - * /`): `BUTTON_WIDTH` and `88`
-  are equal when the `let` is 88. A function is not evaluated. A measure that reads a parameter, a state or the
-  variable of a `repeat` or a `for` is not fixed, and the shape is not compared.
+  `shader`, and a `row` or a `column` that has both a `size:` and a `fill:`
+  ([language reference, §8](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)).
+  Its measures are its kind, its dimensions and its `corner`, and for an `arc` its `width:` and `span:`. A measure is
+  **fixed** when it is made of numbers, of `let`s with a fixed value that the file sees, and of calculations between
+  them (`+ - * /`): `BUTTON_WIDTH` and `88` are equal when the `let` is 88. A function is not evaluated. A measure
+  that reads a parameter, a state or the variable of a `repeat` or a `for` is not fixed, and the shape is not compared.
+  Only the names of the parameters of a component are its own: what a default value reads stays what it is.
+- **Elements with a `size:` that are no shape:**
+  - `row`, `column` without a `fill:`: they only lay out what they hold and draw nothing.
+  - `group`: its `size:` is for whoever lays it out; it draws nothing of its own.
+  - `popup`: a surface that opens; what is drawn is what it holds.
+  - `particles`: `size:` is that of each particle, from birth to death.
+  - `text`, `input`: `size:` is that of the letters.
 - **Place.** Shapes and zones next to each other in one block, with the same written position (`at:` or `from:`) and
   the same size, are one place (fill, border, click zone). Without a written position each shape is its own place. A
   `repeat` or a `for` is one place.
@@ -154,10 +162,13 @@ proposes no step yet. The thresholds below are fixed; none depends on a project.
   zone counts). A plain rectangle, a dot and a single line are not counted.
 - **Copied drawing.** The same kind, dimensions and `corner` at **three places or more** among the files one scene
   reaches, even in one file. Position, colour, outline, opacity and `show` may differ: they are told as what varies,
-  with the state of the scene that the places read. A place inside a generic or shared component that already carries
-  the drawing is no copy; that component is told as a **candidate**, all of them when there are several.
-- **Copied animation.** The same `prop`, `follow` and reset (`on … { name: value ~0ms }`), the names taken out, the
-  spring and the values kept, at three places or more. It is listed and does not change the answer.
+  with the state of the scene that the places read. When **one** generic or shared component carries the drawing, it
+  is the original: its places are no copies, and it is told as a **candidate**. When **several** carry it, the drawing
+  is copied: their places count with the others, and all of them are told as candidates.
+- **Copied animation.** The same `prop`, `follow` and reset (`on … { name: value ~0ms }`) with the same spring, at
+  three places or more. Only what belongs to the place is left out: the property itself, the parameters and the other
+  names the component declares, and the state and properties of the scene. A `let` with a fixed value is its value;
+  a name that nothing declares (`low`, `high`, `linear`) stays as written. It is listed and does not change the answer.
 - **Answer**, for each scene and for the project (its main scenes, the gravest first):
 
   | Answer | When |
@@ -173,7 +184,7 @@ proposes no step yet. The thresholds below are fixed; none depends on a project.
 
 A generated file is never counted in an animation, and its shapes are no copies. A scene tells at most five drawings
 and five animations, the most copied first, then `and N more`; each place is `file:line` of its first shape, one line
-for each file. The summary line is `generic components: <answer> (<n> repeated drawings in <m> places, <g> generic
+for each file, and `line×2` when two places are on one line. The summary line is `generic components: <answer> (<n> repeated drawings in <m> places, <g> generic
 components)`. When there is a first step for the values, one line says that the step for components comes after it,
 because the lines will have moved.
 

@@ -24,8 +24,8 @@ Unchanged project: under a second. A changed `.plm` takes a few more when `luau-
 ## Map
 
 `--structure [ROOT]` answers whether the common values of a project have names, gives the first step to take, tells
-the drawings and animations written several times (no step for them yet), then shows its pieces and who calls them; it checks and writes nothing. `--format json` for a program. Details:
-`docs/structure.md`.
+the drawings and animations written several times (no step for them yet), then shows its pieces and who calls them; it
+checks and writes nothing. `--format json` for a program. Details: `docs/structure.md`.
 
 To follow the step it gives:
 

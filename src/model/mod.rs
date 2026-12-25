@@ -1,6 +1,7 @@
 //! Shared types and pure logic: findings, rules, configuration, exceptions.
 //! No outside access here (files, environment, processes): `tests/layers.rs` checks it.
 
+pub mod assemblies;
 pub mod baseline;
 pub mod configuration;
 pub mod drawings;
@@ -12,6 +13,7 @@ pub mod format;
 pub mod instruction;
 pub mod level;
 pub mod logic;
+pub mod pages;
 pub mod plan;
 pub mod proof;
 pub mod rename;
@@ -19,6 +21,7 @@ pub mod review;
 pub mod rule;
 pub mod rules;
 pub mod scope;
+pub mod stages;
 pub mod structure;
 pub mod tool;
 pub mod values;

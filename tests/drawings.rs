@@ -67,7 +67,7 @@ fn summary(map: &str) -> &str {
 /// What the output says of the drawings and animations.
 fn told(map: &str) -> &str {
     let start = map.find("\ngeneric components of the project").unwrap_or_else(|| panic!("{map}"));
-    let end = map.find("\nassembled pieces and pages").unwrap_or_else(|| panic!("{map}"));
+    let end = map.find("\nassembled pieces, pages and finishing").unwrap_or_else(|| panic!("{map}"));
     map.get(start..end).unwrap()
 }
 

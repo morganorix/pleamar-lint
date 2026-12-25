@@ -208,6 +208,21 @@ impl Construction {
     }
 }
 
+/// A call of a component, resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSite {
+    /// The file that writes it.
+    pub path: String,
+    /// Its line.
+    pub line: usize,
+    /// The component as written.
+    pub name: String,
+    /// The unit it calls, when the files say which one.
+    pub unit: Option<usize>,
+    /// Whether several files may be meant.
+    pub is_ambiguous: bool,
+}
+
 /// The map of a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Construction {
@@ -223,6 +238,8 @@ pub struct Construction {
     pub doubts: Vec<Doubt>,
     /// The files that a `mount` brings: they see only their own names, imports and parameters.
     pub mounted: BTreeSet<String>,
+    /// Every call of a component.
+    pub calls: Vec<CallSite>,
 }
 
 /// The files a file reaches, by each way of joining.
@@ -250,6 +267,7 @@ struct Project<'files> {
     /// What each file reaches, worked out once.
     reach: Vec<Reach>,
     doubts: BTreeSet<Doubt>,
+    calls: Vec<CallSite>,
 }
 
 /// What every file reaches.
@@ -306,7 +324,18 @@ impl<'files> Project<'files> {
         }
         let links = Links::new(sources);
         let reach = reach_of_files(&links, &scenes);
-        Self { sources, links, scenes, units, files, components, roots, reach, doubts: BTreeSet::new() }
+        Self {
+            sources,
+            links,
+            scenes,
+            units,
+            files,
+            components,
+            roots,
+            reach,
+            doubts: BTreeSet::new(),
+            calls: Vec::new(),
+        }
     }
 
     /// The unit that writes what `body` writes.
@@ -423,6 +452,14 @@ impl<'files> Project<'files> {
             } else {
                 None
             };
+            let single = targets.len() == 1 && ambiguous.is_empty();
+            self.calls.push(CallSite {
+                path: self.path_of(file).to_owned(),
+                line,
+                name: name.clone(),
+                unit: targets.first().copied().filter(|_| single),
+                is_ambiguous: !single && (!targets.is_empty() || !ambiguous.is_empty()),
+            });
             if let Some(from) = self.unit_of(&from) {
                 for target in targets.into_iter().filter(|target| *target != from) {
                     if let Some(found) = callers.get_mut(target) {
@@ -674,7 +711,8 @@ pub fn construction(sources: &[Source<'_>], libraries: &BTreeSet<String>) -> Con
         .collect();
     let mounted = project.mounted_files();
     let doubts = project.doubts.into_iter().collect();
-    Construction { units: project.units, scenes, unreached, doubts, mounted, is_skewed: false }
+    let calls = project.calls;
+    Construction { units: project.units, scenes, unreached, doubts, mounted, calls, is_skewed: false }
 }
 
 /// The dotted `name`, then what remains of it with one part less each time: `a.b.c`, `a.b`, `a`.

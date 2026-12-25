@@ -5,7 +5,8 @@ pleamar-lint --structure [ROOT] [--format json]
 ```
 
 It tells whether the common values of a project (colours, durations, text sizes) have names, tells which drawings and
-animations are written several times, gives one step to take (the values first, then the components), then shows which
+animations are written several times, which pieces are assembled the same way several times and which files hold
+several pages, gives one step to take (the values first, then the components, then the last three), then shows which
 pieces the project has, who calls them and which are generic. It is not a
 check: it adds no rule and writes nothing in the project. Exit code 0 whatever the answers, 2 for a wrong command
 line or a file that cannot be read.
@@ -14,8 +15,8 @@ It needs no `config.toml`. When there is one, `[project] ignore` is respected, a
 action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
 
 The output is, in this order: the summary, the answers about the values, the step to take or `nothing to propose`,
-the drawings and animations written several times, one line saying that assembled pieces and pages will be judged
-later (what is said of the [configuration](#the-configuration) comes just before that line), then the map.
+the drawings and animations written several times, what is said of the [configuration](#the-configuration),
+[the last three stages](#the-last-three-stages-assembled-pieces-pages-finishing), then the map.
 
 ## Tests, examples and prototypes
 
@@ -265,6 +266,30 @@ when the command targets such a scene, it is judged as the others, as for the va
   those with places to replace, new places of a drawing told above included. The linter cannot know what was left on
   purpose: a later run tells it again.
 
+## The last three stages: assembled pieces, pages, finishing
+
+Information only, like the rest. Each stage has one line, its answer and its number: the line numbers of a later stage
+change when an earlier step is followed. Only the first stage that is `absent` or `bypassed`, once the values and the
+components are settled, gives its step. Tests, examples and prototypes do not count; scenes that share no file, and
+generated files, follow the rules of the first two stages.
+
+- **Assembled pieces (step 3).** The same sequence of calls to two different components or more, next to each other in
+  one block, in the same order, at three places or more. Arguments are not compared: they are the future parameters,
+  and those that vary are told. Components of the engine count like the others. A sequence inside a longer one at the
+  same places is told once. `absent`: no shared component calls others; `bypassed`: some do.
+- **Pages and scenes (step 4).** A file that writes several pages in place (a `page` block of `pages`, or a `surface`
+  or `popup` block that draws something itself) **and** has more than 1000 lines of code (neither blank nor only a
+  comment). The threshold was fixed before any trial, as the default of Pylint for a module (`max-module-lines`).
+  `absent`: the scene has no `part` and mounts no piece; `bypassed`: it has some. Blocks shown by different values of
+  one name (`show: tab == 1`) may be pages too: that is told as a doubt and not counted. The step proposes one cut at
+  a time, into a `part` and an `include`.
+- **Finishing (step 5).** The copied animations and the repeated drawings, as
+  [Drawings and animations](#drawings-and-animations) finds them: nothing more is counted.
+
+A step says its goal, the files and lines, what is fixed and what varies, the destination, the gestures in order, the
+rules of the language it needs, the questions with their default, the checks and when it is done. Five entries at most
+for each scene, then `and N more`.
+
 ## JSON
 
 `--structure --format json` writes one object on one line: `format_version` (1; raised when a field is removed,
@@ -289,7 +314,9 @@ for each group of scenes that share no file, and `same_names` when a scene set a
 `repeated`, `places`, `generic`, `apart` and `scenes`, each with `name`, `path`, `aside`, `answer`, `drawings` with
 `shape`, `places`, `varies`, `state` and `candidates`, and `animations` with `spring`, `places` and `state`; every
 drawing is there, not five), and
-`text`: every line of the text output, without its indentation. Places are one entry each, not grouped. In a piece,
+`text`: every line of the text output, without its indentation, and `later` (the last three stages: `assemblies`
+(`answer`, `sequences`, `scenes`), `pages` (`answer`, `files`, `scenes` with their `files` and `doubts`), `finishing`
+(`answer`, `animations`, `drawings_left`) and `step`, `null` or with `step` (3, 4 or 5), `scenes` and `check`). Places are one entry each, not grouped. In a piece,
 `parameters.values` may be longer than `places`: `places` lists those of the scene that tells the entry, and `values`
 also those that later scenes add (`again`), because the component takes a parameter for them too.
 

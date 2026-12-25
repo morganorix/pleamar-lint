@@ -56,7 +56,7 @@ Rules written for your project in Rust still need Rust.
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
 - The map of a project, its pieces and who calls them, and whether its common values (colours, durations, text
   sizes) have names, which drawings and animations are written several times, and the step to take, names first,
-  then a component for each copied drawing:
+  then a component for each copied drawing, assembled pieces, long files holding several pages:
   `--structure` ([docs/structure.md](docs/structure.md)).
   It also judges the project's `config.toml`, as information only.
 - Correction of what can be proven (end spaces, useless exceptions, statements sharing a line): `--fix [--dry-run]`

@@ -5,7 +5,7 @@
 mod measure;
 mod reading;
 
-pub(in crate::model) use reading::{Drawn, drawn_by};
+pub(in crate::model) use reading::{Drawn, drawn_by, written_of};
 
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
 use crate::model::values::{Answer, COMMON, Files, Unread};

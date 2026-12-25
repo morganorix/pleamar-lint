@@ -34,7 +34,7 @@ mod scene_names;
 pub(in crate::model) mod scenes;
 
 use crate::core::luau::without_long_texts;
-use crate::core::pattern::Pattern;
+use crate::core::pattern::{Pattern, is_matched};
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
 use crate::model::finding::{Finding, LineFinding};
@@ -262,7 +262,7 @@ impl ActiveRule {
     /// Whether `relative_path` is one of the reference files of the rule.
     #[must_use]
     pub fn refers_to(&self, relative_path: &str) -> bool {
-        self.references.iter().any(|pattern| pattern.matches(relative_path))
+        is_matched(relative_path, &self.references)
     }
 
     /// Whether the rule has reference files.
@@ -280,8 +280,7 @@ impl ActiveRule {
     /// Whether the rule reads the file `relative_path`.
     #[must_use]
     pub fn reads(&self, relative_path: &str) -> bool {
-        self.files.iter().any(|pattern| pattern.matches(relative_path))
-            && !self.exclude.iter().any(|pattern| pattern.matches(relative_path))
+        is_matched(relative_path, &self.files) && !is_matched(relative_path, &self.exclude)
     }
 }
 

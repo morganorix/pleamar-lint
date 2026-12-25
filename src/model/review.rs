@@ -3,7 +3,7 @@
 
 use crate::core::list::first_of;
 use crate::core::path::extension;
-use crate::core::pattern::Pattern;
+use crate::core::pattern::{Pattern, is_matched};
 use crate::model::baseline::{self, Entry};
 use crate::model::configuration::{Setting, Written, WrittenRule};
 use crate::model::exception;
@@ -225,11 +225,6 @@ fn unknown_extensions(patterns: &[String], all_files: &[&String]) -> Vec<String>
         .filter(|end| !STARTER_EXTENSIONS.contains(*end) && !has(end))
         .map(|end| format!("`.{end}`"))
         .collect()
-}
-
-/// Whether one of `patterns` matches `path`.
-fn is_matched(path: &str, patterns: &[Pattern]) -> bool {
-    patterns.iter().any(|one| one.matches(path))
 }
 
 /// The files of `paths` that one of `patterns` matches.

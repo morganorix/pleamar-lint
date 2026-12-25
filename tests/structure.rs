@@ -3,6 +3,7 @@
 mod common;
 
 use common::text;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -334,8 +335,10 @@ fn the_summary_comes_first_and_counts_the_engine_names_apart() {
         "{map}"
     );
     // The answers about the values and their first step come between the summary and the map.
-    let mut after = map.lines().skip_while(|line| *line != "assembled pieces and pages will be judged later");
-    assert_eq!(after.nth(1), Some("scene App (app.plm:3)"), "{map}");
+    let mut after = map.lines().skip_while(|line| *line != "assembled pieces, pages and finishing");
+    // The lines of the last three stages are indented under their title: the map comes right after them.
+    let next = after.nth(1).and_then(|_| after.find(|line| !line.starts_with("  ")));
+    assert_eq!(next, Some("scene App (app.plm:3)"), "{map}");
     assert!(map.contains("names that may be of the engine's library: 1\n  app.plm:4: `Switch`"), "{map}");
     assert!(line_of(&map, "Alone").ends_with("never called, no scene reaches its file"), "{map}");
     assert!(line_of(&map, "Card").ends_with("never called, in a library no scene reaches"), "{map}");
@@ -373,4 +376,188 @@ fn state_of_a_library_the_component_imports_itself_is_no_use() {
     let files = [("app.plm", scene), ("w.plm", library), ("mid.plm", mid), ("clock.plm", clock)];
     let map = Project::new("own-import-state", &files).map();
     assert!(group_of(&map, "Subject").starts_with("generic"), "{map}");
+}
+
+/// Two atoms, then three rows that call them in the same order.
+const ATOMS: &str = "library Atoms {\n  component Glyph(n: number = 0) { box { size: n, 1 } }\n  component Caption(n: number = 0) { box { size: 1, n } }\n}\n";
+
+fn rows(count: usize, between: &str) -> String {
+    let mut scene = String::from("import \"atoms.plm\"\nscene App {\n  surface { size: 100, 100 }\n");
+    for number in 0..count {
+        writeln!(scene, "  group {{\n    Glyph({number})\n{between}    Caption(7)\n  }}").unwrap();
+    }
+    scene.push_str("}\n");
+    scene
+}
+
+/// The line numbers that the output cites for `path`, below the line that holds `title`.
+fn cited(map: &str, title: &str, path: &str) -> Vec<usize> {
+    let mut after = map.lines().skip_while(|line| !line.contains(title));
+    let prefix = format!("{path}:");
+    let found = after.find_map(|line| line.trim().strip_prefix(&prefix).map(str::to_owned));
+    let found = found.unwrap_or_else(|| panic!("{title} {path}: {map}"));
+    found.split(',').map(|one| one.split('×').next().unwrap().parse().unwrap()).collect()
+}
+
+#[test]
+fn a_sequence_of_calls_written_three_times_is_an_assembled_piece() {
+    let scene = rows(3, "");
+    let project = Project::new("assembly", &[("app.plm", &scene), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("assembled pieces: absent (1 sequence in 3 places)"), "{map}");
+    assert!(map.contains("step 3: "), "{map}");
+    assert!(map.contains("Glyph + Caption: 3 places"), "{map}");
+    assert!(map.contains("varies: Glyph argument 1"), "{map}");
+    for line in cited(&map, "Glyph + Caption: 3 places", "app.plm") {
+        assert!(scene.lines().nth(line - 1).unwrap().contains("Glyph("), "{line}: {map}");
+    }
+    assert_eq!(map, project.map());
+
+    let twice = Project::new("assembly-twice", &[("app.plm", &rows(2, "")), ("atoms.plm", ATOMS)]);
+    let map = twice.map();
+    assert!(map.contains("assembled pieces: not needed (0 sequences in 0 places)"), "{map}");
+    assert!(!map.contains("step 3: "), "{map}");
+
+    let apart = rows(3, "    box { size: 1, 1 }\n");
+    let apart = Project::new("assembly-apart", &[("app.plm", &apart), ("atoms.plm", ATOMS)]);
+    let map = apart.map();
+    assert!(map.contains("assembled pieces: not needed"), "{map}");
+}
+
+#[test]
+fn a_shared_component_that_calls_others_makes_the_sequence_bypassed() {
+    let atoms = ATOMS.replace("library Atoms {\n", "library Atoms {\n  component Pair() {\n    Caption(1)\n    Caption(2)\n  }\n  component Holder() {\n    Pair()\n  }\n");
+    let scene = rows(3, "").replace("scene App {\n", "scene App {\n  Pair()\n  group { Pair() }\n");
+    let project = Project::new("assembly-bypassed", &[("app.plm", &scene), ("atoms.plm", &atoms)]);
+    let map = project.map();
+    assert!(map.contains("assembled pieces: bypassed (1 sequence in 3 places)"), "{map}");
+}
+
+#[test]
+fn a_sequence_inside_a_longer_one_at_the_same_places_is_told_once() {
+    let scene = rows(3, "").replace("    Caption(7)\n", "    Caption(7)\n    Glyph(9)\n");
+    let project = Project::new("assembly-longer", &[("app.plm", &scene), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("Glyph + Caption + Glyph: 3 places"), "{map}");
+    assert!(map.contains("assembled pieces: absent (1 sequence in 3 places)"), "{map}");
+}
+
+/// A scene of `lines` lines of code that writes two pages in place.
+fn pages(lines: usize, second: &str) -> String {
+    let mut scene = String::from("scene App {\n  surface { size: 100, 100 }\n  pages view {\n");
+    scene.push_str("    page one \"One\" {\n      box { size: 1, 1 }\n    }\n");
+    scene.push_str(second);
+    scene.push_str("  }\n");
+    let written = scene.lines().count() + 1;
+    for number in written..lines {
+        writeln!(scene, "  fact f{number} = 0").unwrap();
+    }
+    scene.push_str("  // a comment is no code\n\n}\n");
+    scene
+}
+
+const SECOND_PAGE: &str = "    page two \"Two\" {\n      box { size: 2, 2 }\n    }\n";
+
+#[test]
+fn a_long_file_with_several_pages_written_in_place_is_told() {
+    let scene = pages(1001, SECOND_PAGE);
+    let project = Project::new("pages", &[("app.plm", &scene)]);
+    let map = project.map();
+    assert!(map.contains("pages and scenes: absent (1 file)"), "{map}");
+    assert!(map.contains("step 4: "), "{map}");
+    assert!(map.contains("app.plm: 1001 lines of code"), "{map}");
+    assert!(map.contains("lines 4 to 6 of the file"), "{map}");
+    for line in cited(&map, "app.plm: 1001 lines of code", "app.plm") {
+        assert!(scene.lines().nth(line - 1).unwrap().trim().starts_with("page "), "{line}: {map}");
+    }
+
+    for (name, scene) in [("pages-short", pages(1000, SECOND_PAGE)), ("pages-one", pages(1001, ""))] {
+        let project = Project::new(name, &[("app.plm", &scene)]);
+        let map = project.map();
+        assert!(map.contains("pages and scenes: not needed (0 files)"), "{name}: {map}");
+        assert!(!map.contains("step 4: "), "{map}");
+    }
+
+    let with_part = pages(1001, SECOND_PAGE).replace("  pages view {\n", "  include \"extra.plm\"\n  pages view {\n");
+    let project = Project::new("pages-part", &[("app.plm", &with_part), ("extra.plm", "part Extra {\n  box { }\n}\n")]);
+    let map = project.map();
+    assert!(map.contains("pages and scenes: bypassed (1 file)"), "{map}");
+
+    let shown = pages(1001, "").replace(
+        "  pages view {\n",
+        "  group {\n    show: tab == 1\n    box { size: 3, 3 }\n  }\n  group {\n    show: tab == 2\n    box { size: 4, 4 }\n  }\n  pages view {\n",
+    );
+    let project = Project::new("pages-doubt", &[("app.plm", &shown)]);
+    let map = project.map();
+    assert!(map.contains("doubt: app.plm"), "{map}");
+}
+
+/// The same movement written `count` times: a property, what it follows and the reset.
+fn moving(count: usize) -> String {
+    let mut scene = String::new();
+    for number in 0..count {
+        writeln!(
+            scene,
+            "  prop fade{number} = 0 ~quick\n  follow fade{number} = if(there, 1, 0)\n  on change there while not there {{ fade{number}: 0 ~0ms }}"
+        )
+        .unwrap();
+    }
+    scene
+}
+
+#[test]
+fn copied_animations_are_the_finishing_step() {
+    let head = "scene App {\n  surface { size: 100, 100 }\n  fact there = 0\n";
+    let project = Project::new("finishing", &[("app.plm", &format!("{head}{}}}\n", moving(3)))]);
+    let map = project.map();
+    assert!(map.contains("finishing: to do (1 repeated animation)"), "{map}");
+    assert!(map.contains("step 5: "), "{map}");
+
+    let project = Project::new("finishing-none", &[("app.plm", &format!("{head}{}}}\n", moving(1)))]);
+    let map = project.map();
+    assert!(map.contains("finishing: not needed (0 repeated animations)"), "{map}");
+    assert!(!map.contains("step 5: "), "{map}");
+}
+
+#[test]
+fn only_the_first_stage_to_do_gives_its_step_and_generated_or_aside_files_are_left_alone() {
+    let scene = rows(3, "").replace("scene App {\n", &format!("scene App {{\n  fact there = 0\n{}", moving(3)));
+    let project = Project::new("one-step", &[("app.plm", &scene), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("step 3: "), "{map}");
+    assert!(!map.contains("step 5: "), "{map}");
+    assert!(map.contains("finishing: to do (1 repeated animation)"), "{map}");
+
+    let generated = format!("// generated, do not edit\n{}", rows(3, ""));
+    let project = Project::new("assembly-generated", &[("app.plm", &generated), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("assembled pieces: to check"), "{map}");
+    assert!(!map.contains("step 3: "), "{map}");
+
+    let main = "scene Main {\n  surface { size: 1, 1 }\n}\n";
+    let aside = rows(3, "").replace("\"atoms.plm\"", "\"../atoms.plm\"");
+    let project = Project::new("assembly-aside", &[("app.plm", main), ("tests/app.plm", &aside), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(map.contains("assembled pieces: not needed"), "{map}");
+    assert!(!map.contains("step 3: "), "{map}");
+}
+
+#[test]
+fn the_later_stages_are_in_the_json_and_nothing_is_written() {
+    let scene = rows(3, "");
+    let project = Project::new("later-json", &[("app.plm", &scene), ("atoms.plm", ATOMS)]);
+    let output = project.run(&["--structure", "--format", "json"]);
+    let json = text(&output.stdout);
+    assert!(
+        json.contains(
+            "\"later\":{\"assemblies\":{\"answer\":\"absent\",\"sequences\":[{\"calls\":[\"Glyph\",\"Caption\"]"
+        ),
+        "{json}"
+    );
+    assert!(json.contains("step 3: "), "{json}");
+    assert_eq!(json, text(&project.run(&["--structure", "--format", "json"]).stdout));
+    let mut names: Vec<_> = fs::read_dir(&project.0).unwrap().map(|one| one.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["app.plm", "atoms.plm"]);
+    assert_eq!(fs::read_to_string(project.0.join("app.plm")).unwrap(), scene);
 }

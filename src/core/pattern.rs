@@ -54,6 +54,12 @@ impl Pattern {
     }
 }
 
+/// Whether one of `patterns` matches `path`.
+#[must_use]
+pub fn is_matched(path: &str, patterns: &[Pattern]) -> bool {
+    patterns.iter().any(|pattern| pattern.matches(path))
+}
+
 fn match_segments(segments: &[Segment], parts: &[&str]) -> bool {
     match segments.split_first() {
         None => parts.is_empty(),

@@ -5,9 +5,10 @@ use crate::core::list::first_of;
 use crate::model::instruction::Advice;
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
-use crate::view::advice::{ANSWER_WORDS, LATER, advice_lines, summary};
+use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
 use crate::view::common::{ASIDE, counted};
 use crate::view::drawings::drawing_summary;
+use crate::view::later::later_lines;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many names of a list are shown.
@@ -153,10 +154,10 @@ pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> 
             review.reached.len()
         ));
     }
-    // After the steps, before the line about what is judged later.
+    // After the steps, before the last three stages.
     lines.extend(advice_lines(advice));
     lines.extend(review_lines(review));
-    lines.push(LATER.to_owned());
+    lines.extend(later_lines(advice));
     let mut told = BTreeSet::new();
     for scene in &map.scenes {
         let Some(root) = map.units.get(scene.scene) else { continue };

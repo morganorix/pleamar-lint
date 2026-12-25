@@ -79,7 +79,7 @@ fn answer(map: &str, sort: &str) -> String {
 fn step(map: &str) -> &str {
     let start =
         map.find("\ninstruction").or_else(|| map.find("\nnothing to propose")).unwrap_or_else(|| panic!("{map}"));
-    let end = map.find("\nassembled pieces and pages").unwrap_or_else(|| panic!("{map}"));
+    let end = map.find("\nassembled pieces, pages and finishing").unwrap_or_else(|| panic!("{map}"));
     map.get(start..end).unwrap()
 }
 

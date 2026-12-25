@@ -1,0 +1,188 @@
+//! The lines of `--structure` about assembled pieces, pages and finishing: one line each, then the
+//! step of the first that has something to do. The rules of the language it tells were tried with
+//! `pleamar --check`.
+
+use crate::model::instruction::{Advice, LaterStep, Task, TaskKind};
+use crate::model::stages::Stages;
+use crate::view::common::{ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines};
+use std::collections::BTreeSet;
+
+/// The line of each stage: its answer and its number.
+fn summaries(stages: &Stages, lines: &mut Vec<String>) {
+    lines.push("assembled pieces, pages and finishing".to_owned());
+    lines.push(format!(
+        "  assembled pieces: {} ({} in {})",
+        stages.assembled.name(),
+        counted(stages.sequences, "sequence"),
+        counted(stages.places, "place")
+    ));
+    lines.push(format!("  pages and scenes: {} ({})", stages.paged.name(), counted(stages.long_files, "file")));
+    let left = if stages.drawings_left > 0 {
+        format!(", {} left", counted(stages.drawings_left, "drawing"))
+    } else {
+        String::new()
+    };
+    lines.push(format!(
+        "  finishing: {} ({}{left})",
+        stages.finishing(),
+        counted(stages.animations, "repeated animation")
+    ));
+}
+
+/// The answers of each scene, and the doubts about pages.
+fn scene_lines(stages: &Stages, lines: &mut Vec<String>) {
+    let mut doubted = BTreeSet::new();
+    for (scene, paged) in stages.assemblies.iter().zip(&stages.pages) {
+        let aside = if scene.aside { format!(", {ASIDE}") } else { String::new() };
+        lines.push(format!(
+            "  scene {} ({}){aside}: assembled pieces {}, pages {}",
+            scene.name,
+            scene.path,
+            scene.answer.name(),
+            paged.answer.name()
+        ));
+        for file in paged.doubts.iter().filter(|file| doubted.insert(file.path.clone())) {
+            let each: Vec<String> =
+                file.pages.iter().take(5).map(|block| format!("`{}` at line {}", block.what, block.line)).collect();
+            let more = file.pages.len().saturating_sub(5);
+            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+            lines.push(format!(
+                "  doubt: {} ({} lines of code): blocks shown by a value may be pages, not counted as such: {}{more}",
+                file.path,
+                file.code_lines,
+                each.join(", ")
+            ));
+        }
+    }
+}
+
+fn goal(kind: TaskKind) -> [&'static str; 2] {
+    match kind {
+        TaskKind::Assembly => [
+            "step 3: assemble a piece",
+            "goal: each sequence of calls written several times becomes one component that the places call",
+        ],
+        TaskKind::Page => [
+            "step 4: move a page into a part",
+            "goal: one page leaves the long file, one cut at a time, and everything looks and behaves as before",
+        ],
+        TaskKind::Finishing => {
+            ["step 5: finishing", "goal: each movement or drawing written several times is written once in a component"]
+        }
+    }
+}
+
+fn task_lines(kind: TaskKind, number: usize, task: &Task, lines: &mut Vec<String>) {
+    let count =
+        if kind == TaskKind::Page { String::new() } else { format!(": {}", counted(task.places.len(), "place")) };
+    lines.push(format!("  {number}. {}{count}", task.title));
+    let cited = match kind {
+        TaskKind::Assembly => "places (line of the first call)",
+        TaskKind::Page => "place (line that opens it)",
+        TaskKind::Finishing => "places",
+    };
+    lines.push(format!("      {cited}:"));
+    lines.extend(spot_lines(task.places.iter()));
+    if kind != TaskKind::Page {
+        let fixed = if task.fixed.is_empty() { "only the calls".to_owned() } else { task.fixed.join("; ") };
+        lines.push(format!("      fixed (goes into the component): {fixed}"));
+        let varies = if task.varies.is_empty() { "nothing".to_owned() } else { task.varies.join("; ") };
+        lines.push(format!("      varies: {varies}"));
+    }
+    let is_new = if task.is_new { "new file" } else { "complete" };
+    lines.push(format!("      destination: {} ({is_new})", task.destination));
+    lines.extend(task.importers.iter().map(|(file, path)| format!("      import: {file} writes `import \"{path}\"`")));
+    lines.extend(task.notes.iter().map(|note| format!("      note: {note}")));
+}
+
+fn gesture_lines(kind: TaskKind, lines: &mut Vec<String>) {
+    lines.push("gestures, in order, one entry at a time".to_owned());
+    let gestures: &[&str] = match kind {
+        TaskKind::Assembly => &[
+            "read every place cited and keep only those that play one role",
+            "write the component in the destination: what is fixed in its body, what varies as parameters",
+            "add the imports: those of the places, and in a library those of the components it calls",
+            "replace the calls of one place by one call, check, then the next places",
+            "delete the calls that were replaced",
+        ],
+        TaskKind::Page => &[
+            "search who reads the long file alone (`include_str!`, an install or packaging script, a copy): it has to carry the new file too",
+            "create the file with `part Name { … }` and move the block there, unchanged",
+            "write `include \"path.plm\"` at the line where the block was, the path starting from the file that includes",
+            "check, then compare the images",
+        ],
+        TaskKind::Finishing => &[
+            "read every place cited and keep only those that play one role",
+            "write the component in the destination, with what belongs to the place as parameters",
+            "replace one place by a call, check, then the next places",
+            "delete what was replaced",
+        ],
+    };
+    lines.extend(gestures.iter().enumerate().map(|(at, gesture)| format!("{}. {gesture}", at + 1)));
+}
+
+fn rule_lines(kind: TaskKind, lines: &mut Vec<String>) {
+    lines.push("rules of the language to keep".to_owned());
+    let rules: &[&str] = match kind {
+        TaskKind::Assembly | TaskKind::Finishing => &[
+            "`component Name(x: number, tone: color = #111) { … }`; two components cannot have the same name, imported ones included",
+            "a call takes no `at:` or `from:`: it takes what a group takes (`move: x, y`, `show:`, `opacity:`, `z:`)",
+            "`import \"file.plm\"` comes before `scene` or `library`; a library only declares; a component it calls has to be imported, by the library or by the scene: write it in the library, so that every scene finds it",
+        ],
+        TaskKind::Page => &[
+            "a `part` is the scene in one more file: same names, same facts, same paint order; a library reached by `import` only declares and draws nothing outside a component. So take `part` and `include` here",
+            "inside `part Name { … }` there is no `import`: the file may write its `import`s before `part`",
+            "a part is not opened alone: `pleamar --check` on it says so, check the scene",
+            "a `page` block stays inside its `pages`: the `include` takes the place of the content inside the braces, or of the whole block",
+        ],
+    };
+    lines.extend(rules.iter().map(|rule| format!("- {rule}")));
+}
+
+fn question_lines(kind: TaskKind, lines: &mut Vec<String>) {
+    lines
+        .push("questions of meaning: take the default unless you know better, and note the choice you made".to_owned());
+    lines.push(
+        match kind {
+            TaskKind::Assembly => "- do these places play one role? Default: same role, one component; alike by chance, leave them and note why. Name the component after that role",
+            TaskKind::Page => "- what name for the part? Default: the name of the page, in the form of the project's parts",
+            TaskKind::Finishing => "- is it one movement or one drawing by intent? Default: same role, share it; alike by chance, leave it and note why",
+        }
+        .to_owned(),
+    );
+}
+
+fn step_lines(step: &LaterStep) -> Vec<String> {
+    let mut lines: Vec<String> = goal(step.kind).iter().map(|line| (*line).to_owned()).collect();
+    lines.push(REFERENCE.to_owned());
+    lines.push(BEFORE.to_owned());
+    for (name, path, tasks, more) in &step.scenes {
+        lines.push(format!("scene {name} ({path})"));
+        for (at, task) in tasks.iter().enumerate() {
+            task_lines(step.kind, at + 1, task, &mut lines);
+        }
+        if *more > 0 {
+            lines.push(format!("    and {more} more"));
+        }
+    }
+    gesture_lines(step.kind, &mut lines);
+    rule_lines(step.kind, &mut lines);
+    question_lines(step.kind, &mut lines);
+    lines.push("checks".to_owned());
+    lines.extend(step.check.iter().map(|scene| format!("- pleamar --check {scene}")));
+    image_lines(&step.check, &mut lines);
+    lines.push("- pleamar-lint --structure".to_owned());
+    lines.push(PROJECT_CHECKS.to_owned());
+    lines.push("this step is done when the checks pass and what is cited above is no longer told; then run `pleamar-lint --structure` again: the lines will have moved".to_owned());
+    lines
+}
+
+/// The three last stages.
+#[must_use]
+pub fn later_lines(advice: &Advice) -> Vec<String> {
+    let mut lines = Vec::new();
+    summaries(&advice.stages, &mut lines);
+    scene_lines(&advice.stages, &mut lines);
+    lines.extend(advice.later.as_ref().map(step_lines).into_iter().flatten());
+    lines
+}

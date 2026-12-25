@@ -21,6 +21,10 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- `--structure` judges the last three stages instead of saying that they come later: sequences of calls assembled the
+  same way three times or more, long files (over 1000 lines of code) holding several pages or surfaces, and the copied
+  animations and drawings left. The first stage with something to do gives its step. JSON gains `later`. Information
+  only: exit codes, `--all` and `config.toml` do not change.
 - `--structure` judges the `config.toml` too, as information only: ignored files that a scene reaches are counted and turn
   the answers that depend on them into `to check`; rules that are off, read nothing or exclude all their files, faults in
   the baseline, limits beyond twice the default, repeated allowed values and named files that are not there are told

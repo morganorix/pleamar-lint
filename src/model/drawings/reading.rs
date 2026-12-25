@@ -128,7 +128,7 @@ fn length(words: &[Word]) -> usize {
 }
 
 /// The tokens as written, one space between them.
-fn written_of(tokens: &[Token]) -> String {
+pub(in crate::model) fn written_of(tokens: &[Token]) -> String {
     let each: Vec<&str> = tokens
         .iter()
         .map(|token| match &token.kind {

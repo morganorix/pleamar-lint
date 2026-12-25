@@ -11,9 +11,6 @@ use crate::view::components::component_lines;
 use crate::view::drawings::drawing_lines;
 use std::collections::BTreeMap;
 
-/// The last line about the values, after what is said of the configuration.
-pub(in crate::view) const LATER: &str = "assembled pieces and pages will be judged later";
-
 /// What the words of the answers say, told where they are first used.
 pub const ANSWER_WORDS: &str = "  (absent: repeated and nothing names it; bypassed: names exist and code repeats values all the same; present: named, nothing repeated; not needed: nothing repeated or named; to check: a missing or generated file may change it)";
 
@@ -367,7 +364,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
 pub fn advice_lines(advice: &Advice) -> Vec<String> {
-    let Advice { judgement, is_skewed, step, components, drawings } = advice;
+    let Advice { judgement, is_skewed, step, components, drawings, stages: _, later } = advice;
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
     if *is_skewed {
@@ -377,7 +374,7 @@ pub fn advice_lines(advice: &Advice) -> Vec<String> {
         lines.extend(step_lines(step));
     } else if let Some(components) = components {
         lines.extend(component_lines(components));
-    } else {
+    } else if later.is_none() {
         lines.push("nothing to propose".to_owned());
         if !*is_skewed && judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
             lines.push("  to check first: give the files that are not found, or read what generates the generated ones, then run again".to_owned());

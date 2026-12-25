@@ -360,7 +360,7 @@ struct Reader<'scenes> {
 }
 
 /// The parts of `list` between its commas, not those inside brackets.
-fn between_commas(list: &[Token]) -> Vec<&[Token]> {
+pub(in crate::model) fn between_commas(list: &[Token]) -> Vec<&[Token]> {
     let mut depth = 0_usize;
     list.split(|token| {
         match token.kind {
@@ -374,7 +374,7 @@ fn between_commas(list: &[Token]) -> Vec<&[Token]> {
 }
 
 /// What is between the bracket that starts `list` and the one that closes it.
-fn bracketed(list: &[Token]) -> &[Token] {
+pub(in crate::model) fn bracketed(list: &[Token]) -> &[Token] {
     let mut depth = 0_usize;
     let closing = list.iter().position(|token| {
         match token.kind {

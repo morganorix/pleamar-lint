@@ -25,7 +25,8 @@ Unchanged project: under a second. A changed `.plm` takes a few more when `luau-
 
 `--structure [ROOT]` answers whether the common values of a project have names, tells the drawings and animations
 written several times, gives one step to take (names for the values first, then a component for each copied
-drawing), then shows its pieces and who calls them; it checks and writes nothing. `--format json` for a program.
+drawing, then assembled pieces, pages and finishing), then shows its pieces and who calls them; it checks and writes
+nothing. `--format json` for a program.
 It also judges the `config.toml` (ignored files a scene reaches, rules that hide or freeze), as information only:
 never edit the file on its word alone. Details: `docs/structure.md`.
 

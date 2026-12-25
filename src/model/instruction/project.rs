@@ -8,9 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod default_name {
     pub const THEME: &str = "theme";
     pub const COMPONENTS: &str = "components";
-    #[expect(dead_code, reason = "the step for assembled pieces uses it")]
     pub const WIDGETS: &str = "widgets";
-    #[expect(dead_code, reason = "the step for pages uses it")]
     pub const PAGES: &str = "pages";
 }
 

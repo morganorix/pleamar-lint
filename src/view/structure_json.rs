@@ -2,12 +2,15 @@
 //! (`docs/structure.md`). `text` holds every line of the text; the other fields hold its data.
 
 use crate::core::quote::quoted;
+use crate::model::assemblies::Sequence;
 use crate::model::drawings::{Drawings, Spot};
 use crate::model::instruction::{
-    Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, SameName, Skipped, Target,
-    Why,
+    Advice, Called, ComponentStep, Entry, Home, Instruction, LaterStep, Moved, Piece, Refused, Repeat, SameName,
+    Skipped, Target, Task, TaskKind, Why,
 };
+use crate::model::pages::LongFile;
 use crate::model::review::Review;
+use crate::model::stages::Stages;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
@@ -433,10 +436,105 @@ fn configuration(review: &Review) -> String {
     )
 }
 
+fn sequence(one: &Sequence) -> String {
+    format!(
+        "{{\"calls\":{},\"places\":{},\"varies\":{},\"fixed\":{},\"original\":{}}}",
+        strings(&one.calls),
+        spots(&one.places),
+        strings(&one.varies),
+        strings(&one.fixed),
+        optional(one.original.as_deref()),
+    )
+}
+
+fn long_file(one: &LongFile) -> String {
+    let blocks = one
+        .pages
+        .iter()
+        .map(|block| format!("{{\"what\":{},\"line\":{},\"end\":{}}}", quoted(&block.what), block.line, block.end));
+    format!("{{\"path\":{},\"code_lines\":{},\"pages\":{}}}", quoted(&one.path), one.code_lines, list(blocks))
+}
+
+fn task(one: &Task) -> String {
+    format!(
+        "{{\"title\":{},\"places\":{},\"fixed\":{},\"varies\":{},\"destination\":{},\"new\":{},\"imports\":{},\"notes\":{}}}",
+        quoted(&one.title),
+        spots(&one.places),
+        strings(&one.fixed),
+        strings(&one.varies),
+        quoted(&one.destination),
+        one.is_new,
+        list(one.importers.iter().map(|(file, path)| format!(
+            "{{\"file\":{},\"path\":{}}}",
+            quoted(file),
+            quoted(path)
+        ))),
+        strings(&one.notes),
+    )
+}
+
+fn later(stages: &Stages, step: Option<&LaterStep>) -> String {
+    let assembled = stages.assemblies.iter().map(|scene| {
+        format!(
+            "{{\"name\":{},\"path\":{},\"aside\":{},\"answer\":{},\"sequences\":{}}}",
+            quoted(&scene.name),
+            quoted(&scene.path),
+            scene.aside,
+            quoted(scene.answer.name()),
+            list(scene.sequences.iter().map(sequence)),
+        )
+    });
+    let paged = stages.pages.iter().map(|scene| {
+        format!(
+            "{{\"name\":{},\"path\":{},\"aside\":{},\"answer\":{},\"files\":{},\"doubts\":{}}}",
+            quoted(&scene.name),
+            quoted(&scene.path),
+            scene.aside,
+            quoted(scene.answer.name()),
+            list(scene.files.iter().map(long_file)),
+            list(scene.doubts.iter().map(long_file)),
+        )
+    });
+    let sequences =
+        list(stages.assemblies.iter().filter(|one| !one.aside).flat_map(|one| &one.sequences).map(sequence));
+    let step = step.map_or_else(
+        || "null".to_owned(),
+        |step| {
+            let scenes = step.scenes.iter().map(|(name, path, tasks, more)| {
+                format!(
+                    "{{\"name\":{},\"path\":{},\"entries\":{},\"more\":{more}}}",
+                    quoted(name),
+                    quoted(path),
+                    list(tasks.iter().map(task)),
+                )
+            });
+            let kind = match step.kind {
+                TaskKind::Assembly => 3,
+                TaskKind::Page => 4,
+                TaskKind::Finishing => 5,
+            };
+            format!("{{\"step\":{kind},\"scenes\":{},\"check\":{}}}", list(scenes), strings(&step.check))
+        },
+    );
+    format!(
+        "{{\"assemblies\":{{\"answer\":{},\"sequences\":{sequences},\"scenes\":{}}},\
+         \"pages\":{{\"answer\":{},\"files\":{},\"scenes\":{}}},\
+         \"finishing\":{{\"answer\":{},\"animations\":{},\"drawings_left\":{}}},\"step\":{step}}}",
+        quoted(stages.assembled.name()),
+        list(assembled),
+        quoted(stages.paged.name()),
+        stages.long_files,
+        list(paged),
+        quoted(stages.finishing()),
+        stages.animations,
+        stages.drawings_left,
+    )
+}
+
 /// The object, on one line.
 #[must_use]
 pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> String {
-    let Advice { judgement, is_skewed: _, step, components: second, drawings } = advice;
+    let Advice { judgement, is_skewed: _, step, components: second, drawings, stages, later: step_later } = advice;
     let step = step.as_ref();
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
@@ -444,7 +542,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         list(judgement.sorts.iter().map(sort)),
@@ -459,5 +557,6 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         components(drawings),
         component_instruction(second.as_ref()),
         configuration(review),
+        later(stages, step_later.as_ref()),
     )
 }

@@ -3,11 +3,13 @@
 
 mod components;
 mod destination;
+mod later;
 mod measures;
 mod project;
 
 use crate::model::drawings::{Drawings, drawings};
 use crate::model::rule::Source;
+use crate::model::stages::{Stages, stages};
 use crate::model::structure::Construction;
 use crate::model::values::{Answer, Files, Judgement, Local, Place, Sort, Value, judgement};
 use project::Placement;
@@ -15,6 +17,7 @@ use project::Placement;
 pub use components::{
     Called, ComponentStep, Home, Moved, NoLibrary, Parameter, Piece, Refused, Repeat, SceneStep, Skipped, Why,
 };
+pub use later::{LaterStep, Task, TaskKind};
 pub use measures::{Taken, Unseen};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -249,6 +252,25 @@ pub struct Advice {
     pub components: Option<ComponentStep>,
     /// What is drawn or animated several times.
     pub drawings: Drawings,
+    /// Assembled pieces, pages and finishing.
+    pub stages: Stages,
+    /// The third, fourth or fifth step, when the earlier ones have nothing to do.
+    pub later: Option<LaterStep>,
+}
+
+/// What finishing is made of, for each main scene: what it is, its places and the state it reads.
+fn left_of(drawn: &Drawings) -> Vec<later::Drawn> {
+    let scenes = drawn.scenes.iter().filter(|scene| !scene.aside);
+    scenes
+        .map(|scene| {
+            let animations = scene
+                .animations
+                .iter()
+                .map(|one| (format!("animation ~{}", one.spring), one.places.clone(), one.reads.clone()));
+            let drawings = scene.drawings.iter().map(|one| (one.shape.clone(), one.places.clone(), one.reads.clone()));
+            (scene.name.clone(), scene.path.clone(), animations.chain(drawings).collect())
+        })
+        .collect()
 }
 
 /// The judgement of the project and, when something is to be done, the first step: one at a time.
@@ -257,11 +279,16 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
+    let files_of_stages = Files::new(sources, map);
     let project = Placement { files, map, judgement: &judgement, groups: map.groups() };
     let step = project.instruction();
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);
     let components = (step.is_none() && is_settled && is_wanted).then(|| project.components(&drawn));
+    let found = stages(sources, &files_of_stages, map, &drawn);
+    let later = (step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded))
+        .then(|| project.later(&found, &left_of(&drawn)))
+        .flatten();
     let is_skewed = map.is_skewed && {
         let mut naive = map.clone();
         naive.is_skewed = false;
@@ -280,5 +307,5 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
         answers(&self::judgement(&plain, &naive)) != answers(project.judgement)
             || drawn_answers(&self::drawings(&plain, &naive)) != drawn_answers(&drawn)
     };
-    Advice { judgement, is_skewed, step, components, drawings: drawn }
+    Advice { judgement, is_skewed, step, components, drawings: drawn, stages: found, later }
 }

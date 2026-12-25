@@ -4,7 +4,8 @@
 use crate::core::quote::quoted;
 use crate::model::drawings::{Drawings, Spot};
 use crate::model::instruction::{
-    Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, Skipped, Target, Why,
+    Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, SameName, Skipped, Target,
+    Why,
 };
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
@@ -115,13 +116,33 @@ fn target(target: &Target) -> String {
     )
 }
 
+/// The member about the names got twice, only when there are some.
+fn same_names(found: &[SameName]) -> String {
+    if found.is_empty() {
+        return String::new();
+    }
+    let each = found.iter().map(|one| {
+        let files = one.files.iter().map(|(destination, moved_from)| {
+            format!("{{\"destination\":{},\"moved_from\":{}}}", quoted(destination), quoted(moved_from))
+        });
+        format!(
+            "{{\"name\":{},\"other_name\":{},\"files\":{},\"scenes\":{}}}",
+            quoted(&one.name),
+            quoted(&one.other_name),
+            list(files),
+            strings(&one.scenes),
+        )
+    });
+    format!(",\"same_names\":{}", list(each))
+}
+
 fn instruction(step: Option<&Instruction>) -> String {
     step.map_or_else(
         || "null".to_owned(),
         |step| {
             format!(
                 "{{\"sorts\":{},\"files\":{},\"values\":{},\"more\":{},\"check\":{},\"duplicates\":{},\
-                 \"known_names\":{},\"unchecked\":{},\"left_aside\":{},\"apart\":{}}}",
+                 \"known_names\":{},\"unchecked\":{},\"left_aside\":{},\"apart\":{}{}}}",
                 list(step.sorts.iter().map(|sort| quoted(sort.name()))),
                 list(step.targets.iter().map(target)),
                 list(step.entries.iter().map(entry)),
@@ -132,6 +153,7 @@ fn instruction(step: Option<&Instruction>) -> String {
                 unchecked(&step.unchecked),
                 left_aside(&step.left_aside),
                 strings(&step.apart),
+                same_names(&step.same_names),
             )
         },
     )

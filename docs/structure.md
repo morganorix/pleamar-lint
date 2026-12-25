@@ -115,7 +115,9 @@ language that matter, the questions of meaning each with its default answer, and
   `theme_2.plm`. A scene set aside that reads two groups receives each proposed name once: the second group gets another
   one. One line says that sharing the value between them is a choice of the project (scenes always shipped together),
   with its default answer: keep them apart. In JSON, the value has one entry for each group, one after the
-  other, and `instruction.apart` lists those values.
+  other, and `instruction.apart` lists those values. When two groups each move a `let` of the same name and a scene set
+  aside reads both, the name of the project is not changed: a question names the files and the scene, and proposes
+  another name for the second. In JSON, `instruction.same_names`, only when there are some.
 - **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
   the scene reads go there too. This is decided over all the values, before the list is cut to ten.
 - **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.
@@ -280,7 +282,8 @@ there), `piled` (`shape`, `scene`; only when there are some) and `importers`, `a
 `unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
 files set aside that write cited values, each with its count of places, and `apart`, the values that have an entry
-for each group of scenes that share no file), `units`, `doubts`, `components` (`answer`,
+for each group of scenes that share no file, and `same_names` when a scene set aside would get a moved name twice),
+`units`, `doubts`, `components` (`answer`,
 `repeated`, `places`, `generic`, `apart` and `scenes`, each with `name`, `path`, `aside`, `answer`, `drawings` with
 `shape`, `places`, `varies`, `state` and `candidates`, and `animations` with `spring`, `places` and `state`; every
 drawing is there, not five), and

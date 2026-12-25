@@ -78,11 +78,17 @@ impl Placement<'_> {
         self.groups.iter().position(|files| files.contains(path))
     }
 
+    /// The scenes set aside that reach files of both groups.
+    pub(super) fn aside_reading_both(&self, one: Option<usize>, other: Option<usize>) -> impl Iterator<Item = &str> {
+        let reaches = move |files: &[String], group| files.iter().any(|file| self.group_of(file) == group);
+        let aside = self.map.scenes.iter().filter(|scene| scene.aside);
+        let both = aside.filter(move |scene| reaches(&scene.files, one) && reaches(&scene.files, other));
+        both.filter_map(|scene| self.path_of(scene.scene))
+    }
+
     /// Whether some file reads names of both groups: they are one, or a scene set aside reaches both.
     pub(super) fn is_read_together(&self, one: Option<usize>, other: Option<usize>) -> bool {
-        let reaches = |files: &[String], group: Option<usize>| files.iter().any(|file| self.group_of(file) == group);
-        let mut aside = self.map.scenes.iter().filter(|scene| scene.aside);
-        one == other || aside.any(|scene| reaches(&scene.files, one) && reaches(&scene.files, other))
+        one == other || self.aside_reading_both(one, other).next().is_some()
     }
 
     /// Whether a step may complete `path` for `group`: when the project has several groups, only a

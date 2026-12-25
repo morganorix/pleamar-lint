@@ -261,6 +261,16 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
             step.apart.join(", ")
         ));
     }
+    for one in &step.same_names {
+        let [(first, from_first), (second, from_second)] = &one.files;
+        let verb = if one.scenes.len() == 1 { "reads" } else { "read" };
+        lines.push(format!(
+            "- `{}` moves to {first} (from {from_first}) and to {second} (from {from_second}), and {}, set aside, {verb} both: it would get the name twice, and one value would win there. Default: name the one of {second} `{}`, at its `let` and wherever it is read: each scene then draws what it draws today",
+            one.name,
+            one.scenes.join(" and "),
+            one.other_name
+        ));
+    }
     for entry in &step.entries {
         if entry.value.named.is_some() {
             let question = format!(

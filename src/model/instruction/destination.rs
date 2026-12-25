@@ -1,7 +1,7 @@
 //! Where each value goes, under which name, and who has to import it.
 
-use super::Entry;
 use super::project::{Placement, common_folder, default_name, folder_of};
+use super::{Entry, SameName, Target};
 use crate::model::structure::{Role, UnitKind, is_aside};
 use crate::model::values::{Name, Sort, Value, name_rank, shown};
 use std::cmp::Reverse;
@@ -188,15 +188,20 @@ impl Placement<'_> {
         let text = value.text.trim_start_matches('#').replace('.', "_");
         let base = format!("{}_{text}", word_of(value.sort, main_role(value)));
         let base = base.strip_suffix("ms").map_or_else(|| base.clone(), |number| format!("{number}ms"));
-        // A name of a group that nothing reads together with this one does not clash with it.
-        let clashes = |other: Option<usize>| self.is_read_together(group, other);
+        self.unused_name(&base, group, taken)
+    }
+
+    /// `base`, `base_2`, `base_3`…: the first that `group` can take.
+    fn unused_name(&self, base: &str, group: Option<usize>, taken: &mut Taken) -> String {
+        let groups = std::iter::once(None).chain((0..self.groups.len()).map(Some));
+        let together: BTreeSet<Option<usize>> = groups.filter(|one| self.is_read_together(group, *one)).collect();
         let is_taken = |name: &str| {
-            let mut proposed = taken.names.iter().filter(|(of, _)| clashes(**of));
-            let is_apart = |path: &str| self.group_of(path).is_some_and(|one| !clashes(Some(one)));
+            let mut proposed = taken.names.iter().filter(|(of, _)| together.contains(of));
+            let is_apart = |path: &str| self.group_of(path).is_some_and(|one| !together.contains(&Some(one)));
             let mut files = self.files.by_path.iter().filter(|(path, _)| !is_apart(path));
             proposed.any(|(_, names)| names.contains(name)) || files.any(|(_, file)| file.declared.contains_key(name))
         };
-        let mut name = base.clone();
+        let mut name = base.to_owned();
         let mut number = 1;
         while is_taken(&name) {
             number += 1;
@@ -204,6 +209,46 @@ impl Placement<'_> {
         }
         taken.names.entry(group).or_default().insert(name.clone());
         name
+    }
+
+    /// The names that two groups move and that a scene set aside would get twice. A name chosen by
+    /// the project is not changed here: the instruction asks, with another name for the second.
+    pub(super) fn same_names(&self, entries: &[Entry], targets: &[Target], taken: &mut Taken) -> Vec<SameName> {
+        let gets = |scene: &str, destination: &str| {
+            let target = targets.iter().find(|target| target.path == destination);
+            self.files_of(scene).iter().any(|file| {
+                file == destination || target.is_some_and(|target| target.importers.iter().any(|(one, _)| one == file))
+            })
+        };
+        let mut kept: Vec<&Entry> = Vec::new();
+        let mut found = Vec::new();
+        for entry in entries.iter().filter(|entry| entry.moved_from.is_some()) {
+            let group = self.group_of_value(&entry.value);
+            let clash = kept.iter().find_map(|first| {
+                let other = self.group_of_value(&first.value);
+                if first.name != entry.name || other == group {
+                    return None;
+                }
+                let scenes: Vec<String> = self
+                    .aside_reading_both(other, group)
+                    .filter(|scene| gets(scene, &first.destination) && gets(scene, &entry.destination))
+                    .map(str::to_owned)
+                    .collect();
+                (!scenes.is_empty()).then_some((*first, scenes))
+            });
+            let Some((first, scenes)) = clash else {
+                kept.push(entry);
+                continue;
+            };
+            let moved = |one: &Entry| (one.destination.clone(), one.moved_from.clone().unwrap_or_default());
+            found.push(SameName {
+                name: entry.name.clone(),
+                other_name: self.unused_name(&entry.name, group, taken),
+                files: [moved(first), moved(entry)],
+                scenes,
+            });
+        }
+        found
     }
 
     /// The library that a value goes to: one that names such values, else the theme, else a new

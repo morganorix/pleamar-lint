@@ -54,6 +54,19 @@ pub struct Target {
     pub importers: Vec<(String, String)>,
 }
 
+/// A name that two groups move to their own file, while a scene set aside reads both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SameName {
+    /// The name of the project.
+    pub name: String,
+    /// The name proposed for the second file.
+    pub other_name: String,
+    /// For each of the two: the file the `let` goes to and the `let` it comes from.
+    pub files: [(String, String); 2],
+    /// The scenes set aside that would get the name twice.
+    pub scenes: Vec<String>,
+}
+
 /// The first step to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instruction {
@@ -68,6 +81,8 @@ pub struct Instruction {
     /// The cited values repeated in several groups of scenes that share no file: each group has its
     /// own destination.
     pub apart: Vec<String>,
+    /// The moved names that a scene set aside would get twice.
+    pub same_names: Vec<SameName>,
     /// The scenes to check: those that read a value, and those that reach a file of the step.
     pub scenes: Vec<String>,
     /// The scenes to film: those that read a value.
@@ -198,7 +213,9 @@ impl Placement<'_> {
         touched.extend(targets.iter().flat_map(|target| target.importers.iter().map(|(file, _)| file.as_str())));
         let mut checked = scenes.clone();
         checked.extend(touched.iter().flat_map(|path| self.scenes_reading(path)));
+        let same_names = self.same_names(&entries, &targets, &mut taken);
         Some(Instruction {
+            same_names,
             sorts,
             more,
             apart,

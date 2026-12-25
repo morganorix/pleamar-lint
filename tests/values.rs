@@ -904,3 +904,48 @@ fn a_value_of_several_groups_counts_once_among_the_cited_ones() {
     let apart: Vec<String> = (10..20).map(|one| format!("\"#1234{one}\"")).collect();
     assert!(json.contains(&format!("\"apart\":[{}]", apart.join(","))), "{json}");
 }
+
+/// Two groups, each with a `let INK` of a scene that moves to its library, and `show` set aside.
+fn two_inks(name: &str, show: Option<&str>) -> Project {
+    let scene = |component: &str, colour: &str| {
+        let ink = format!("  let INK = {colour}\n  box {{ size: 4, 4; color: INK }}\n");
+        format!("import \"kit.plm\"\nscene App {{\n{ink}  box {{ size: 4, 4; color: {colour} }}\n  {component}()\n}}\n")
+    };
+    let kit = |library: &str, component: &str, colour: &str| painted(library, component).replace("#123456", colour);
+    let (first, second) = (kit("KitA", "Tile", "#123456"), kit("KitB", "Chip", "#654321"));
+    let (tile, chip) = (scene("Tile", "#123456"), scene("Chip", "#654321"));
+    let uses = |component: &str| format!("import \"kit.plm\"\nscene App {{\n  {component}()\n}}\n");
+    let (other_tile, other_chip) = (uses("Tile"), uses("Chip"));
+    let mut files = vec![
+        ("a/kit.plm", first.as_str()),
+        ("a/one.plm", tile.as_str()),
+        ("a/two.plm", other_tile.as_str()),
+        ("b/kit.plm", second.as_str()),
+        ("b/one.plm", chip.as_str()),
+        ("b/two.plm", other_chip.as_str()),
+    ];
+    files.extend(show.map(|show| ("examples/show.plm", show)));
+    Project::new(name, &files)
+}
+
+#[test]
+fn a_name_moved_by_two_groups_that_a_scene_set_aside_reads_is_told() {
+    let show = "import \"../a/kit.plm\"\nimport \"../b/kit.plm\"\nscene Show {\n  Tile()\n  Chip()\n}\n";
+    let project = two_inks("two-inks", Some(show));
+    let map = project.map();
+    let asked = "- `INK` moves to a/theme.plm (from a/one.plm:3) and to b/theme.plm (from b/one.plm:3), and examples/show.plm, set aside, reads both: it would get the name twice, and one value would win there. Default: name the one of b/theme.plm `INK_2`, at its `let` and wherever it is read: each scene then draws what it draws today";
+    assert!(step(&map).contains(asked), "{map}");
+    assert!(step(&map).contains("`let INK = #654321`"), "{map}");
+    let json = json_of(&project);
+    let told = "\"same_names\":[{\"name\":\"INK\",\"other_name\":\"INK_2\",\"files\":[{\"destination\":\"a/theme.plm\",\"moved_from\":\"a/one.plm:3\"},{\"destination\":\"b/theme.plm\",\"moved_from\":\"b/one.plm:3\"}],\"scenes\":[\"examples/show.plm\"]}]";
+    assert!(json.contains(told), "{json}");
+}
+
+#[test]
+fn a_name_moved_by_two_groups_that_nothing_reads_together_is_not_told() {
+    let project = two_inks("two-inks-apart", None);
+    let map = project.map();
+    assert_eq!(step(&map).matches("move `INK` from").count(), 2, "{map}");
+    assert!(!step(&map).contains("the name twice"), "{map}");
+    assert!(!json_of(&project).contains("same_names"), "{map}");
+}

@@ -5,9 +5,11 @@ mod common;
 #[path = "common/repository.rs"]
 mod repository;
 
+use pleamar_lint::model::arrangement::Detail;
 use pleamar_lint::model::finding::{Finding, Report};
 use pleamar_lint::model::level::Levels;
-use pleamar_lint::view::report::{doubt_lines, levelled_lines};
+use pleamar_lint::model::scope::Summary;
+use pleamar_lint::view::report::{check_lines, levelled_lines};
 use repository::Project;
 
 fn finding(path: &str, line: usize, rule: &'static str, message: &str) -> Finding {
@@ -319,7 +321,7 @@ fn an_incomplete_run_says_how_many_repeats_were_written_once() {
     let doubts = vec![doubt("a.sh", 1, "naming", "name `a`"); 3];
     let report = Report { doubts, ..Report::default() };
     assert_eq!(
-        doubt_lines(&report, &Levels::default()),
+        check_lines(&report, &Levels::default(), &Summary::Asked, false, Detail::Grouped),
         ["to verify (medium): a.sh:1: naming: name `a`", "pleamar-lint: 2 repeated written once"]
     );
 }

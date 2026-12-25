@@ -1,12 +1,32 @@
 # Output formats
 
 `--format text|json|github` chooses who reads the result of a check. The default is `text`: one line when all is
-green, one line per finding otherwise. The exit codes are the same in the three formats: 0 green, 1 findings,
+green, one line per finding or group of alike findings otherwise. The exit codes are the same in the three formats: 0 green, 1 findings,
 2 error.
 
 A usage or configuration error is always one line on the error output, with exit code 2, whatever the format.
 `json` and `github` only go with a check (`json` also with `--structure`, see [structure.md](structure.md)): they are refused with `--init`, `--rename`, `--same-*`, `--scope`,
 `--plan` and `--write-baseline`. See `pleamar-lint --help` for every option.
+
+## text
+
+The faults are under the title of their level, the most serious first, then by file and line. Doubts follow,
+then the summary line.
+
+A finding written twice is written once, and the summary line says how many were. Three findings or more of one
+rule, whose messages only differ by a quoted name or a number (or which share a code such as `SC2154`), make one
+group when this takes fewer lines:
+
+```
+bin/a.sh:1: whitespace: trailing space (4 findings, 2 files)
+  bin/a.sh: 1-3
+  bin/b.sh: 7
+```
+
+The first line is at the first finding of the group. Each other line gives the lines of one file; a part that
+varies is written `…` in the message and after its line numbers. When further parts vary, a last line says so.
+
+`--each` writes one line per finding, repeats included. It only goes with a check in `text`.
 
 ## json
 
@@ -24,7 +44,8 @@ One object on one line of the standard output.
 | `summary` | `files` read, `rules` run, `baselined` faults kept quiet; on a partial check, `scope` with `changed`, `dependents` and `added` files; after `--fix`, `fixed` with `faults` and `files` |
 
 Each item of `findings`, `doubts` and `reported` has `path` (from the project root), `line`, `rule`, `level`
-(`critical`, `high`, `medium`, `low`) and `message`.
+(`critical`, `high`, `medium`, `low`) and `message`. Every finding has its own item: nothing is dropped or merged.
+`group` is a number shared by the findings that `text` gathers in one group; a finding written alone has none.
 
 ```json
 {"format_version":1,"version":"0.1.0","complete":true,"errors":[],"findings":[{"path":"bin/a.sh","line":2,"rule":"whitespace","level":"low","message":"trailing space"}],"doubts":[],"reported":[],"summary":{"files":1,"rules":1,"baselined":0}}
@@ -38,9 +59,14 @@ changing it: ignore the fields you do not know. The text of the messages is not 
 ## github
 
 [Workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) of GitHub
-Actions: `::error` for each fault, `::warning` for each doubt and for each rule that could not run, then the summary
-of the text output (never a green line when a rule could not run). Faults of rules in report mode are not annotated,
-only counted in that summary.
+Actions: `::error` for faults, `::warning` for doubts and for each rule that could not run, then the summary of the
+text output (never a green line when a rule could not run). Faults of rules in report mode are not annotated, only
+counted in that summary.
+
+A finding on its own has its annotation; a group of `text` has one, on its first finding, whose message gives the
+number of findings and files, then the lines of each file. The GitHub runner keeps 4096 characters of a message:
+a longer one is cut and says how many places are not shown. The faults come by level, the most serious first,
+then the doubts.
 
 Paths start from the current folder, which in a workflow is the folder of the repository: when `ROOT` is a
 subfolder, it is put before each path.

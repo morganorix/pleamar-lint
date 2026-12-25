@@ -89,7 +89,8 @@ pub fn report_lines(report: &Report) -> Vec<String> {
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise, for each level
 /// present, the most serious first, a `critical:` title then one `path:line: rule: message` line
-/// per finding or group of alike findings ([`arrangement`](crate::model::arrangement)), and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come
+/// per finding or group of alike findings ([`arrangement`](crate::model::arrangement)), and last
+/// `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come
 /// after the findings, the most serious first, as `to verify (critical): path:line: rule: message`;
 /// the last line counts them (`M rules, 3 to verify`) and the repeats written once.
 #[must_use]
@@ -97,6 +98,7 @@ pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
     detailed_lines(report, levels, Detail::Grouped)
 }
 
+/// [`levelled_lines`], grouped or one line per finding as `detail` says.
 fn detailed_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<String> {
     let arranged = arrange(report, levels, detail);
     let mut rules = counted(report.rule_count, "rule");
@@ -128,13 +130,7 @@ fn detailed_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<Strin
     lines
 }
 
-/// The doubts of `report`, the most serious level first, then by file and line, grouped like the
-/// findings; then how many repeats were written once.
-#[must_use]
-pub fn doubt_lines(report: &Report, levels: &Levels) -> Vec<String> {
-    detailed_doubt_lines(report, levels, Detail::Grouped)
-}
-
+/// Only the doubts of `report`, then how many repeats were written once.
 fn detailed_doubt_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<String> {
     let arranged = arrange(report, levels, detail);
     let mut lines = asked_lines(&arranged);
@@ -145,6 +141,7 @@ fn detailed_doubt_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec
     lines
 }
 
+/// What the repeated findings come to.
 fn repeats(count: usize) -> String {
     format!("{count} repeated written once")
 }
@@ -316,6 +313,7 @@ pub fn scoped_lines(report: &Report, levels: &Levels, summary: &Summary) -> Vec<
     detailed_scoped_lines(report, levels, summary, Detail::Grouped)
 }
 
+/// [`scoped_lines`], grouped or one line per finding as `detail` says.
 fn detailed_scoped_lines(report: &Report, levels: &Levels, summary: &Summary, detail: Detail) -> Vec<String> {
     let mut lines = detailed_lines(report, levels, detail);
     let note = match summary {
@@ -339,8 +337,9 @@ fn detailed_scoped_lines(report: &Report, levels: &Levels, summary: &Summary, de
     lines
 }
 
-/// Lines of a check for a person: those of [`scoped_lines`]; when a rule did not run (not
-/// `complete`) and nothing was found, only the doubts, never a green line.
+/// Lines of a check for a person: those of [`scoped_lines`], `detail` choosing between groups and
+/// one line per finding; when a rule did not run (not `complete`) and nothing was found, only the
+/// doubts, never a green line.
 #[must_use]
 pub fn check_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool, detail: Detail) -> Vec<String> {
     if complete || !report.is_clean() {
@@ -353,8 +352,8 @@ pub fn check_lines(report: &Report, levels: &Levels, summary: &Summary, complete
 /// The [`check_lines`] that sum the check up, without one line per finding.
 #[must_use]
 pub fn summary_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool) -> Vec<String> {
-    // The annotations write every finding: the summary must not announce groups or repeats.
-    let mut lines = check_lines(report, levels, summary, complete, Detail::Each);
+    // Grouped, as the annotations are.
+    let mut lines = check_lines(report, levels, summary, complete, Detail::Grouped);
     lines.retain(|line| line.starts_with("pleamar-lint: "));
     lines
 }

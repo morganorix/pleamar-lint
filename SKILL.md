@@ -13,7 +13,7 @@ No `target/release/pleamar-lint` in the skill folder, or no `.pleamar-lint/confi
 ## Run
 
 ```sh
-<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--format text|json|github] [ROOT]
+<skill folder>/target/release/pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--each] [--format text|json|github] [ROOT]
 <skill folder>/target/release/pleamar-lint --init [ROOT]      # writes a starting configuration, once
 <skill folder>/target/release/pleamar-lint --help | --version
 ```
@@ -72,9 +72,11 @@ A line `scope: ...` says what was checked. Details: `docs/scope.md`.
 ## Read the output
 
 - All green: one line, `pleamar-lint: ok (N files, M rules; scope: ...)`, exit code 0.
-- Findings: one line each, `file:line: rule: message` (path from the root), under one title per level
+- Findings: `file:line: rule: message` (path from the root), under one title per level
   (`critical:`, `high:`, `medium:`, `low:`, the most serious first), sorted by file then line, then
-  `pleamar-lint: N findings (2 critical, 1 low; M rules)`; exit code 1 whatever the level. Fix each line, run again.
+  `pleamar-lint: N findings (2 critical, 1 low; M rules)`; exit code 1 whatever the level. Fix each one, run again.
+- Groups: alike findings of one rule may be one line ending with `(N findings, M files)`, then the line numbers of
+  each file. Fix every line listed; `--each` writes one line per finding.
 - Doubts: `to verify (level): file:line: rule: message`, after the findings; the last line counts them and the exit
   code does not change. Do not ignore one: check it in the code, then fix it, or justify it with `allow` (below).
 - Usage or configuration error: one line `pleamar-lint: error: ...`, exit code 2.

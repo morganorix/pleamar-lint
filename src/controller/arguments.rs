@@ -202,8 +202,6 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
                 .to_owned(),
         ));
     }
-    // The options that ask for something else than the findings of a check: neither `--format` nor
-    // `--each` goes with them.
     let shows_diff = fix && dry_run;
     let not_a_check = list_only || write_baseline || plan || shows_diff;
     if shows_diff && format != Format::Text {

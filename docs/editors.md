@@ -1,6 +1,7 @@
 # In an editor
 
-No extension: each editor reads the text output ([output.md](output.md)). A fault is `path:line: rule: message`, a
+No extension: each editor reads the text output ([output.md](output.md)). Alike findings are grouped by default:
+`--each` gives one line per finding, so that the editor marks every place. A fault is `path:line: rule: message`, a
 doubt `to verify (level): path:line: rule: message`; faults are shown as errors, doubts as warnings. Paths start from
 the project root: run the check there.
 
@@ -13,7 +14,7 @@ Below, `pleamar-lint` is in `PATH`; else write its full path, such as
 (with `vim.o.exrc = true` in your configuration), or in your configuration:
 
 ```lua
-vim.opt.makeprg = "pleamar-lint"
+vim.opt.makeprg = "pleamar-lint --each"
 vim.opt.errorformat = {
   [[%Wto verify (%*[a-z]): %f:%l: %m]],
   [[%E%f:%l: %m]],
@@ -37,7 +38,7 @@ what changed since `main`; `:make --all` checks everything.
       "label": "pleamar-lint",
       "type": "shell",
       "command": "pleamar-lint",
-      "args": ["--all"],
+      "args": ["--all", "--each"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": [
         {

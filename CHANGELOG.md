@@ -8,6 +8,12 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- The default output changes: a finding written twice is written once, and three alike findings or more of one
+  rule may make one group (a first line, then the line numbers of each file). `--each` gives back one line per
+  finding, repeats included. Doubts are sorted by level, then file and line.
+- `--format github`: one annotation per group, faults by level then doubts; a message over 4096 characters says how
+  many places it leaves out. The summary line announces repeats as the text output does.
+- `--format json`: a finding of a group has a `group` number. `format_version` stays `1`.
 - `--structure`, step 3: a component is proposed to be called only when it writes the sequence and nothing else (`let`,
   `size`, `gap`, `align`, `padding` and a `row`, `column` or `group` around do not count), and when each argument of
   each place and of its body is taken from one of its parameters or written alike everywhere. A component that takes

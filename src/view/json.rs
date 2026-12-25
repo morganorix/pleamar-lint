@@ -1,6 +1,7 @@
 //! `--format json`: one object on one line (`docs/output.md`). Written by hand: no dependency.
 
 use crate::core::quote::quoted;
+use crate::model::arrangement::group_numbers;
 use crate::model::finding::Finding;
 use crate::model::level::Levels;
 use crate::model::scope::Summary;
@@ -26,6 +27,10 @@ impl CheckOutput for JsonOutput {
         let fixed = check.fixed.map_or_else(String::new, |(faults, files)| {
             format!(",\"fixed\":{{\"faults\":{faults},\"files\":{files}}}")
         });
+        // Numbered over the three arrays: a number names one group.
+        let mut last = 0;
+        let [findings, doubts, reported] = [&report.findings, &report.doubts, &report.reported]
+            .map(|found| array(found, check.levels, &group_numbers(found, check.levels, &mut last)));
         let object = format!(
             "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"complete\":{},\"errors\":[{}],\
              \"findings\":{},\"doubts\":{},\"reported\":{},\
@@ -33,9 +38,9 @@ impl CheckOutput for JsonOutput {
             quoted(env!("CARGO_PKG_VERSION")),
             check.errors.is_empty(),
             errors.join(","),
-            array(&report.findings, check.levels),
-            array(&report.doubts, check.levels),
-            array(&report.reported, check.levels),
+            findings,
+            doubts,
+            reported,
             report.file_count,
             report.rule_count,
             report.baselined,
@@ -44,12 +49,15 @@ impl CheckOutput for JsonOutput {
     }
 }
 
-fn array(findings: &[Finding], levels: &Levels) -> String {
+/// One object per finding, `group` added to those of a group.
+fn array(findings: &[Finding], levels: &Levels, groups: &[Option<usize>]) -> String {
     let objects: Vec<String> = findings
         .iter()
-        .map(|finding| {
+        .zip(groups)
+        .map(|(finding, group)| {
+            let group = group.map_or_else(String::new, |number| format!(",\"group\":{number}"));
             format!(
-                "{{\"path\":{},\"line\":{},\"rule\":{},\"level\":{},\"message\":{}}}",
+                "{{\"path\":{},\"line\":{},\"rule\":{},\"level\":{},\"message\":{}{group}}}",
                 quoted(&finding.path),
                 finding.line,
                 quoted(finding.rule),

@@ -102,6 +102,21 @@ pub fn arrange<'report>(report: &'report Report, levels: &Levels, detail: Detail
     Arrangement { faults, doubts, repeated }
 }
 
+/// For each of `findings`, the number of the group it is in, counted on from `last`; none for a
+/// finding written alone. A repeat is in the group of the finding it repeats.
+pub fn group_numbers(findings: &[Finding], levels: &Levels, last: &mut usize) -> Vec<Option<usize>> {
+    let key = |one: &'_ Finding| (one.path.clone(), one.line, one.rule, one.message.clone());
+    let mut numbers = BTreeMap::new();
+    let arranged = sections(findings, levels, Detail::Grouped, &mut 0);
+    for entry in arranged.iter().flat_map(|section| &section.entries) {
+        let Entry::Group(group) = entry else { continue };
+        *last += 1;
+        let places = group.files.iter().flat_map(|file| &file.places);
+        numbers.extend(places.flat_map(|place| &place.findings).map(|&one| (key(one), *last)));
+    }
+    findings.iter().map(|one| numbers.get(&key(one)).copied()).collect()
+}
+
 fn sections<'report>(
     findings: &'report [Finding],
     levels: &Levels,
@@ -200,24 +215,37 @@ fn tokens(message: &str) -> Vec<&str> {
 
 /// The messages of a group, cut into as many tokens each, so that they compare place by place.
 /// Messages gathered by their code may differ in any word: they are compared word by word, and
-/// those that have not as many words keep their common start and end words around one part of at
-/// least one word; the spaces around it stay in the shared text.
+/// those that have not as many words keep their common start and end words around one varying part;
+/// the spaces around it stay in the shared text. The code is always in that shared text, also for
+/// a message that is its code alone.
 fn comparable<'report>(messages: &[&'report str]) -> Vec<Vec<&'report str>> {
     if messages.first().copied().and_then(code).is_none() {
         return messages.iter().map(|message| tokens(message)).collect();
     }
-    let spaced: Vec<Vec<&str>> =
-        messages.iter().map(|message| message.split_inclusive(' ').flat_map(split_space).collect()).collect();
+    // Words and the spaces between them, apart.
+    let spaced: Vec<Vec<&str>> = messages
+        .iter()
+        .map(|&message| {
+            placed_words(message)
+                .flat_map(|(offset, word)| {
+                    let end = offset + word.len();
+                    let bare = (offset < message.len()).then_some(word);
+                    [bare, message.get(end..=end)].into_iter().flatten()
+                })
+                .collect()
+        })
+        .collect();
     if spaced.windows(2).all(|pair| matches!(pair, [one, next] if one.len() == next.len())) {
         return spaced;
     }
-    let placed: Vec<Vec<(usize, &str)>> = messages.iter().map(|message| placed_words(message)).collect();
+    let placed: Vec<Vec<(usize, &str)>> =
+        messages.iter().map(|message| placed_words(message).filter(|(_, word)| !word.is_empty()).collect()).collect();
     let words: Vec<Vec<&str>> = placed.iter().map(|own| own.iter().map(|&(_, word)| word).collect()).collect();
     let Some(first) = words.first() else { return words };
-    // One word at least stays for the part of the shortest message.
+    // One word at least stays for the part of the shortest message, but never the code.
     let free = words.iter().map(Vec::len).min().unwrap_or_default().saturating_sub(1);
     let common_start = words.iter().map(|other| shared(first.iter(), other.iter())).min().unwrap_or_default();
-    let start = common_start.min(free);
+    let start = common_start.min(if free == 0 { 1 } else { free });
     let backwards = |words: &[&'report str]| {
         let mut reversed = words.to_vec();
         reversed.reverse();
@@ -225,12 +253,15 @@ fn comparable<'report>(messages: &[&'report str]) -> Vec<Vec<&'report str>> {
     };
     let last = backwards(first);
     let common_end = words.iter().map(|other| shared(last.iter(), backwards(other).iter())).min().unwrap_or_default();
-    let end = common_end.min(free - start);
+    let end = common_end.min(free.saturating_sub(start));
+    // The shared start with its space, for a message that stops before.
+    let opening =
+        messages.iter().zip(&placed).find_map(|(message, own)| message.get(..own.get(start)?.0)).unwrap_or_default();
     messages
         .iter()
         .zip(&placed)
         .map(|(&message, own)| {
-            let from = own.get(start).map_or(0, |&(offset, _)| offset);
+            let Some(&(from, _)) = own.get(start) else { return vec![opening, "", ""] };
             let after = own.get(..own.len().saturating_sub(end)).and_then(<[_]>::last);
             let to = after.map_or(message.len(), |&(offset, word)| offset + word.len());
             [message.get(..from), message.get(from..to), message.get(to..)].map(Option::unwrap_or_default).to_vec()
@@ -238,23 +269,15 @@ fn comparable<'report>(messages: &[&'report str]) -> Vec<Vec<&'report str>> {
         .collect()
 }
 
-/// Each word of `message` with the byte where it starts.
-fn placed_words(message: &str) -> Vec<(usize, &str)> {
+/// Each word of `message`, cut at every space, with the byte where it starts: two spaces in a row
+/// hold an empty word.
+fn placed_words(message: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut next = 0;
-    let mut found = Vec::new();
-    for word in message.split(' ') {
-        if !word.is_empty() {
-            found.push((next, word));
-        }
+    message.split(' ').map(move |word| {
+        let start = next;
         next += word.len() + 1;
-    }
-    found
-}
-
-/// A word and the space after it, apart: the last word of a message has none.
-fn split_space(word: &str) -> impl Iterator<Item = &str> {
-    let bare = word.strip_suffix(' ').unwrap_or(word);
-    [Some(bare), word.get(bare.len()..).filter(|space| !space.is_empty())].into_iter().flatten()
+        (start, word)
+    })
 }
 
 /// How many items two sequences start with in common.
@@ -336,5 +359,14 @@ mod tests {
             ["SC1 a is unused.", "SC1 b c is unused."]
         );
         assert_eq!(cut.first().map(Vec::len), cut.last().map(Vec::len));
+    }
+
+    #[test]
+    fn a_message_that_is_its_code_alone_keeps_it_in_the_shared_text() {
+        for messages in [["SC1", "SC1 x y", "SC1 z"], ["SC1 x y", "SC1", "SC1 z"]] {
+            let cut = comparable(&messages);
+            let starts: Vec<_> = cut.iter().map(|tokens| tokens.first().copied()).collect();
+            assert_eq!(starts, [Some("SC1 "); 3]);
+        }
     }
 }

@@ -204,8 +204,7 @@ type Homeless<'drawn> = (usize, usize, BTreeSet<&'drawn str>, BTreeSet<&'drawn s
 /// will import it, the pieces.
 type Group<'drawn> = (BTreeSet<&'drawn str>, BTreeSet<&'drawn str>, BTreeSet<&'drawn str>, Vec<(usize, usize)>);
 
-/// Where a place stands: its file, its block and its position. Two places with the same are at the
-/// same location.
+/// Where a place stands: its file, its block and its position.
 fn location<'place>(spot: &'place Spot, site: &'place Site) -> (&'place str, usize, Option<&'place str>) {
     (spot.path.as_str(), site.block, site.position.as_deref())
 }
@@ -270,9 +269,9 @@ fn spots_of(places: &[Vec<(&Spot, &Site)>]) -> Vec<Vec<Spot>> {
 /// Each property that is the same everywhere, with the writings of each of its layers.
 type Fixed = Vec<(String, Vec<Vec<String>>)>;
 
-/// The state of the scene read at `places`.
-fn reads_at<'drawn>(places: &[Vec<(&'drawn Spot, &'drawn Site)>]) -> impl Iterator<Item = &'drawn str> {
-    places.iter().flatten().flat_map(|(_, site)| site.reads.iter().map(String::as_str))
+/// The state of the scene read at `sites`.
+fn reads_at<'drawn>(sites: impl Iterator<Item = &'drawn Site>) -> impl Iterator<Item = &'drawn str> {
+    sites.flat_map(|site| site.reads.iter().map(String::as_str))
 }
 
 /// An entry of a place without its layer.
@@ -697,9 +696,7 @@ impl Placement<'_> {
                 for (earlier, places) in by_draft {
                     let Some(draft) = drafts.get_mut(earlier) else { continue };
                     // The states read at all the places received count, those already told included.
-                    let received: Vec<Vec<_>> =
-                        places.iter().map(|one| one.iter().map(spot_and_site).collect()).collect();
-                    draft.reads.extend(reads_at(&received));
+                    draft.reads.extend(reads_at(places.iter().flatten().map(|&(_, _, site)| site)));
                     // What a scene above told is told by its new places only.
                     let is_new = |&(layer, spot, _): &(&'drawn Drawing, &'drawn Spot, &Site)| {
                         !told.contains_key(&(layer.shape.as_str(), spot))
@@ -730,7 +727,7 @@ impl Placement<'_> {
                     scene: scenes.len(),
                     files: spots().map(|(_, spot)| spot.path.as_str()).collect(),
                     places: spots_of(&places),
-                    reads: reads_at(&places).collect(),
+                    reads: reads_at(places.iter().flatten().map(|&(_, site)| site)).collect(),
                     written: places,
                     piled,
                     layers,

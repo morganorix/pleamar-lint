@@ -8,9 +8,12 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
-- `--structure`, step 3: a component is proposed to be called only when it writes the sequence and nothing else, and
-  when one argument at least of what varies depends on one of its parameters; the others are named (`lacks a parameter
-  for`). Else its own writing counts as a place.
+- `--structure`, step 3: a component is proposed to be called only when it writes the sequence and nothing else (`let`,
+  `size`, `gap`, `align`, `padding` and a `row`, `column` or `group` around do not count), and when each argument of
+  each place and of its body is taken from one of its parameters or written alike everywhere. A component that takes
+  something that varies from a parameter but has values of its own is not proposed: its writing counts as a place, and
+  a note names them (`writes only this sequence, with its own values for`). The body of an original no longer makes a
+  part of its sequence be told again.
 - `--structure`, step 4: the long files are looked at in order up to the first with a block to cut; a cut library is
   not told the surnames of the scene.
 - `--structure`: values `to check` are named first (`values`, also in `later.to_check_first`); an animation that reads

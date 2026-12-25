@@ -276,15 +276,22 @@ generated files, follow the rules of the first two stages.
 - **Assembled pieces (step 3).** The same sequence of calls to two different components or more, next to each other in
   one block, in the same order, at three places or more. Arguments are not compared: they are the future parameters, and
   those that vary are told. Components of the engine count like the others. A sequence inside a longer one at the same
-  places is told once. `absent`: no shared component calls others; `bypassed`: some do. A component is the original of a
+  places is told once, the places written in the body of an original included: that body does not tell a part of its
+  sequence again. `absent`: no shared component calls others; `bypassed`: some do. A component is the original of a
   sequence, which the places then call, only when its body writes that sequence and nothing else that is seen or acts
-  (no other call, shape, zone or rule; `let`, `size` and a `row`, `column` or `group` around do not count), and when one
-  argument at least of those that vary from place to place already depends there on one of its parameters. Those it
-  writes hard are named: ``note: `X` lacks a parameter for: …``. In any other case, and in doubt, there is no original:
-  where that component writes the sequence counts as a place, as when several write it. With an original, the
-  destination and the imports are those of its file, and a sequence whose original cannot be imported (a circle, or a
-  file that no step changes) is told as left and not proposed. For a new library, each `import` line to write in it is
-  given; the engine's components need none.
+  (no other call, shape, zone or rule; `let`, the properties `size`, `gap`, `align` and `padding`, and a `row`,
+  `column` or `group` around, with at most its name, do not count), and when each argument of each place, and of the
+  body, is taken from one of its parameters or written alike at every place and in the body. That holds for what varies,
+  for what is the same everywhere, and for what only the body or only a place writes. A component is **near** when its
+  body writes the sequence and nothing else, one argument at least of what varies between the places is taken from one
+  of its parameters, and other arguments are not covered: it is not an original, where it writes the sequence counts as
+  a place, the component is to be written as usual, and a note says the doubt: ``note: `X` writes only this sequence,
+  with its own values for: …; if it plays the same role, give it these parameters (present value as default) and call
+  it instead of writing another`` (five arguments at most, then `and N more`; in the `notes` of the entry in JSON). In
+  any other case there is neither, and where that component writes the sequence counts as a place, as when several write
+  it. With an original, the destination and the imports are those of its file, and a sequence whose original cannot be
+  imported (a circle, or a file that no step changes) is told as left and not proposed. For a new library, each `import`
+  line to write in it is given; the engine's components need none.
 - **Pages and scenes (step 4).** A file that writes several pages in place (a `page` block of `pages`, or a `surface`
   or `popup` block that draws something itself) **and** has more than 1000 lines of code (neither blank nor only a
   comment). A `surface` or `popup` whose drawing comes from its `page` blocks alone is not counted. The threshold was fixed before any trial, as the default of Pylint for a module (`max-module-lines`).

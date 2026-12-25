@@ -1211,7 +1211,7 @@ fn a_component_that_writes_all_that_varies_hard_is_not_the_original() {
 }
 
 #[test]
-fn an_original_with_a_part_of_the_parameters_names_what_it_lacks() {
+fn a_component_with_a_part_of_the_parameters_is_near_and_names_its_own_values() {
     let pair = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n";
     let mut scene = rows(3, "");
     for number in 0..3 {
@@ -1223,8 +1223,10 @@ fn an_original_with_a_part_of_the_parameters_names_what_it_lacks() {
     }
     let map = paired("lacks", pair, &scene).map();
     let step = from(&map, "step 3: ");
-    assert!(step.contains("call `Pair`"), "{map}");
-    assert!(step.contains("note: `Pair` lacks a parameter for: Caption argument 1"), "{map}");
+    assert!(step.contains("Glyph + Caption: 4 places"), "{map}");
+    assert!(!step.contains("call `Pair`"), "{map}");
+    let note = "note: `Pair` writes only this sequence, with its own values for: Caption argument 1; if";
+    assert!(step.contains(note), "{map}");
 }
 
 #[test]
@@ -1235,7 +1237,7 @@ fn an_original_that_is_parameterized_is_called() {
         let step = paired_step(name, pair);
         assert!(step.contains("call `Pair`"), "{name}: {step}");
         assert!(step.contains("Glyph + Caption: 3 places"), "{name}: {step}");
-        assert!(!step.contains("lacks a parameter"), "{name}: {step}");
+        assert!(!step.contains("writes only this sequence"), "{name}: {step}");
     }
 }
 
@@ -1263,4 +1265,88 @@ fn a_long_file_with_nothing_to_cut_leaves_the_next_one() {
     let second = pages(1002, SECOND_PAGE).replace("scene App {\n  surface { size: 100, 100 }\n", "part Long {\n");
     let map = Project::new("next-long", &[("app.plm", &first), ("long.plm", &second)]).map();
     assert!(from(&map, "step 4: ").contains("in long.plm, where the block was"), "{map}");
+}
+
+/// `count` rows `Glyph(i)`, then `after` as written.
+fn rows_then(count: usize, after: &str) -> String {
+    rows(count, "").replace("    Caption(7)\n", &format!("    {after}\n"))
+}
+
+#[test]
+fn a_component_with_another_fixed_value_is_not_the_original() {
+    let pair = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(9)\n  }\n";
+    let step = paired_step("other-fixed", pair);
+    assert!(step.contains("Glyph + Caption: 4 places"), "{step}");
+    assert!(!step.contains("call `Pair`"), "{step}");
+}
+
+#[test]
+fn an_argument_that_only_one_side_writes_is_not_covered() {
+    for (name, caption, after) in
+        [("component-only", "Caption(7, 1)", "Caption(7)"), ("place-only", "Caption(7)", "Caption(7, 1)")]
+    {
+        let pair = format!("  component Pair(n: number = 0) {{\n    Glyph(n)\n    {caption}\n  }}\n");
+        let map = paired(name, &pair, &rows_then(3, after)).map();
+        let step = from(&map, "step 3: ");
+        assert!(step.contains("Glyph + Caption: 4 places"), "{name}: {map}");
+        assert!(!step.contains("call `Pair`"), "{name}: {map}");
+    }
+}
+
+#[test]
+fn a_component_that_covers_every_argument_is_the_original() {
+    for (name, pair) in [
+        ("covered", "  component Pair(n: number = 0, m: number = 7) {\n    Glyph(n)\n    Caption(m)\n  }\n"),
+        ("alike", "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(7)\n  }\n"),
+    ] {
+        let step = paired_step(name, pair);
+        assert!(step.contains("call `Pair`"), "{name}: {step}");
+        assert!(step.contains("Glyph + Caption: 3 places"), "{name}: {step}");
+        assert!(!step.contains("writes only this sequence"), "{name}: {step}");
+    }
+}
+
+#[test]
+fn a_near_component_is_a_place_and_the_doubt_is_said() {
+    let pair = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(9)\n  }\n";
+    let project = paired("near", pair, &rows(3, ""));
+    let map = project.map();
+    let step = from(&map, "step 3: ");
+    let note = "note: `Pair` writes only this sequence, with its own values for: Caption argument 1; if it plays the same role, give it these parameters (present value as default) and call it instead of writing another";
+    assert!(step.contains(note), "{map}");
+    assert!(step.contains("write the component in the destination"), "{map}");
+    let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
+    assert!(json.contains("`Pair` writes only this sequence"), "{json}");
+
+    // Six arguments of its own: five are cited.
+    let many = "  component Pair(n: number = 0) {\n    Glyph(n)\n    Caption(9, 1, 2, 3, 4, 5)\n  }\n";
+    let step = paired_step("near-many", many);
+    assert!(step.contains("Caption argument 5; and 1 more; if it plays"), "{step}");
+    let note = step.lines().find(|line| line.contains("writes only this sequence"));
+    assert!(note.is_some_and(|note| !note.contains("argument 6")), "{step}");
+
+    // Nothing that varies depends on a parameter: no doubt to say.
+    let step = paired_step("near-hard", "  component Pair() {\n    Glyph(0)\n    Caption(9)\n  }\n");
+    assert!(!step.contains("writes only this sequence"), "{step}");
+}
+
+#[test]
+fn the_body_of_the_component_does_not_tell_a_shorter_sequence() {
+    let dot = "  component Dot() { box { size: 1, 1 } }\n";
+    let scene = rows_then(3, "Caption(7)\n    Dot()");
+    for (name, caption) in [("trio-original", "Caption(7)"), ("trio-near", "Caption(9)")] {
+        let pair = format!("{dot}  component Pair(n: number = 0) {{\n    Glyph(n)\n    {caption}\n    Dot()\n  }}\n");
+        let map = paired(name, &pair, &scene).map();
+        let step = from(&map, "step 3: ");
+        assert!(step.contains("Glyph + Caption + Dot: "), "{name}: {map}");
+        assert!(!step.contains("Glyph + Caption: "), "{name}: {map}");
+    }
+}
+
+#[test]
+fn a_component_that_writes_the_same_hard_values_everywhere_is_the_original() {
+    let pair = "  component Pair() {\n    Glyph(1)\n    Caption(7)\n  }\n";
+    let scene = rows(3, "").replace("Glyph(0)", "Glyph(1)").replace("Glyph(2)", "Glyph(1)");
+    let map = paired("hard-alike", pair, &scene).map();
+    assert!(from(&map, "step 3: ").contains("call `Pair`"), "{map}");
 }

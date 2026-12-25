@@ -45,6 +45,7 @@ struct Item {
     arguments: Vec<Argument>,
 }
 
+/// The names that `value` reads, each cut at its first dot.
 fn names_of(value: &[Token]) -> Vec<String> {
     let names = value.iter().filter_map(|token| name_of(Some(token)));
     names.map(|name| name.split('.').next().unwrap_or(name).to_owned()).collect()
@@ -74,11 +75,20 @@ pub struct Sequence {
     pub original: Option<String>,
     /// The file of that original.
     pub original_in: Option<String>,
-    /// What varies and that the original has no parameter for.
-    pub lacks: Vec<String>,
+    /// The component whose body writes this sequence alone but with values of its own, when one
+    /// does and no original.
+    pub near: Option<Near>,
     /// The files of the components called, for those that are of the project, each with the
     /// surname that the calls give it (`menu.Row`).
     pub from: Vec<(String, Option<String>)>,
+}
+
+/// A component that may play the role of a sequence without being its original.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Near {
+    pub name: String,
+    /// The arguments that it does not take from a parameter nor write as every place does.
+    pub own_values: Vec<String>,
 }
 
 /// What one scene assembles several times.
@@ -341,25 +351,48 @@ fn places_of<'run>(runs: &'run [Run], starts: &[Start], length: usize) -> Vec<Ve
         .collect()
 }
 
-/// What the component `unit` lacks a parameter for, when it is the original of the sequence that
-/// its run `own` writes: it writes those calls and nothing else, and one argument at least of what
-/// varies among `places` depends there on one of its parameters. Nothing when it is not.
-fn lacking(own: &Run, body: &Body, length: usize, places: &[Vec<&Item>]) -> Option<Vec<String>> {
+/// How the body of a component compares with the places that write its sequence.
+#[derive(Debug, PartialEq, Eq)]
+enum Fit {
+    /// Each argument is taken from a parameter or written alike everywhere: it is called.
+    Original,
+    /// It takes something that varies from a parameter, and these arguments are its own.
+    Near(Vec<String>),
+}
+
+/// How the component whose run is `own` fits the sequence of `length` calls written at `places`.
+/// Nothing when it writes anything else than those calls, or when it is neither the original nor
+/// near.
+fn fit_of(own: &Run, body: &Body, length: usize, places: &[Vec<&Item>]) -> Option<Fit> {
     if body.has_more || body.calls != length || own.items.len() != length {
         return None;
     }
-    let (varies, _) = compared(places);
     let depends = |one: &Varying| {
         let argument = own.items.get(one.position).into_iter().flat_map(|item| &item.arguments);
         let mut argument = argument.filter(|argument| argument.label == one.label);
         argument.any(|argument| argument.names.iter().any(|name| body.parameters.contains(name)))
     };
-    let (given, lacks): (Vec<&Varying>, Vec<&Varying>) = varies.iter().partition(|one| depends(one));
-    (!given.is_empty()).then(|| lacks.into_iter().map(|one| one.told.clone()).collect())
+    // With its own body among the places, what is not alike is what differs from one of them.
+    let mut all = places.to_vec();
+    all.push(own.items.iter().collect());
+    let own_values: Vec<String> =
+        compared(&all).0.into_iter().filter(|one| !depends(one)).map(|one| one.told).collect();
+    if own_values.is_empty() {
+        return Some(Fit::Original);
+    }
+    compared(places).0.iter().any(depends).then_some(Fit::Near(own_values))
 }
 
-/// A sequence to tell: its calls, where it starts, and its original with what that one lacks.
-type Kept = (Vec<String>, Vec<Start>, Option<(usize, Vec<String>)>);
+/// A sequence to tell: its calls, where it is written and where it counts, and the component that
+/// fits it.
+struct Kept {
+    keys: Vec<String>,
+    /// Every start in a file that is edited, the body of the original included.
+    written: Vec<Start>,
+    /// The places: without the body of the original.
+    counted: Vec<Start>,
+    fit: Option<(usize, Fit)>,
+}
 
 /// The sequences of the runs of a scene, and whether generated files hide one.
 fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -> (Vec<Sequence>, bool) {
@@ -375,30 +408,38 @@ fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -
         // One shared component that writes the sequence may be its original; several are copies.
         let carriers: BTreeSet<usize> = edited.iter().filter_map(|one| of(one)?.carrier).collect();
         let carrier = carriers.first().copied().filter(|_| carriers.len() == 1);
-        let original = carrier.and_then(|unit| {
+        let fit = carrier.and_then(|unit| {
             let (inside, outside): (Vec<Start>, Vec<Start>) =
                 edited.iter().copied().partition(|one| of(one).is_some_and(|run| run.carrier == carrier));
             let places = places_of(runs, &outside, keys.len());
-            let lacks = lacking(of(inside.first()?)?, bodies.get(&unit)?, keys.len(), &places)?;
-            Some((unit, lacks))
+            let fit = fit_of(of(inside.first()?)?, bodies.get(&unit)?, keys.len(), &places)?;
+            Some((unit, fit))
         });
-        let is_its_own = |one: &Start| original.is_some() && of(one).is_some_and(|run| run.carrier == carrier);
-        let counted: Vec<Start> = edited.into_iter().filter(|one| !is_its_own(one)).collect();
+        let is_original = matches!(fit, Some((_, Fit::Original)));
+        let is_its_own = |one: &Start| is_original && of(one).is_some_and(|run| run.carrier == carrier);
+        let counted: Vec<Start> = edited.iter().copied().filter(|one| !is_its_own(one)).collect();
         if counted.len() < COMMON {
             is_hidden |= starts.len() >= COMMON && starts.iter().any(|one| of(one).is_some_and(|run| run.is_generated));
             continue;
         }
-        kept.push((keys, counted, original));
+        kept.push(Kept { keys, written: edited, counted, fit });
     }
-    let plain: Vec<(Vec<String>, Vec<Start>)> = kept.iter().map(|one| (one.0.clone(), one.1.clone())).collect();
+    // Where each is written, so that the body of an original does not tell a part of it again.
+    let plain: Vec<(Vec<String>, Vec<Start>)> =
+        kept.iter().map(|one| (one.keys.clone(), one.written.clone())).collect();
     let mut found: Vec<Sequence> = kept
         .iter()
         .zip(&plain)
         .filter(|(_, short)| !plain.iter().any(|long| is_inside(short, long)))
-        .map(|((keys, starts, original), _)| {
+        .map(|(Kept { keys, counted: starts, fit, .. }, _)| {
             let places = places_of(runs, starts, keys.len());
             let (varies, fixed) = compared(&places);
-            let unit_of = |original: &Option<(usize, Vec<String>)>| map.units.get(original.as_ref()?.0);
+            let fitted = fit.as_ref().and_then(|(unit, fit)| Some((map.units.get(*unit)?, fit)));
+            let original = fitted.filter(|(_, fit)| **fit == Fit::Original).map(|(unit, _)| unit);
+            let near = fitted.and_then(|(unit, fit)| match fit {
+                Fit::Near(own_values) => Some(Near { name: unit.name.clone(), own_values: own_values.clone() }),
+                Fit::Original => None,
+            });
             let from: BTreeSet<(String, Option<String>)> = keys
                 .iter()
                 .zip(places.first().into_iter().flatten())
@@ -416,9 +457,9 @@ fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -
                 places: spots,
                 varies: varies.into_iter().map(|one| one.told).collect(),
                 fixed,
-                original: unit_of(original).map(|unit| unit.name.clone()),
-                original_in: unit_of(original).map(|unit| unit.path.clone()),
-                lacks: original.as_ref().map(|one| one.1.clone()).unwrap_or_default(),
+                original: original.map(|unit| unit.name.clone()),
+                original_in: original.map(|unit| unit.path.clone()),
+                near,
                 from: from.into_iter().collect(),
             }
         })

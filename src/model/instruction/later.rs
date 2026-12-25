@@ -1,7 +1,7 @@
 //! The third, fourth and fifth steps: what to do, in which file, data only.
 
 use super::project::{Placement, common_folder, default_name, first_free, folder_of, is_folder_named, relative};
-use crate::model::assemblies::Sequence;
+use crate::model::assemblies::{Near, Sequence};
 use crate::model::drawings::Spot;
 use crate::model::pages::Block;
 use crate::model::stages::Stages;
@@ -89,6 +89,23 @@ pub struct LaterStep {
     pub check: Vec<String>,
     /// What is told and not proposed, and why.
     pub left: Vec<String>,
+}
+
+/// How many arguments of a near component are cited.
+const CITED_VALUES: usize = 5;
+
+/// What is said of a component that may play the role of a sequence.
+fn doubt(near: &Near) -> String {
+    let mut values: Vec<String> = near.own_values.iter().take(CITED_VALUES).cloned().collect();
+    let more = near.own_values.len().saturating_sub(CITED_VALUES);
+    if more > 0 {
+        values.push(format!("and {more} more"));
+    }
+    format!(
+        "`{}` writes only this sequence, with its own values for: {}; if it plays the same role, give it these parameters (present value as default) and call it instead of writing another",
+        near.name,
+        values.join("; ")
+    )
 }
 
 impl Placement<'_> {
@@ -221,9 +238,6 @@ impl Placement<'_> {
             path.clone_into(&mut task.destination);
             task.importers = importers;
             task.notes.push(format!("`{name}` already writes it: call it"));
-            if !one.lacks.is_empty() {
-                task.notes.push(format!("`{name}` lacks a parameter for: {}", one.lacks.join("; ")));
-            }
         } else {
             let Some((destination, is_new, importers)) = self.shared_home(&one.places) else {
                 return Err(format!("{}: {NO_HOME}", task.title));
@@ -231,6 +245,7 @@ impl Placement<'_> {
             let (writes, notes) = self.written_imports(&destination, &one.from);
             (task.destination, task.is_new, task.importers, task.writes, task.notes) =
                 (destination, is_new, importers, writes, notes);
+            task.notes.extend(one.near.as_ref().map(doubt));
         }
         Ok(task)
     }

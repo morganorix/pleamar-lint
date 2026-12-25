@@ -8,7 +8,7 @@ use crate::view::common::counted;
 pub(crate) fn group_lines(group: &Group<'_>) -> Vec<String> {
     let first = group.first;
     let mut lines = vec![format!("{}:{}: {}: {}", first.path, first.line, first.rule, group_heading(group))];
-    lines.extend(group.files.iter().map(file_line));
+    lines.extend(file_lines(group, "", |_| true).0);
     lines
 }
 
@@ -27,24 +27,35 @@ pub(crate) fn group_heading(group: &Group<'_>) -> String {
     format!("{message} ({findings}, {files})")
 }
 
-/// `  path: ranges`.
-fn file_line(file: &FilePlaces<'_>) -> String {
-    let ranges: Vec<String> = file_ranges(file).into_iter().map(|(range, _)| range).collect();
-    format!("{}{}", file_start(file.path), ranges.join(RANGE_SEPARATOR))
+/// One indented line of ranges per file, `folder` before its path, and the number of places
+/// written. `fits` takes each added text, line break included, and the lines stop before the first
+/// one it refuses.
+pub(crate) fn file_lines(group: &Group<'_>, folder: &str, mut fits: impl FnMut(&str) -> bool) -> (Vec<String>, usize) {
+    let mut lines = Vec::new();
+    let mut shown = 0;
+    for file in &group.files {
+        let mut line = String::new();
+        let mut before = format!("  {folder}{}: ", file.path);
+        for (range, places) in file_ranges(file) {
+            let added = format!("{before}{range}");
+            let line_break = if line.is_empty() { "\n" } else { "" };
+            if !fits(&format!("{line_break}{added}")) {
+                lines.extend(Some(line).filter(|line| !line.is_empty()));
+                return (lines, shown);
+            }
+            line.push_str(&added);
+            ", ".clone_into(&mut before);
+            shown += places;
+        }
+        lines.push(line);
+    }
+    (lines, shown)
 }
-
-/// What the line of a file starts with.
-pub(crate) fn file_start(path: &str) -> String {
-    format!("  {path}: ")
-}
-
-/// Between two ranges of a file.
-pub(crate) const RANGE_SEPARATOR: &str = ", ";
 
 /// `1-3 part`, `7 part part`, each with its number of places: lines that follow each other and show
 /// the same parts make one range. A bare number is written between parentheses, not to be read as a
 /// line number.
-pub(crate) fn file_ranges(file: &FilePlaces<'_>) -> Vec<(String, usize)> {
+fn file_ranges(file: &FilePlaces<'_>) -> Vec<(String, usize)> {
     file.places
         .chunk_by(|one, next| one.line + 1 == next.line && one.parts == next.parts)
         .filter_map(|run| {

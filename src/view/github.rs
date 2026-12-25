@@ -5,7 +5,7 @@
 use crate::model::arrangement::{Entry, Group, Section, arrange};
 use crate::model::finding::Finding;
 use crate::view::common::counted;
-use crate::view::groups::{RANGE_SEPARATOR, file_ranges, file_start, group_heading, group_lines};
+use crate::view::groups::{file_lines, group_heading};
 use crate::view::output::{Check, CheckOutput, Printed};
 use crate::view::report::summary_lines;
 
@@ -21,10 +21,11 @@ pub struct GithubOutput {
 }
 
 impl GithubOutput {
+    /// One `command` annotation for each entry of `sections`.
     fn annotations<'a>(&'a self, command: &'a str, sections: &'a [Section<'_>]) -> impl Iterator<Item = String> + 'a {
         sections.iter().flat_map(|section| &section.entries).map(move |entry| match entry {
             Entry::One(one) => self.annotation(command, one, &one.message),
-            Entry::Group(group) => self.annotation(command, group.first, &group_message(group)),
+            Entry::Group(group) => self.annotation(command, group.first, &group_message(group, &self.folder)),
         })
     }
 
@@ -51,37 +52,25 @@ impl CheckOutput for GithubOutput {
     }
 }
 
-/// The heading of `group`, then its lines by file, cut before the range that would pass
-/// [`LONGEST_MESSAGE`].
-fn group_message(group: &Group<'_>) -> String {
-    // The text lines of the group, the first one without its place.
-    let mut lines = group_lines(group);
+/// The heading of `group`, then its lines by file with `folder` before each path, cut before the
+/// range that would pass [`LONGEST_MESSAGE`].
+fn group_message(group: &Group<'_>, folder: &str) -> String {
     let heading = group_heading(group);
-    if let Some(first) = lines.first_mut() {
-        first.clone_from(&heading);
-    }
-    let whole = lines.join("\n");
-    if length(&whole) <= LONGEST_MESSAGE {
+    let listed = |room: usize| {
+        let mut used = length(&heading);
+        let (lines, shown) = file_lines(group, folder, |added| {
+            used += length(added);
+            used <= room
+        });
+        ([vec![heading.clone()], lines].concat().join("\n"), shown)
+    };
+    let total = group.files.iter().map(|file| file.places.len()).sum();
+    let (whole, shown) = listed(LONGEST_MESSAGE);
+    if shown == total {
         return whole;
     }
     let note = |places| format!("\n{} not shown", counted(places, "place"));
-    let total = group.files.iter().map(|file| file.places.len()).sum();
-    // Room for the longest note.
-    let room = LONGEST_MESSAGE.saturating_sub(length(&note(total)));
-    let mut message = heading;
-    let mut shown = 0;
-    'files: for file in &group.files {
-        let mut before = format!("\n{}", file_start(file.path));
-        for (range, places) in file_ranges(file) {
-            if length(&message) + length(&before) + length(&range) > room {
-                break 'files;
-            }
-            message.push_str(&before);
-            message.push_str(&range);
-            RANGE_SEPARATOR.clone_into(&mut before);
-            shown += places;
-        }
-    }
+    let (mut message, shown) = listed(LONGEST_MESSAGE.saturating_sub(length(&note(total))));
     message.push_str(&note(total - shown));
     message
 }

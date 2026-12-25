@@ -4,7 +4,14 @@ mod common;
 #[path = "common/repository.rs"]
 mod repository;
 
+use pleamar_lint::model::arrangement::Detail;
+use pleamar_lint::model::finding::{Finding, Report};
+use pleamar_lint::model::format::Format;
+use pleamar_lint::model::level::Levels;
+use pleamar_lint::model::scope::Summary;
+use pleamar_lint::view::output::{Check, check_output};
 use repository::Project;
+use std::process::Command;
 
 const CONFIGURATION: &str = "[rules.whitespace]\nfiles = [\"**/*.sh\"]\nlevel = \"low\"\n\
     [rules.urgent]\nkind = \"forbidden-pattern\"\nlevel = \"critical\"\nfiles = [\"**/*.sh\"]\n\
@@ -70,4 +77,91 @@ fn json_numbers_the_findings_of_a_group_and_changes_nothing_else() {
         shown.replace(",\"group\":1", "").contains(&format!("\"findings\":[{},{}],", before.join(","), findings[3])),
         "{shown}"
     );
+}
+
+/// `--format github` on the project of `files`, all of them under `folder`, run from the folder above.
+fn run_below(name: &str, folder: &str, files: &[(&str, &str)]) -> String {
+    let mut all = vec![(format!("{folder}/.pleamar-lint/config.toml"), CONFIGURATION)];
+    all.extend(files.iter().map(|&(path, content)| (format!("{folder}/{path}"), content)));
+    let borrowed: Vec<(&str, &str)> = all.iter().map(|(path, content)| (path.as_str(), *content)).collect();
+    let project = Project::new(name, &borrowed);
+    let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
+        .args(["--all", "--format", "github", folder])
+        .current_dir(&project.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn the_folder_of_the_root_is_before_each_path_of_a_group() {
+    let shown = run_below("formats-folder", "sub", &[("a.sh", "x \ny \nz \n"), ("b.sh", "z \n")]);
+    assert_eq!(
+        shown.lines().next().unwrap(),
+        "::error file=sub/a.sh,line=1,title=whitespace::trailing space (4 findings, 2 files)\
+         %0A  sub/a.sh: 1-3%0A  sub/b.sh: 1",
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_folder_counts_in_the_longest_message() {
+    let folder = "a-subfolder-with-a-rather-long-name";
+    // Many files: the folder is before each, far more than the room a cut leaves.
+    let names: Vec<String> = (100..300).map(|number| format!("a{number}.sh")).collect();
+    let content = "x \ny\n".repeat(10);
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), content.as_str())).collect();
+    let shown = run_below("formats-folder-cut", folder, &files);
+    let annotation = shown.lines().next().unwrap();
+    let message = annotation.split_once("title=whitespace::").unwrap().1.replace("%0A", "\n");
+    assert!(message.len() <= 4096 && message.len() > 3900, "{}", message.len());
+    let (listed, note) = message.rsplit_once('\n').unwrap();
+    let mut written = 0;
+    for line in listed.lines().skip(1) {
+        let places = line.strip_prefix(&format!("  {folder}/a")).unwrap();
+        written += places.split_once(": ").unwrap().1.split(", ").count();
+    }
+    assert_eq!(note, format!("{} places not shown", 2000 - written));
+}
+
+/// The lines of `report` in `format`.
+fn printed(format: Format, report: &Report) -> Vec<String> {
+    let check = Check {
+        report,
+        summary: &Summary::Asked,
+        levels: &Levels::default(),
+        detail: Detail::Grouped,
+        fixed: None,
+        errors: &[],
+    };
+    check_output(format, String::new()).printed(&check).output
+}
+
+fn found(path: &str, line: usize) -> Finding {
+    let message = "trailing space".to_owned();
+    Finding { path: path.to_owned(), line, rule: "whitespace", message, source: String::new(), doubt: false }
+}
+
+#[test]
+fn github_writes_a_repeated_finding_once_and_says_how_many_were() {
+    let report = Report { findings: vec![found("a.sh", 1); 3], file_count: 1, rule_count: 1, ..Report::default() };
+    let shown = printed(Format::Github, &report);
+    assert_eq!(
+        shown,
+        [
+            "::error file=a.sh,line=1,title=whitespace::trailing space",
+            "pleamar-lint: 3 findings (3 medium; 1 rule, 2 repeated written once)",
+        ]
+    );
+}
+
+#[test]
+fn json_group_numbers_go_on_over_the_three_arrays() {
+    let three = |path| vec![found(path, 1), found(path, 2), found(path, 3)];
+    let report =
+        Report { findings: three("a.sh"), doubts: three("b.sh"), reported: three("c.sh"), ..Report::default() };
+    let shown = printed(Format::Json, &report).concat();
+    let numbers: Vec<&str> = shown.split("\"group\":").skip(1).map(|rest| rest.split('}').next().unwrap()).collect();
+    assert_eq!(numbers, ["1", "1", "1", "2", "2", "2", "3", "3", "3"], "{shown}");
 }

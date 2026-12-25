@@ -1,8 +1,8 @@
 # Output formats
 
 `--format text|json|github` chooses who reads the result of a check. The default is `text`: one line when all is
-green, one line per finding or group of alike findings otherwise. The exit codes are the same in the three formats: 0 green, 1 findings,
-2 error.
+green, one line per finding or group of alike findings otherwise. The exit codes are the same in the three
+formats: 0 green, 1 findings, 2 error.
 
 A usage or configuration error is always one line on the error output, with exit code 2, whatever the format.
 `json` and `github` only go with a check (`json` also with `--structure`, see [structure.md](structure.md)): they are refused with `--init`, `--rename`, `--same-*`, `--scope`,
@@ -68,8 +68,11 @@ number of findings and files, then the lines of each file. The GitHub runner kee
 a longer one is cut and says how many places are not shown. The faults come by level, the most serious first,
 then the doubts.
 
+When the summary says `other varying parts not shown: --each`, run `--each` in `text`: it is refused with
+`--format github`.
+
 Paths start from the current folder, which in a workflow is the folder of the repository: when `ROOT` is a
-subfolder, it is put before each path.
+subfolder, it is put before each path, those of the lines of a group included.
 
 ```yaml
 - uses: actions/checkout@v4

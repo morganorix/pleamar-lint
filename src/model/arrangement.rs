@@ -105,16 +105,20 @@ pub fn arrange<'report>(report: &'report Report, levels: &Levels, detail: Detail
 /// For each of `findings`, the number of the group it is in, counted on from `last`; none for a
 /// finding written alone. A repeat is in the group of the finding it repeats.
 pub fn group_numbers(findings: &[Finding], levels: &Levels, last: &mut usize) -> Vec<Option<usize>> {
-    let key = |one: &'_ Finding| (one.path.clone(), one.line, one.rule, one.message.clone());
     let mut numbers = BTreeMap::new();
     let arranged = sections(findings, levels, Detail::Grouped, &mut 0);
     for entry in arranged.iter().flat_map(|section| &section.entries) {
         let Entry::Group(group) = entry else { continue };
         *last += 1;
         let places = group.files.iter().flat_map(|file| &file.places);
-        numbers.extend(places.flat_map(|place| &place.findings).map(|&one| (key(one), *last)));
+        numbers.extend(places.flat_map(|place| &place.findings).map(|&one| (identity(one), *last)));
     }
-    findings.iter().map(|one| numbers.get(&key(one)).copied()).collect()
+    findings.iter().map(|one| numbers.get(&identity(one)).copied()).collect()
+}
+
+/// What two findings share when one repeats the other.
+fn identity(finding: &Finding) -> (&str, usize, &str, &str) {
+    (&finding.path, finding.line, finding.rule, &finding.message)
 }
 
 fn sections<'report>(
@@ -136,7 +140,7 @@ fn sections<'report>(
                 Detail::Each => found.into_iter().map(Entry::One).collect(),
                 Detail::Grouped => {
                     let mut seen = BTreeSet::new();
-                    found.retain(|one| seen.insert((&one.path, one.line, one.rule, &one.message)));
+                    found.retain(|one| seen.insert(identity(one)));
                     *repeated += count - found.len();
                     grouped(&found)
                 }
@@ -222,7 +226,6 @@ fn comparable<'report>(messages: &[&'report str]) -> Vec<Vec<&'report str>> {
     if messages.first().copied().and_then(code).is_none() {
         return messages.iter().map(|message| tokens(message)).collect();
     }
-    // Words and the spaces between them, apart.
     let spaced: Vec<Vec<&str>> = messages
         .iter()
         .map(|&message| {

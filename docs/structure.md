@@ -200,7 +200,8 @@ when the command targets such a scene, it is judged as the others, as for the va
 - **Entries.** For each main scene, at most five drawings, the most copied first, then `and N more`. Drawings that
   are always at the same positions of the same blocks (the layers of one plate) are one entry, in the order they are
   written. A drawing told under an earlier scene is not told in full again: a reference names that scene and gives
-  only the new places. For each: measures, places, what is fixed (goes into the component), what differs
+  only the new places; a layer of that pile that no earlier scene told is an entry of its own. What is fixed and
+  what differs count these new places too. For each: measures, places, what is fixed (goes into the component), what differs
   (parameters, with the value of each place when there are few and short), and the states read (passed by the
   caller). A measure written under several names is told with each, joined by ` or ` (never `/`, which divides).
 - **Destination.** A component is a destination only when it carries all the layers of the drawing and every place
@@ -210,13 +211,15 @@ when the command targets such a scene, it is judged as the others, as for the va
   |---|---|
   | a component carries the drawing and the places can call it | call it |
   | several do | a question, the default being the most called |
-  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it |
+  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it; several are a question too |
   | else, and there are generic components | a new component in a library of the folder with the most of them |
   | no generic component, all places in one file | a new component in that file |
   | no generic component, several files | a new library |
 
   Generic components count for their folder whether or not they are in a library. The folder is one the scene
-  reaches and that has a library the places can import without a circle; the line says why that library. A new
+  reaches and that has a library the places can import without a circle; the line says why that library, and names
+  the folders ranked before it that have no library to edit. When a component is moved, the files that call it count
+  as places for the circle: they import its library too. A new
   library goes in a folder named `components` (the whole name) that the concerned scenes reach, else in the folder
   of the places; `components/` is created only when two libraries are needed.
 
@@ -224,7 +227,8 @@ when the command targets such a scene, it is judged as the others, as for the va
   of the language that the step needs (checked with `pleamar --check`,
   [language reference](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)),
   the questions of meaning with their default, the checks (text, images, this map, the checks of the project) and
-  when the step is done. The linter cannot know what was left on purpose: a later run tells it again.
+  when the step is done. The name of a component is asked only when one is to be written. The scenes to film are
+  those with places to replace, new places of a drawing told above included. The linter cannot know what was left on purpose: a later run tells it again.
 
 ## JSON
 
@@ -234,7 +238,8 @@ renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and com
 `common_value`), `unnameable`, `component_instruction` (`null` unless the second step is given: `scenes`, each with
 `name`, `path`, `pieces` of `shape`, `places`, `fixed` (`property`, `values`: each writing), `parameters`
 (`property`, `values`: for each place, its writings), `state`, `destination` (`kind`: `call`, `generic folder`,
-`same file` or `library`, `candidates`, `passed_over`), `moved`, `refused` and `importers`, `again` (`shape`,
+`same file` or `library`, `candidates`, `passed_over`, `without_library`), `moved` (`component`, `unseen_by`,
+`others`), `refused` and `importers`, `again` (`shape`,
 `scene`, `places`) and `more`; then `check`, `filmed`, `known_names`,
 `unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the

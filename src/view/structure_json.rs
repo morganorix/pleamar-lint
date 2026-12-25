@@ -154,8 +154,12 @@ fn home(home: &Home) -> String {
         Home::Folder { passed_over, .. } => strings(passed_over),
         _ => list([]),
     };
+    let without_library = match home {
+        Home::Folder { without_library, .. } => strings(without_library),
+        _ => list([]),
+    };
     format!(
-        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over}}}",
+        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over},\"without_library\":{without_library}}}",
         quoted(kind),
         quoted(path),
         optional(name),
@@ -177,7 +181,14 @@ fn called(one: &Called) -> String {
 fn moved(one: Option<&Moved>) -> String {
     one.map_or_else(
         || "null".to_owned(),
-        |one| format!("{{\"component\":{},\"unseen_by\":{}}}", called(&one.called), quoted(&one.unseen_by)),
+        |one| {
+            format!(
+                "{{\"component\":{},\"unseen_by\":{},\"others\":{}}}",
+                called(&one.called),
+                quoted(&one.unseen_by),
+                list(one.others.iter().map(called)),
+            )
+        },
     )
 }
 

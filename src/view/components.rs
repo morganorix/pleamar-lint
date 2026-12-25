@@ -45,6 +45,14 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             Home::Folder { path, .. } | Home::SameFile(path) | Home::Library { path, .. } => path,
             Home::Call(_) => return,
         };
+        if !moved.others.is_empty() {
+            let each: Vec<String> = std::iter::once(one).chain(&moved.others).map(said).collect();
+            lines.push(format!(
+                "    question: several components draw it: {}. Default: move `{}`, the most called",
+                each.join(", "),
+                one.component.name
+            ));
+        }
         lines.push(format!("    {} is declared outside a library and {} cannot import it", said(one), moved.unseen_by));
         lines.push(format!(
             "    destination: move `{}` into {path}, then call it in place of each drawing; if it cannot be moved, write a new component in {path} under another name",
@@ -65,14 +73,23 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             }
             lines.push(format!("    destination: call {} in place of each drawing that is not in it", said(first)));
         }
-        Home::Folder { path, generics, passed_over } => {
-            let why = if passed_over.is_empty() {
-                format!(", a library of the folder with the most generic components ({generics} in this file)")
+        Home::Folder { path, generics, passed_over, without_library, is_top } => {
+            let mut reasons = Vec::new();
+            if !without_library.is_empty() {
+                let verb = if without_library.len() == 1 { "holds" } else { "hold" };
+                reasons.push(format!(
+                    "{} {verb} generic components but no library that can be edited",
+                    without_library.join(", ")
+                ));
+            }
+            if !passed_over.is_empty() {
+                reasons.push(format!("{} would be imported in a circle", passed_over.join(", ")));
+            }
+            let folder = if *is_top { "the folder with the most generic components" } else { "the next folder" };
+            let why = if reasons.is_empty() {
+                format!(", a library of {folder} ({generics} in this file)")
             } else {
-                format!(
-                    ": {} would be imported in a circle; a library of the folder with the most generic components",
-                    passed_over.join(", ")
-                )
+                format!(": {}; a library of {folder}", reasons.join("; "))
             };
             lines.push(format!("    destination: new component in {path}{why}"));
         }
@@ -85,11 +102,12 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
     }
 }
 
-fn parameter_line(property: &str, values: &[Vec<String>]) -> String {
+fn parameter_line(property: &str, values: &[Vec<String>], has_later_values: bool) -> String {
     let values: Vec<String> = values.iter().map(|writings| writings.join(OR)).collect();
     let is_short = values.len() <= MOST && values.iter().all(|value| value.chars().count() <= SHORT);
     if is_short {
-        format!("    parameter for {property}: {} (in the order of the places)", values.join(" | "))
+        let later = if has_later_values { ", then of those told under later scenes" } else { "" };
+        format!("    parameter for {property}: {} (in the order of the places{later})", values.join(" | "))
     } else {
         format!("    parameter for {property}: differs from place to place, read each one")
     }
@@ -106,7 +124,8 @@ fn piece_lines(piece: &Piece, lines: &mut Vec<String>) {
             each.into_iter().map(|one| one.replace("at: at:", "at:").replace("from: from:", "from:")).collect();
         lines.push(format!("    fixed: {}", each.join("; ")));
     }
-    lines.extend(piece.parameters.iter().map(|one| parameter_line(&one.property, &one.values)));
+    let parameters = piece.parameters.iter();
+    lines.extend(parameters.map(|one| parameter_line(&one.property, &one.values, piece.has_later_values)));
     if !piece.reads.is_empty() {
         lines.push(format!(
             "    state read by the places: {} (the caller passes it; a generic component reads no state of the scene)",
@@ -185,10 +204,14 @@ const CALL_COMPONENT: [&str; 6] = [
     "run all the checks",
 ];
 
+/// Whether the piece asks for a component that exists.
+fn is_call(piece: &Piece) -> bool {
+    piece.moved.is_some() || matches!(piece.home, Some(Home::Call(_)))
+}
+
 /// The gestures for what the pieces ask: to call a component, to make one, or both.
 fn gesture_lines(step: &ComponentStep, lines: &mut Vec<String>) {
     let pieces = || step.scenes.iter().flat_map(|scene| &scene.pieces);
-    let is_call = |piece: &Piece| piece.moved.is_some() || matches!(piece.home, Some(Home::Call(_)));
     let calls = pieces().any(is_call);
     let makes = pieces().any(|piece| !is_call(piece));
     let sets = [
@@ -224,16 +247,23 @@ fn question_lines(step: &ComponentStep, lines: &mut Vec<String>) {
     lines
         .push("questions of meaning: take the default unless you know better, and note the choice you made".to_owned());
     lines.push("- for each drawing: do these places play one role? Default: read each place; same role: one component; small pieces of one picture (the bars or dots of an icon): leave them; measures alike by chance: leave them. Note what you leave and why".to_owned());
-    let mut name = "- name of the component: name it after its role (what it is for, not how it looks), in the form of the names of the project".to_owned();
-    if !step.known_names.is_empty() {
-        let names: Vec<String> = step.known_names.iter().map(|one| format!("`{one}`")).collect();
-        name = format!(
-            "{name}: {} (examples only: search the project that the name you choose is free)",
-            names.join(", ")
-        );
+    let pieces = || step.scenes.iter().flat_map(|scene| &scene.pieces);
+    if pieces().any(|piece| !is_call(piece)) {
+        lines.push(component_name_line(&step.known_names));
     }
-    lines.push(name);
-    lines.push("- name of a new library file: the one told is provisional. Default: keep it".to_owned());
+    let is_new_library = |piece: &Piece| matches!(piece.home, Some(Home::Library { is_new: true, .. }));
+    if pieces().any(|piece| !is_call(piece) || is_new_library(piece)) {
+        lines.push("- name of a new library file: the one told is provisional. Default: keep it".to_owned());
+    }
+}
+
+fn component_name_line(known_names: &[String]) -> String {
+    let name = "- name of the component: name it after its role (what it is for, not how it looks), in the form of the names of the project";
+    if known_names.is_empty() {
+        return name.to_owned();
+    }
+    let names: Vec<String> = known_names.iter().map(|one| format!("`{one}`")).collect();
+    format!("{name}: {} (examples only: search the project that the name you choose is free)", names.join(", "))
 }
 
 /// The lines of the second step.

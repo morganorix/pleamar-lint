@@ -1,6 +1,6 @@
 //! What both steps need to know of the project: folders, who sees what and who has to import it.
 
-use crate::model::structure::Construction;
+use crate::model::structure::{Construction, is_aside};
 use crate::model::values::{Files, Judgement, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,6 +87,11 @@ impl Placement<'_> {
             return self.files.sees(file, &[]).contains(&target);
         }
         scenes.into_iter().all(|scene| self.files.sees(file, self.files_of(scene)).contains(&target))
+    }
+
+    /// A library that a step may change: neither generated nor set aside.
+    pub(super) fn is_editable_library(&self, path: &str) -> bool {
+        !is_aside(path) && self.files.by_path.get(path).is_some_and(|file| file.is_library && !file.is_generated)
     }
 
     pub(super) fn is_new(&self, path: &str) -> bool {

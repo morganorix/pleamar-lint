@@ -262,6 +262,26 @@ fn an_animation_keeps_the_names_nothing_declares() {
     assert!(told(&map).contains("animation ~quick: 3 places"), "{map}");
 }
 
+#[test]
+fn a_chain_of_local_lets_is_followed_to_a_limited_depth() {
+    let chain = |length: usize, choice: &str| {
+        (1..length)
+            .fold(format!("    let v0 = mode == {choice}\n"), |body, at| format!("{body}    let v{at} = v{}\n", at - 1))
+    };
+    let three = |length: usize| {
+        let target = format!("v{}, 1", length - 1);
+        follows("A", &chain(length, "low"), &target)
+            + &follows("B", &chain(length, "low"), &target)
+            + &follows("C", &chain(length, "high"), &target)
+    };
+    // Within the limit, what the chain starts from tells the third one apart.
+    let map = run("depth-short", &three(3));
+    assert!(!told(&map).contains("animation"), "{map}");
+    // Beyond it, a name stays written: the three read the same.
+    let map = run("depth-long", &three(20));
+    assert!(told(&map).contains("animation ~quick: 3 places"), "{map}");
+}
+
 /// `count` progress rings, each a track and a second arc of `second`.
 fn rings(from: usize, count: usize, second: &str) -> String {
     let mut found = String::new();

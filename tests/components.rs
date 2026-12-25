@@ -526,3 +526,121 @@ fn a_drawing_of_two_scenes_is_told_once_then_by_its_new_places() {
     assert!(found.contains("two.plm:3"), "{map}");
     assert_eq!(found.matches("shared.plm:2").count(), 1, "{map}");
 }
+
+/// A library whose two components call `Card`, which the scene declares.
+fn callers() -> String {
+    "library Callers {\n  component LeftCard() { Card() }\n  component RightCard() { Card() }\n}\n".to_owned()
+}
+
+#[test]
+fn the_callers_of_a_moved_component_are_never_imported_in_a_circle() {
+    let dot = component("Dot", "ellipse { at: 2, 2; radius: 2 }");
+    let kit = format!("import \"callers.plm\"\nlibrary Kit {{\n{dot}}}\n");
+    let app = format!(
+        "import \"lib/kit.plm\"\nimport \"lib/rows.plm\"\n{}",
+        scene(&(component("Card", CARD) + "  LeftCard()\n  RightCard()\n" + &twice("Dot") + ROWS))
+    );
+    let files = [
+        ("app.plm", app.as_str()),
+        ("lib/kit.plm", &kit),
+        ("lib/callers.plm", &callers()),
+        ("lib/rows.plm", &rows("")),
+    ];
+    let map = map_of("moved-callers", &files);
+    let found = step(&map);
+    assert!(found.contains("move `Card` into lib/callers.plm, then call it"), "{map}");
+    assert!(!found.contains("lib/callers.plm adds `import \"kit.plm\"`"), "{map}");
+}
+
+#[test]
+fn a_scene_with_new_places_only_is_filmed() {
+    let shared = format!("part S {{\n{}}}\n", cards(3, "456, 64"));
+    let one = "scene One {\n  include \"shared.plm\"\n}\n";
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n{}}}\n", cards_from(900, 1, "456, 64"));
+    let map = map_of("filmed-repeat", &[("one.plm", one), ("two.plm", &two), ("shared.plm", &shared)]);
+    assert!(step(&map).contains("pleamar --scene two.plm --film"), "{map}");
+}
+
+#[test]
+fn a_value_that_differs_at_a_new_place_is_a_parameter() {
+    let card =
+        |at: usize, opacity: &str| format!("  box {{ at: 0, {at}; size: 456, 64; corner: 16; opacity: {opacity} }}\n");
+    let shared = format!("part S {{\n{}{}{}}}\n", card(0, "0.5"), card(90, "0.5"), card(180, "0.5"));
+    let one = "scene One {\n  include \"shared.plm\"\n}\n";
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n{}}}\n", card(900, "0.7"));
+    let map = map_of("new-values", &[("one.plm", one), ("two.plm", &two), ("shared.plm", &shared)]);
+    let found = step(&map);
+    assert!(
+        found.contains(
+            "parameter for opacity: 0.5 | 0.5 | 0.5 | 0.7 (in the order of the places, then of those told under later scenes)"
+        ),
+        "{map}"
+    );
+    assert!(!found.contains("fixed: corner: 16; opacity"), "{map}");
+}
+
+#[test]
+fn a_folder_without_a_library_is_said_and_the_next_one_is_not_called_the_first() {
+    let dot = |name: &str| component(name, "ellipse { at: 2, 2; radius: 2 }");
+    let kit = format!("library Kit {{\n{}}}\n", dot("Dot"));
+    let part = format!("part P {{\n{}{}{}{}}}\n", dot("Pip"), dot("Peg"), twice("Pip"), twice("Peg"));
+    let body = format!("  include \"parts/p.plm\"\n{}{}", twice("Dot"), cards(3, "456, 64"));
+    let app = format!("import \"ui/kit.plm\"\n{}", scene(&body));
+    let map = map_of("no-library", &[("app.plm", &app), ("ui/kit.plm", &kit), ("parts/p.plm", &part)]);
+    let found = step(&map);
+    assert!(
+        found
+            .contains("new component in ui/kit.plm: parts/ holds generic components but no library that can be edited"),
+        "{map}"
+    );
+    assert!(!found.contains("the folder with the most generic components"), "{map}");
+}
+
+#[test]
+fn a_layer_never_told_is_not_lost_under_a_repeat() {
+    let plate = |at: usize| format!("  box {{ at: {at}, 0; size: 40, 40; corner: 8 }}\n");
+    let both = |at: usize| plate(at) + &format!("  box {{ at: {at}, 0; size: 20, 20; corner: 4 }}\n");
+    let shared = format!("part S {{\n{}}}\n", both(0));
+    let one = format!("scene One {{\n  include \"shared.plm\"\n{}{}}}\n", plate(100), plate(200));
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n{}{}}}\n", both(300), both(400));
+    let map = map_of("half-told", &[("one.plm", &one), ("two.plm", &two), ("shared.plm", &shared)]);
+    let found = step(&map);
+    let (_, second) = found.split_once("drawings of scene Two").unwrap_or_else(|| panic!("{map}"));
+    assert!(second.contains("- box 20, 20, corner 4: 3 places"), "{map}");
+    assert!(second.contains("box 40, 40, corner 8: told under scene One; 2 new places"), "{map}");
+}
+
+#[test]
+fn every_component_that_could_be_moved_is_cited() {
+    let both = component("Card", CARD) + &twice("Card") + &component("Tile", CARD) + &twice("Tile");
+    let app = format!("import \"lib/rows.plm\"\n{}", scene(&(both + ROWS)));
+    let map = map_of("two-moves", &[("app.plm", &app), ("lib/rows.plm", &rows(""))]);
+    let found = step(&map);
+    assert!(found.contains("question: several components draw it: `Card`"), "{map}");
+    assert!(found.contains("`Tile` (app.plm:"), "{map}");
+    assert!(found.contains("Default: move `Card`, the most called"), "{map}");
+}
+
+#[test]
+fn the_name_is_not_asked_when_components_are_only_called() {
+    let card = component("Card", CARD) + &twice("Card");
+    let map = run("call-no-name", &format!("{card}{}", cards(3, "456, 64")));
+    assert!(!step(&map).contains("name of the component"), "{map}");
+    let map = run("mixed-name", &format!("{card}{}{}", cards(3, "456, 64"), cards_from(900, 3, "300, 30")));
+    assert!(step(&map).contains("name of the component"), "{map}");
+}
+
+#[test]
+fn the_line_about_animations_is_told_only_when_there_are_some() {
+    let line = "animations written several times are only told below";
+    let map = run("no-motion", &cards(3, "456, 64"));
+    assert!(!step(&map).contains(line), "{map}");
+    let animation = |name: &str| {
+        format!(
+            "  component {name}(there: bool) {{\n    prop fade_{name} = 0 ~quick\n    follow fade_{name} = if(there, 1, 0)\n    on change there while not there {{ fade_{name}: 0 ~0ms }}\n  }}\n"
+        )
+    };
+    let body = animation("A") + &animation("B") + &animation("C") + &cards(3, "456, 64");
+    let map = run("motion-line", &body);
+    assert!(step(&map).contains(line), "{map}");
+}

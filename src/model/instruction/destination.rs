@@ -67,9 +67,7 @@ impl Placement<'_> {
         let reached = self.reached();
         let readers = self.readers(value);
         let libraries =
-            self.files.by_path.iter().filter(|(path, file)| {
-                reached.contains(*path) && file.is_library && !file.is_generated && !is_aside(path)
-            });
+            self.files.by_path.iter().filter(|(path, _)| reached.contains(*path) && self.is_editable_library(path));
         let mut ranked: Vec<(usize, usize, &str)> = libraries
             .map(|(path, file)| {
                 let count = file.named.iter().filter(|named| named.sort == value.sort).count();
@@ -112,8 +110,7 @@ impl Placement<'_> {
         let file_name = format!("{}.plm", default_name::THEME);
         let existing = paths().find(|path| {
             let name = path.rsplit('/').next().unwrap_or_default();
-            name.eq_ignore_ascii_case(&file_name)
-                && self.files.by_path.get(path).is_some_and(|file| file.is_library && !file.is_generated)
+            name.eq_ignore_ascii_case(&file_name) && self.is_editable_library(path)
         });
         if let Some(path) = existing {
             return path.to_owned();
@@ -121,9 +118,9 @@ impl Placement<'_> {
         // Else beside the library that names the most values.
         let reached: BTreeSet<&str> = self.reached();
         let mut libraries: Vec<_> = paths()
-            .filter(|path| reached.contains(path))
+            .filter(|path| reached.contains(path) && self.is_editable_library(path))
             .filter_map(|path| {
-                let file = self.files.by_path.get(path).filter(|file| file.is_library && !file.is_generated)?;
+                let file = self.files.by_path.get(path)?;
                 (!file.named.is_empty()).then_some((Reverse(file.named.len()), path))
             })
             .collect();

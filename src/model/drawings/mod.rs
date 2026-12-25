@@ -36,6 +36,17 @@ pub struct Candidate {
     pub line: usize,
 }
 
+/// What is written at one place of a drawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    /// The block of its file that holds it.
+    pub block: usize,
+    /// `at:` or `from:`, as written.
+    pub position: Option<String>,
+    /// Each property of its shapes and zones, as written.
+    pub written: BTreeMap<String, String>,
+}
+
 /// One drawing written at three places or more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drawing {
@@ -43,6 +54,8 @@ pub struct Drawing {
     pub shape: String,
     /// Its places.
     pub places: Vec<Spot>,
+    /// What each place writes, in the order of `places`.
+    pub sites: Vec<Site>,
     /// What differs between them.
     pub varies: Vec<&'static str>,
     /// The state of the scene they read.
@@ -98,36 +111,61 @@ pub struct Drawings {
     pub apart: usize,
 }
 
+/// A value with the depth it needs, or the depth that was not enough to find one.
+type Worth = Result<(i64, usize), usize>;
+
 /// The values of the `let`s as one scene sees them, each looked up once.
 struct Lets<'scene, 'files> {
     files: &'files Files<'files>,
     scene: &'scene SceneMap,
     /// The files that each file sees.
     seen: BTreeMap<&'scene str, Vec<&'scene str>>,
-    /// The value of each name in each file, and the depth left when it was looked up: nothing
-    /// found with less depth says nothing to who has more.
-    values: BTreeMap<(&'scene str, String), (Option<i64>, usize)>,
+    /// The value of each name in each file with the depth it needs, or the depth that was not
+    /// enough: a lookup answers the same whatever was asked before it.
+    values: BTreeMap<(&'scene str, String), Worth>,
 }
 
 impl<'scene, 'files: 'scene> Lets<'scene, 'files> {
+    /// The file and the atoms of the `let` that `name` means in `path`.
+    fn declaration(&mut self, path: &'scene str, name: &str) -> Option<(&'scene str, &'scene Vec<Atom>)> {
+        let (files, scene) = (self.files, self.scene);
+        self.seen
+            .entry(path)
+            .or_insert_with(|| files.sees(path, &scene.files))
+            .iter()
+            .find_map(|file| files.drawn.get(*file).and_then(|drawn| drawn.lets.get(name)).map(|atoms| (*file, atoms)))
+    }
+
     /// The value of the `let` that `name` means in `path`.
     fn value(&mut self, path: &'scene str, name: &str, depth: usize) -> Option<i64> {
-        let depth = depth.checked_sub(1)?;
-        if let Some(&(known, left)) = self.values.get(&(path, name.to_owned()))
-            && (known.is_some() || depth <= left)
-        {
-            return known;
+        self.worth(path, name, depth).map(|(value, _)| value)
+    }
+
+    /// The same, with the depth that working it out needs.
+    fn worth(&mut self, path: &'scene str, name: &str, depth: usize) -> Option<(i64, usize)> {
+        let below = depth.checked_sub(1)?;
+        match self.values.get(&(path, name.to_owned())) {
+            Some(&Ok((value, needed))) => return (needed <= depth).then_some((value, needed)),
+            Some(&Err(tried)) if depth <= tried => return None,
+            _ => {}
         }
-        let (files, scene) = (self.files, self.scene);
-        let found =
-            self.seen.entry(path).or_insert_with(|| files.sees(path, &scene.files)).iter().find_map(|file| {
-                files.drawn.get(*file).and_then(|drawn| drawn.lets.get(name)).map(|atoms| (*file, atoms))
-            });
-        let value = found.and_then(|(file, atoms)| value_of(atoms, |one| self.value(file, one, depth)));
-        self.values.insert((path, name.to_owned()), (value, depth));
-        value
+        let mut needed = 1;
+        let value = self.declaration(path, name).and_then(|(file, atoms)| {
+            value_of(atoms, |one| {
+                let (value, deeper) = self.worth(file, one, below)?;
+                if deeper >= needed {
+                    needed = deeper + 1;
+                }
+                Some(value)
+            })
+        });
+        self.values.insert((path, name.to_owned()), value.map(|value| (value, needed)).ok_or(depth));
+        value.map(|value| (value, needed))
     }
 }
+
+/// The most `let`s that are replaced by what they hold in one word of an animation.
+const ROOM: usize = 64;
 
 /// Shapes and zones of one block, at one position and of one size.
 struct Layers<'drawn> {
@@ -140,6 +178,7 @@ struct Layers<'drawn> {
 struct Copy<'drawn> {
     spot: Spot,
     component: Option<&'drawn str>,
+    site: Site,
     /// What each of [`VARYING`] says there.
     varying: Vec<String>,
     reads: BTreeSet<&'drawn str>,
@@ -188,7 +227,7 @@ fn copies_of<'drawn>(
     }
     let is_generated = files.by_path.get(path).is_some_and(|file| file.is_generated);
     let mut found = Vec::new();
-    for stack in stacks.into_values() {
+    for ((block, position, _), stack) in stacks {
         let shapes: Vec<&Element> = stack.elements.iter().copied().filter(|element| !element.is_zone).collect();
         let (Some(first), Some(size)) = (shapes.first().copied(), stack.size) else { continue };
         let Some(corners) = shapes.iter().map(|shape| fixed(&shape.corner)).collect::<Option<Vec<_>>>() else {
@@ -220,8 +259,22 @@ fn copies_of<'drawn>(
             })
             .collect();
         let spot = Spot { path: path.to_owned(), line: first.line };
+        let mut written: BTreeMap<String, String> = BTreeMap::new();
+        for (name, value) in stack.elements.iter().flat_map(|element| &element.written) {
+            let said = written.entry(name.clone()).or_default();
+            if said.is_empty() {
+                said.clone_from(value);
+            } else if !said.split(" / ").any(|one| one == value) {
+                *said = format!("{said} / {value}");
+            }
+        }
+        let position = (!position.is_empty()).then(|| position.to_owned());
+        let there = Site { block, position, written };
         let reads = stack.elements.iter().flat_map(|element| element.reads.iter().map(String::as_str)).collect();
-        found.push((shape, Copy { spot, component: first.component.as_deref(), varying, reads, is_generated }));
+        found.push((
+            shape,
+            Copy { spot, component: first.component.as_deref(), site: there, varying, reads, is_generated },
+        ));
     }
     found
 }
@@ -296,7 +349,8 @@ fn repeated(
         found.push(Drawing {
             varies: varies.map(|(_, (name, _))| *name).collect(),
             reads: state_read(scene, counted.iter().flat_map(|copy| copy.reads.iter().copied())),
-            places: counted.into_iter().map(|copy| copy.spot).collect(),
+            places: counted.iter().map(|copy| copy.spot.clone()).collect(),
+            sites: counted.into_iter().map(|copy| copy.site).collect(),
             candidates,
             shape,
         });
@@ -306,16 +360,52 @@ fn repeated(
     (found, is_hidden)
 }
 
-/// What one word of an animation says, the same for two places that do the same.
-fn said<'scene>(lets: &mut Lets<'scene, 'scene>, path: &'scene str, word: &Word) -> String {
-    let value = match word {
-        Word::Written(written) => return written.clone(),
-        Word::Own => None,
-        Word::Local(atoms) => value_of(atoms, |name| lets.value(path, name, DEPTH)),
-        Word::Name(name) if !state_read(lets.scene, std::iter::once(name.as_str())).is_empty() => None,
-        Word::Name(name) => return lets.value(path, name, DEPTH).map_or_else(|| name.clone(), shown),
-    };
-    value.map_or_else(|| "_".to_owned(), shown)
+/// What one word of an animation says, the same for two places that do the same. A `let` is told
+/// by what it holds, `room` names deep at most: beyond, its name stays written.
+fn said<'scene>(
+    lets: &mut Lets<'scene, 'scene>,
+    path: &'scene str,
+    word: &Word,
+    depth: usize,
+    room: &mut usize,
+) -> String {
+    match word {
+        Word::Written(written) => written.clone(),
+        Word::Own => "_".to_owned(),
+        Word::Local(atoms, text) => match value_of(atoms, |name| lets.value(path, name, DEPTH)) {
+            Some(value) => shown(value),
+            None => held(lets, path, text, depth, room),
+        },
+        Word::Name(name) if !state_read(lets.scene, std::iter::once(name.as_str())).is_empty() => "_".to_owned(),
+        Word::Name(name) => {
+            if let Some(value) = lets.value(path, name, DEPTH) {
+                return shown(value);
+            }
+            let files = lets.files;
+            let text = lets
+                .declaration(path, name)
+                .and_then(|(file, _)| Some((file, files.drawn.get(file)?.texts.get(name)?)));
+            match (text, depth.checked_sub(1), room.checked_sub(1)) {
+                (Some((file, text)), Some(below), Some(left)) => {
+                    *room = left;
+                    held(lets, file, text, below, room)
+                }
+                _ => name.clone(),
+            }
+        }
+    }
+}
+
+/// The words a `let` holds, in parentheses when there are several.
+fn held<'scene>(
+    lets: &mut Lets<'scene, 'scene>,
+    path: &'scene str,
+    text: &[Word],
+    depth: usize,
+    room: &mut usize,
+) -> String {
+    let each: Vec<String> = text.iter().map(|word| said(lets, path, word, depth, room)).collect();
+    if let [one] = each.as_slice() { one.clone() } else { format!("( {} )", each.join(" ")) }
 }
 
 /// The animations written three times or more in the files of a scene.
@@ -327,7 +417,8 @@ fn animations<'scene>(lets: &mut Lets<'scene, 'scene>) -> Vec<Animation> {
             continue;
         }
         for motion in files.drawn.get(path.as_str()).into_iter().flat_map(|drawn| &drawn.motions) {
-            let words: Vec<String> = motion.words.iter().map(|word| said(lets, path, word)).collect();
+            let words: Vec<String> =
+                motion.words.iter().map(|word| said(lets, path, word, DEPTH, &mut { ROOM })).collect();
             let key = format!("{} ~{}", words.join(" "), motion.spring);
             let one = found.entry(key).or_insert_with(|| (&motion.spring, Vec::new(), BTreeSet::new()));
             one.1.push(Spot { path: path.clone(), line: motion.line });
@@ -416,10 +507,11 @@ pub(in crate::model) fn drawings(files: &Files<'_>, map: &Construction) -> Drawi
     for (group, scene) in groups.iter().zip(&judged) {
         for drawing in &scene.drawings {
             shapes.insert((*group, drawing.shape.as_str()));
+            let mut here: BTreeMap<&Spot, usize> = BTreeMap::new();
             for spot in &drawing.places {
-                let here = drawing.places.iter().filter(|other| *other == spot).count();
-                places.insert((drawing.shape.as_str(), spot), here);
+                *here.entry(spot).or_default() += 1;
             }
+            places.extend(here.into_iter().map(|(spot, count)| ((drawing.shape.as_str(), spot), count)));
         }
     }
     let apart: BTreeSet<&str> = shapes

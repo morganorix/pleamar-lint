@@ -4,18 +4,18 @@
 pleamar-lint --structure [ROOT] [--format json]
 ```
 
-It tells whether the common values of a project (colours, durations, text sizes) have names, gives the first step
-to take when they do not, tells which drawings and animations are written several times, then shows which pieces the
-project has, who calls them and which are generic. It is not a
+It tells whether the common values of a project (colours, durations, text sizes) have names, tells which drawings and
+animations are written several times, gives one step to take (the values first, then the components), then shows which
+pieces the project has, who calls them and which are generic. It is not a
 check: it adds no rule and writes nothing in the project. Exit code 0 whatever the answers, 2 for a wrong command
 line or a file that cannot be read.
 
 It needs no `config.toml`. When there is one, `[project] ignore` is respected. `--structure` goes with no other
 action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
 
-The output is, in this order: the summary, the answers about the values, the first step or `nothing to propose`, the
-drawings and animations written several times, one line saying that assembled pieces and pages will be judged later,
-then the map.
+The output is, in this order: the summary, the answers about the values, the step to take or `nothing to propose`,
+the drawings and animations written several times, one line saying that assembled pieces and pages will be judged
+later, then the map.
 
 ## Tests, examples and prototypes
 
@@ -138,8 +138,8 @@ nor a project that follows it is certified or conform.
 
 ## Drawings and animations
 
-A second judgement: what is drawn or animated several times, and whether **generic components** exist for it. It
-proposes no step yet. The thresholds below are fixed; none depends on a project.
+A second judgement: what is drawn or animated several times, and whether **generic components** exist for it. Its
+step is [the second one](#the-second-step-components). The thresholds below are fixed; none depends on a project.
 
 - **Shape.** A drawn element with a `size:` or a `radius:`: `arc`, `box`, `ellipse`, `figure`, `image`, `path`,
   `shader`, and a `row` or a `column` that has both a `size:` and a `fill:`
@@ -167,8 +167,10 @@ proposes no step yet. The thresholds below are fixed; none depends on a project.
   is copied: their places count with the others, and all of them are told as candidates.
 - **Copied animation.** The same `prop`, `follow` and reset (`on … { name: value ~0ms }`) with the same spring, at
   three places or more. Only what belongs to the place is left out: the property itself, the parameters and the other
-  names the component declares, and the state and properties of the scene. A `let` with a fixed value is its value;
-  a name that nothing declares (`low`, `high`, `linear`) stays as written. It is listed and does not change the answer.
+  names the component declares as parameters or properties, and the state and properties of the scene. A `let` is
+  never left out: it is its value when that is fixed, and otherwise what it holds (a colour, a duration, a
+  percentage, a call, another name), a `let` computed from a state not being a state; beyond the depth limits its name
+  stays written. The answer does not depend on the order in which names are looked up. A name that nothing declares (`low`, `high`, `linear`) stays as written. It is listed and does not change the answer.
 - **Answer**, for each scene and for the project (its main scenes, the gravest first):
 
   | Answer | When |
@@ -184,16 +186,45 @@ proposes no step yet. The thresholds below are fixed; none depends on a project.
 
 A generated file is never counted in an animation, and its shapes are no copies. A scene tells at most five drawings
 and five animations, the most copied first, then `and N more`; each place is `file:line` of its first shape, one line
-for each file, and `line×2` when two places are on one line. The summary line is `generic components: <answer> (<n> repeated drawings in <m> places, <g> generic
-components)`. When there is a first step for the values, one line says that the step for components comes after it,
-because the lines will have moved.
+for each file, and `line×2` when two places are on one line. The summary line is
+`generic components: <answer> (<n> repeated drawings in <m> places, <g> generic components)`. When there is a first
+step for the values, one line says that the step for components comes after it, because the lines will have moved.
+
+## The second step: components
+
+Given when the values need no step (`present` or `not needed`, nothing to delete) and the drawings are `absent` or
+`bypassed`. One step at a time. Scenes set aside are never in it; when every scene of the project is set aside, or
+when the command targets such a scene, it is judged as the others, as for the values.
+
+- **Entries.** For each main scene, at most five drawings, the most copied first, then `and N more`. Drawings that
+  are always at the same positions of the same blocks (the layers of one plate) are one entry, in the order they are
+  written. A drawing told under an earlier scene is not told again. For each: measures, places, what is fixed (goes
+  into the component), what differs (parameters, with the value of each place when there are few and short), and the
+  states read (passed by the caller). A measure written under several names is told with each, joined by ` / `.
+- **Destination.**
+
+  | When | Destination |
+  |---|---|
+  | a generic or shared component carries the drawing | call it, or add it a parameter with a default that keeps its callers identical |
+  | several carry it | a question, the default being the most called |
+  | none, and there are generic components | a new component in the library of the folder with the most of them that the scene reaches |
+  | no generic component, all places in one file | a new component in that file |
+  | no generic component, several files | a new library, in an existing folder; `components/` only when two libraries are needed |
+
+- **With it:** the imports to add, the gestures in order, the rules of the language that the step needs (checked
+  with `pleamar --check`, [language reference](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)),
+  the questions of meaning with their default, the checks (text, images, this map, the checks of the project) and
+  when the step is done. The linter cannot know what was left on purpose: a later run tells it again.
 
 ## JSON
 
 `--structure --format json` writes one object on one line: `format_version` (1; raised when a field is removed,
 renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and common values with their places),
 `scenes`, `duplicates` and `overrides` (`name`, `path`, `line`, `spring`, `value`, `common_path`, `common_line`,
-`common_value`), `unnameable`, `instruction` (`null` when there is nothing to propose; its values carry `provisional`,
+`common_value`), `unnameable`, `component_instruction` (`null` unless the second step is given: `scenes`, each with
+`name`, `path`, `pieces` of `shape`, `places`, `fixed`, `parameters`, `state`, `destination` (`kind`: `call`,
+`generic folder`, `same file` or `library`) and `importers`, and `more`; then `check`, `filmed`, `known_names`,
+`unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
 files set aside that write cited values, each with its count of places), `units`, `doubts`, `components` (`answer`,
 `repeated`, `places`, `generic`, `apart` and `scenes`, each with `name`, `path`, `aside`, `answer`, `drawings` with

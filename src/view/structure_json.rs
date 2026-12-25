@@ -3,7 +3,7 @@
 
 use crate::core::quote::quoted;
 use crate::model::drawings::{Drawings, Spot};
-use crate::model::instruction::{Entry, Instruction, Target};
+use crate::model::instruction::{Advice, ComponentStep, Entry, Home, Instruction, Piece, Target};
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::structure::{said, structure_lines};
@@ -127,19 +127,100 @@ fn instruction(step: Option<&Instruction>) -> String {
                 strings(&step.scenes),
                 list(step.duplicates.iter().map(local)),
                 strings(&step.known_names),
-                list(
-                    step.unchecked.iter().map(|(file, scenes)| {
-                        format!("{{\"file\":{},\"scenes\":{}}}", quoted(file), strings(scenes))
-                    })
-                ),
-                list(
-                    step.left_aside
-                        .iter()
-                        .map(|(file, places)| format!("{{\"file\":{},\"places\":{places}}}", quoted(file)))
-                ),
+                unchecked(&step.unchecked),
+                left_aside(&step.left_aside),
             )
         },
     )
+}
+
+fn home(home: &Home) -> String {
+    let (kind, path, name, is_new) = match home {
+        Home::Call(called) => {
+            let first = called.first().map(|one| &one.component);
+            ("call", first.map_or("", |one| one.path.as_str()), first.map(|one| one.name.as_str()), false)
+        }
+        Home::Folder(path) => ("generic folder", path.as_str(), None, false),
+        Home::SameFile(path) => ("same file", path.as_str(), None, false),
+        Home::Library { path, is_new } => ("library", path.as_str(), None, *is_new),
+    };
+    let candidates = match home {
+        Home::Call(called) => list(called.iter().map(|one| {
+            format!(
+                "{{\"name\":{},\"path\":{},\"line\":{},\"generic\":{},\"reads\":{},\"callers\":{}}}",
+                quoted(&one.component.name),
+                quoted(&one.component.path),
+                one.component.line,
+                one.is_generic,
+                strings(&one.uses),
+                one.callers,
+            )
+        })),
+        _ => list([]),
+    };
+    format!(
+        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates}}}",
+        quoted(kind),
+        quoted(path),
+        optional(name),
+    )
+}
+
+fn piece(piece: &Piece) -> String {
+    let fixed = piece
+        .fixed
+        .iter()
+        .map(|(name, value)| format!("{{\"property\":{},\"value\":{}}}", quoted(name), quoted(value)));
+    let parameters = piece
+        .parameters
+        .iter()
+        .map(|one| format!("{{\"property\":{},\"values\":{}}}", quoted(&one.property), strings(&one.values)));
+    let importers =
+        piece.importers.iter().map(|(file, path)| format!("{{\"file\":{},\"import\":{}}}", quoted(file), quoted(path)));
+    format!(
+        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"importers\":{}}}",
+        quoted(&piece.shape),
+        list(piece.places.iter().map(|layers| spots(layers))),
+        list(fixed),
+        list(parameters),
+        strings(&piece.reads),
+        home(&piece.home),
+        list(importers),
+    )
+}
+
+fn component_instruction(step: Option<&ComponentStep>) -> String {
+    step.map_or_else(
+        || "null".to_owned(),
+        |step| {
+            let scenes = step.scenes.iter().map(|scene| {
+                format!(
+                    "{{\"name\":{},\"path\":{},\"pieces\":{},\"more\":{}}}",
+                    quoted(&scene.name),
+                    quoted(&scene.path),
+                    list(scene.pieces.iter().map(piece)),
+                    scene.more,
+                )
+            });
+            format!(
+                "{{\"scenes\":{},\"check\":{},\"filmed\":{},\"known_names\":{},\"unchecked\":{},\"left_aside\":{}}}",
+                list(scenes),
+                strings(&step.check),
+                strings(&step.filmed),
+                strings(&step.known_names),
+                unchecked(&step.unchecked),
+                left_aside(&step.left_aside),
+            )
+        },
+    )
+}
+
+fn unchecked(files: &[(String, Vec<String>)]) -> String {
+    list(files.iter().map(|(file, scenes)| format!("{{\"file\":{},\"scenes\":{}}}", quoted(file), strings(scenes))))
+}
+
+fn left_aside(files: &[(String, usize)]) -> String {
+    list(files.iter().map(|(file, places)| format!("{{\"file\":{},\"places\":{places}}}", quoted(file))))
 }
 
 fn units(map: &Construction) -> String {
@@ -227,19 +308,16 @@ fn components(drawings: &Drawings) -> String {
 
 /// The object, on one line.
 #[must_use]
-pub fn structure_json(
-    map: &Construction,
-    judgement: &Judgement,
-    step: Option<&Instruction>,
-    drawings: &Drawings,
-) -> String {
+pub fn structure_json(map: &Construction, advice: &Advice) -> String {
+    let Advice { judgement, step, components: second, drawings } = advice;
+    let step = step.as_ref();
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
-    let lines = structure_lines(map, judgement, step, drawings);
+    let lines = structure_lines(map, advice);
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         list(judgement.sorts.iter().map(sort)),
@@ -252,5 +330,6 @@ pub fn structure_json(
         doubts(map),
         strings(&trimmed),
         components(drawings),
+        component_instruction(second.as_ref()),
     )
 }

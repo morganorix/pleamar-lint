@@ -478,7 +478,7 @@ fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
 }
 
 /// The most serious of the answers.
-pub(in crate::model) fn gravest(answers: impl Iterator<Item = Answer>) -> Answer {
+fn gravest(answers: impl Iterator<Item = Answer>) -> Answer {
     answers.fold(Answer::default(), |worst, next| if next > worst { next } else { worst })
 }
 

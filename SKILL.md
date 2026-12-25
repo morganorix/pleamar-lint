@@ -23,9 +23,9 @@ Unchanged project: under a second. A changed `.plm` takes a few more when `luau-
 
 ## Map
 
-`--structure [ROOT]` answers whether the common values of a project have names, gives the first step to take, tells
-the drawings and animations written several times (no step for them yet), then shows its pieces and who calls them; it
-checks and writes nothing. `--format json` for a program. Details: `docs/structure.md`.
+`--structure [ROOT]` answers whether the common values of a project have names, tells the drawings and animations
+written several times, gives one step to take (names for the values first, then a component for each copied drawing),
+then shows its pieces and who calls them; it checks and writes nothing. `--format json` for a program. Details: `docs/structure.md`.
 
 To follow the step it gives:
 
@@ -33,6 +33,7 @@ To follow the step it gives:
 - do the gestures in the order given, one step only, then run its checks;
 - where it asks a question, take the default unless you know better, and say which you chose;
 - a proposed name is provisional: read the cited places and name the value after the role they share;
+- for a copied drawing you leave (another role, pieces of an icon), note why, and do not redo it on a later run;
 - delete only the duplicates it lists; a local override is meant, keep it;
 - never edit a file marked as generated; if the step cannot be followed as written, say so instead of adapting it
   silently.

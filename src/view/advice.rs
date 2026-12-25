@@ -1,22 +1,17 @@
 //! The lines of `--structure` about the values: the answers, then the first step to take, written
 //! so that a person or a program without any other context can follow it.
 
-use crate::model::drawings::Drawings;
-use crate::model::instruction::{Entry, Instruction, Target};
+use crate::model::instruction::{Advice, Entry, Instruction, Target};
 use crate::model::values::{Answer, Judgement, Local, Place, SceneReport, Sort, SortReport};
+use crate::view::common::{
+    ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, counted_line, image_lines, unchecked_files,
+};
+use crate::view::components::component_lines;
 use crate::view::drawings::drawing_lines;
 use std::collections::BTreeMap;
 
-/// The words for a test, an example or a prototype.
-pub const ASIDE: &str = "test, example or prototype";
-
 /// The last line about the values.
 const LATER: &str = "assembled pieces and pages will be judged later";
-
-/// `1 name`, `2 names`.
-fn counted(count: usize, word: &str) -> String {
-    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
-}
 
 /// What the words of the answers say, told where they are first used.
 pub const ANSWER_WORDS: &str = "  (absent: repeated and nothing names it; bypassed: names exist and code repeats values all the same; present: named, nothing repeated; not needed: nothing repeated or named; to check: a missing or generated file may change it)";
@@ -105,11 +100,6 @@ fn places(entry: &Entry) -> Vec<String> {
             format!("    {path}:{}", each.join(","))
         })
         .collect()
-}
-
-/// A line, and how many places it holds when there are several.
-pub(super) fn counted_line(line: usize, count: usize) -> String {
-    if count > 1 { format!("{line}×{count}") } else { line.to_string() }
 }
 
 /// One line of a file: how many times, and how the value is written there when it differs.
@@ -274,35 +264,6 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
     }
 }
 
-/// The files of the step that a scene to check reads, one line for those scenes.
-fn unchecked_files(step: &Instruction) -> Vec<String> {
-    let mut found: BTreeMap<&[String], Vec<&str>> = BTreeMap::new();
-    for (file, scenes) in &step.unchecked {
-        found.entry(scenes).or_default().push(file);
-    }
-    let lines = found.into_iter().map(|(scenes, files)| {
-        format!(
-            "- also read by {}, which is to check: {} (verify that scene once what it lacks is there)",
-            scenes.join(" and "),
-            files.join(", ")
-        )
-    });
-    lines.collect()
-}
-
-/// How to take the images that prove nothing changed.
-fn image_lines(step: &Instruction, lines: &mut Vec<String>) {
-    lines.push("- images, before any change and after, the same frames both times:".to_owned());
-    lines
-        .extend(step.filmed.iter().map(|scene| format!("    pleamar --scene {scene} --film <new folder> --seconds 2")));
-    lines.push(
-        "  a film is not a sandbox: the logic of the scene really runs (it may launch programs or write files)"
-            .to_owned(),
-    );
-    lines.push("  a scene at rest shows neither its pages nor its menus: open those whose values change (`--mouse \"emit:name@300 click@900\"`), or note what was not seen".to_owned());
-    lines.push("  an image that shows the time or live data may differ without a fault: then film both versions at the same time".to_owned());
-}
-
 /// The lines of the first step.
 #[must_use]
 pub fn step_lines(step: &Instruction) -> Vec<String> {
@@ -314,13 +275,13 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     };
     let mut lines = vec![
         title,
-        "before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator".to_owned(),
+        BEFORE.to_owned(),
         if step.entries.is_empty() {
             "goal: no local `let` or `spring` repeats a common name that it already sees".to_owned()
         } else {
             "goal: each repeated value has one name in one place, so that it changes in one place".to_owned()
         },
-        "reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified".to_owned(),
+        REFERENCE.to_owned(),
     ];
     if !step.entries.is_empty() {
         lines.push("files".to_owned());
@@ -339,7 +300,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
             counted(*places, "place")
         ));
     }
-    lines.extend(unchecked_files(step));
+    lines.extend(unchecked_files(&step.unchecked));
     if step.more > 0 {
         lines.push(format!("and {} more: run `pleamar-lint --structure` again after this step", step.more));
     }
@@ -351,9 +312,9 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
         lines.push("- text first: put each value back where its name now stands in the changed files: you get the original text again, apart from the `let` lines the steps add or delete, the added `import` lines, the spelling (`#fff` or `#ffffff`) and the files the step creates, which had no original. This is the surest check; the images complete it".to_owned());
     }
     lines.extend(step.scenes.iter().map(|scene| format!("- pleamar --check {scene}")));
-    image_lines(step, &mut lines);
+    image_lines(&step.filmed, &mut lines);
     lines.push("- pleamar-lint --structure".to_owned());
-    lines.push("- the checks that the project documents (this linter does not know them)".to_owned());
+    lines.push(PROJECT_CHECKS.to_owned());
     let cited = if step.entries.is_empty() { "duplicates above" } else { "values cited above" };
     lines.push(format!("this step is done when the checks pass and the {cited} are no longer told"));
     if !step.entries.is_empty() {
@@ -364,11 +325,14 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
 
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
-pub fn advice_lines(judgement: &Judgement, step: Option<&Instruction>, drawings: &Drawings) -> Vec<String> {
+pub fn advice_lines(advice: &Advice) -> Vec<String> {
+    let Advice { judgement, step, components, drawings } = advice;
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
     if let Some(step) = step {
         lines.extend(step_lines(step));
+    } else if let Some(components) = components {
+        lines.extend(component_lines(components));
     } else {
         lines.push("nothing to propose".to_owned());
         if judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {

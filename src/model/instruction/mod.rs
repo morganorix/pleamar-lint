@@ -1,14 +1,18 @@
 //! What to do for the common values: which files to create or complete, which values to name, and
 //! where. Data only: the words are written by the view. Only the first step is told.
 
+mod components;
 mod destination;
+mod project;
 
 use crate::model::drawings::{Drawings, drawings};
 use crate::model::rule::Source;
 use crate::model::structure::Construction;
 use crate::model::values::{Answer, Files, Judgement, Local, Sort, Value, judgement};
-use destination::Placement;
-use std::collections::{BTreeMap, BTreeSet};
+use project::Placement;
+
+pub use components::{Called, ComponentStep, Home, Parameter, Piece, SceneStep};
+use std::collections::BTreeSet;
 
 /// How many values an instruction cites.
 pub const CITED: usize = 10;
@@ -76,6 +80,12 @@ pub struct Instruction {
 }
 
 impl Placement<'_> {
+    /// The scenes that some sort of values could not judge.
+    fn to_check(&self) -> Vec<&str> {
+        let scenes = self.judgement.scenes.iter().filter(|scene| scene.is_to_check());
+        scenes.map(|scene| scene.path.as_str()).collect()
+    }
+
     /// The names the project gives, those of libraries first.
     fn known_names(&self) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
@@ -88,19 +98,6 @@ impl Placement<'_> {
             }
         }
         found
-    }
-
-    /// The files of `touched` that a scene to check reaches too.
-    fn unchecked(&self, touched: &BTreeSet<&str>) -> Vec<(String, Vec<String>)> {
-        let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for scene in self.judgement.scenes.iter().filter(|scene| scene.is_to_check()) {
-            let map = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene.path.as_str()));
-            let files = map.into_iter().flat_map(|map| &map.files);
-            for file in files.filter(|file| touched.contains(file.as_str())) {
-                found.entry(file).or_default().push(scene.path.clone());
-            }
-        }
-        found.into_iter().map(|(file, scenes)| (file.to_owned(), scenes)).collect()
     }
 
     /// The files that only scenes set aside reach and that write a value of `entries`.
@@ -177,7 +174,7 @@ impl Placement<'_> {
             has_strict: places().any(|place| self.is_strict(&place.path)),
             has_mounted: places().any(|place| self.map.mounted.contains(&place.path)),
             known_names: self.known_names(),
-            unchecked: self.unchecked(&touched),
+            unchecked: self.unchecked(&touched, &self.to_check()),
             left_aside: self.left_aside(&entries),
             duplicates,
             targets,
@@ -186,13 +183,29 @@ impl Placement<'_> {
     }
 }
 
-/// The judgement of the values of a project and, when something is to be done, the first step.
+/// What `--structure` advises: the values judged, the drawings, and the first step to take.
+#[derive(Debug)]
+pub struct Advice {
+    /// The answers about the values.
+    pub judgement: Judgement,
+    /// The first step, about the values.
+    pub step: Option<Instruction>,
+    /// The second step, about the components, once the values are settled.
+    pub components: Option<ComponentStep>,
+    /// What is drawn or animated several times.
+    pub drawings: Drawings,
+}
+
+/// The judgement of the project and, when something is to be done, the first step: one at a time.
 #[must_use]
-pub fn advice(sources: &[Source<'_>], map: &Construction) -> (Judgement, Option<Instruction>, Drawings) {
+pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
     let project = Placement { files, map, judgement: &judgement };
-    let instruction = project.instruction();
-    (judgement, instruction, drawn)
+    let step = project.instruction();
+    let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
+    let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);
+    let components = (step.is_none() && is_settled && is_wanted).then(|| project.components(&drawn));
+    Advice { judgement, step, components, drawings: drawn }
 }

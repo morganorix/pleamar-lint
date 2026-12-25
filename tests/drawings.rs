@@ -342,3 +342,52 @@ fn a_chain_of_lets_deeper_than_the_limit_hides_no_other_name() {
     let map = run("deep", &body);
     assert!(told(&map).contains("box 5, 9, corner 16: 3 places"), "{map}");
 }
+
+#[test]
+fn a_local_let_is_never_erased_in_an_animation() {
+    let own = |value: &str| format!("    let own = {value}\n");
+    // Colours, durations and calls are not numbers: what the `let` holds is compared.
+    for (same, other) in
+        [("#111111", "#222222"), ("200ms", "300ms"), ("50%", "60%"), ("min(1, 2)", "max(1, 2)"), ("low", "high")]
+    {
+        let body = follows("A", &own(same), "there, own")
+            + &follows("B", &own(same), "there, own")
+            + &follows("C", &own(other), "there, own");
+        let map = run("motion-let-kept", &body);
+        assert!(!told(&map).contains("animation"), "{same} {other}: {map}");
+        let body = follows("A", &own(same), "there, own")
+            + &follows("B", &own(same), "there, own")
+            + &follows("C", &own(same), "there, own");
+        let map = run("motion-let-same", &body);
+        assert!(told(&map).contains("animation ~quick: 3 places"), "{same}: {map}");
+    }
+}
+
+#[test]
+fn a_let_of_the_file_that_reads_a_state_is_not_a_state() {
+    let body = "  fact open = 0\n  fact shut = 0\n  let one = min(open, 1)\n  let two = min(shut, 1)\n  let same = min(open, 1)\n".to_owned()
+        + &follows("A", "", "there, one")
+        + &follows("B", "", "there, same")
+        + &follows("C", "", "there, two");
+    let map = run("motion-derived", &body);
+    assert!(told(&map).contains("animation ~quick: 3 places"), "{map}");
+    let body = "  let one = #111111\n  let two = #222222\n".to_owned()
+        + &follows("A", "", "there, one")
+        + &follows("B", "", "there, one")
+        + &follows("C", "", "there, two");
+    let map = run("motion-file-colour", &body);
+    assert!(!told(&map).contains("animation"), "{map}");
+}
+
+#[test]
+fn what_a_let_is_worth_does_not_depend_on_what_was_asked_before() {
+    let chain =
+        (0..13).fold(String::new(), |body, at| format!("{body}  let a{at} = a{}\n", at + 1)) + "  let a13 = 5\n";
+    let deep = |first: &str, second: &str| {
+        let map = run("order", &(chain.clone() + &cards(3, first) + &cards(3, second)));
+        told(&map).contains("box 5, 9")
+    };
+    assert_eq!(deep("a0, 9", "a7, 8"), deep("a7, 8", "a0, 9"));
+    let map = run("order-both", &(chain + &cards(3, "a7, 8") + &cards(3, "a0, 9")));
+    assert!(!told(&map).contains("box 5, 9"), "{map}");
+}

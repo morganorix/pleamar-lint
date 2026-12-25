@@ -1,12 +1,10 @@
 //! `--structure`: reads the scene files of a project and asks the model for its map.
 
 use crate::core::path::extension;
-use crate::model::drawings::Drawings;
 use crate::model::error::Error;
-use crate::model::instruction::{Instruction, advice};
+use crate::model::instruction::{Advice, advice};
 use crate::model::rule::Source;
 use crate::model::structure::{Construction, construction};
-use crate::model::values::Judgement;
 use crate::service::configuration::ignored_by;
 use crate::service::files::{listed_files, read_text};
 use std::collections::BTreeSet;
@@ -20,12 +18,8 @@ const MANIFEST: &str = "pleamar-lib";
 pub struct Report {
     /// How the project is built.
     pub map: Construction,
-    /// The answers about its values.
-    pub judgement: Judgement,
-    /// The first step to take, when there is one.
-    pub step: Option<Instruction>,
-    /// What is drawn or animated several times.
-    pub drawings: Drawings,
+    /// What is advised.
+    pub advice: Advice,
 }
 
 /// The map of the project in `root`; `[project] ignore` of `configuration` is followed when the
@@ -50,6 +44,6 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     }
     let sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source { path, text }).collect();
     let map = construction(&sources, &libraries);
-    let (judgement, step, drawings) = advice(&sources, &map);
-    Ok(Report { map, judgement, step, drawings })
+    let advice = advice(&sources, &map);
+    Ok(Report { map, advice })
 }

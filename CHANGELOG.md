@@ -24,14 +24,19 @@ All notable changes to this project are written here. The format follows
 - `--structure` counts the `width:` and `span:` of an arc and a filled `row` or `column` among the drawings, keeps the
   values that an animation reads, and counts a drawing that several generic components carry.
 - `--structure` tells which drawings and animations are written three times or more, and whether generic components
-  exist for them, for each scene and for the project; `--format json` adds `components`. No step is proposed for them
-  yet.
+  exist for them, for each scene and for the project; `--format json` adds `components`.
+- `--structure` gives a second step once the values need none: make a component of each copied drawing, with its
+  destination, its parameters, the rules of the language, the questions and the checks; `--format json` adds
+  `component_instruction`.
 
 ### Fixed
 
 - In the map, a state declared by another library that the scene imports, and that the component's file does not
   import itself, counts as state used by a component.
 
+- In a copied animation, a `let` is no longer erased: what it holds is compared. The answer no longer depends on
+  which name was looked up first.
+- The `%` of a percentage ending a line no longer joins the next line to it.
 - The line after an event of the logic (`event NAME ->`) is read on its own: it was taken as its continuation.
 
 ## [0.2.0] - 2026-12-24

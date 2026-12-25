@@ -1,37 +1,11 @@
 //! Where each value goes, under which name, and who has to import it.
 
 use super::Entry;
-use crate::model::structure::{Construction, Role, UnitKind, is_aside};
-use crate::model::values::{Files, Judgement, Name, Sort, Value, name_rank, shown};
+use super::project::{Placement, common_folder, default_name, folder_of};
+use crate::model::structure::{Role, UnitKind, is_aside};
+use crate::model::values::{Name, Sort, Value, name_rank, shown};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The name of the file of values when the project has none.
-const THEME: &str = "theme";
-
-/// What is known of the project while the values get a place.
-pub(super) struct Placement<'files> {
-    pub files: Files<'files>,
-    pub map: &'files Construction,
-    pub judgement: &'files Judgement,
-}
-
-/// The folder of `path`, with its last `/`; empty at the root.
-fn folder_of(path: &str) -> &str {
-    path.rfind('/').and_then(|end| path.get(..=end)).unwrap_or_default()
-}
-
-/// What `from` writes to import `to`.
-fn relative(from: &str, to: &str) -> String {
-    let mut here: Vec<&str> = folder_of(from).split_terminator('/').collect();
-    let mut there: Vec<&str> = to.split('/').collect();
-    while !here.is_empty() && there.len() > 1 && here.first() == there.first() {
-        here.remove(0);
-        there.remove(0);
-    }
-    let up = "../".repeat(here.len());
-    format!("{up}{}", there.join("/"))
-}
 
 /// The word a proposed name starts with, by the role of the place.
 fn word_of(sort: Sort, role: &str) -> &'static str {
@@ -57,32 +31,6 @@ fn main_role(value: &Value) -> &str {
 }
 
 impl Placement<'_> {
-    /// The path of the unit numbered `unit`.
-    pub(super) fn path_of(&self, unit: usize) -> Option<&str> {
-        self.map.units.get(unit).map(|unit| unit.path.as_str())
-    }
-
-    /// The scenes that reach `path`, the main ones first.
-    pub(super) fn scenes_reading(&self, path: &str) -> Vec<&str> {
-        let scenes = self.map.scenes.iter().filter(|scene| scene.files.iter().any(|file| file == path));
-        scenes.filter_map(|scene| self.path_of(scene.scene)).collect()
-    }
-
-    /// The scenes whose files hold a place of the value, the main ones first.
-    pub(super) fn readers(&self, value: &Value) -> Vec<&str> {
-        let reads = |files: &[String]| value.places.iter().any(|place| files.contains(&place.path));
-        let scenes = self.map.scenes.iter().filter(|scene| reads(&scene.files));
-        scenes.filter_map(|scene| self.path_of(scene.scene)).collect()
-    }
-
-    pub(super) fn is_strict(&self, path: &str) -> bool {
-        self.files.by_path.get(path).is_some_and(|file| file.is_strict)
-    }
-
-    fn is_library(&self, path: &str) -> bool {
-        self.files.by_path.get(path).is_some_and(|file| file.is_library)
-    }
-
     /// Whether a `let` of one file cannot serve every place of the value.
     fn needs_library(&self, value: &Value) -> bool {
         let is_shared_component = |name: &str, path: &str| {
@@ -112,21 +60,6 @@ impl Placement<'_> {
         scenes.flat_map(|scene| scene.files.iter().map(String::as_str)).collect()
     }
 
-    /// The files of the scene of file `scene`.
-    fn files_of(&self, scene: &str) -> &[String] {
-        let map = self.map.scenes.iter().find(|map| self.path_of(map.scene) == Some(scene));
-        map.map_or(&[], |map| map.files.as_slice())
-    }
-
-    /// Whether `file` sees the names of `target` in every scene that reads it.
-    fn sees(&self, file: &str, target: &str) -> bool {
-        let scenes = self.scenes_reading(file);
-        if scenes.is_empty() {
-            return self.files.sees(file, &[]).contains(&target);
-        }
-        scenes.into_iter().all(|scene| self.files.sees(file, self.files_of(scene)).contains(&target))
-    }
-
     /// The libraries that values of `sort` already have, the best first: one that the scenes
     /// reading `value` see, then the one that names the most such values; among those that may be
     /// edited.
@@ -151,10 +84,7 @@ impl Placement<'_> {
 
     /// Whether some place of `value` that does not see `library` is imported by it.
     fn is_a_circle(&self, library: &str, value: &Value) -> bool {
-        let imported = self.files.reached_by(library);
-        value.places.iter().any(|place| {
-            place.path != library && imported.contains(&place.path.as_str()) && !self.sees(&place.path, library)
-        })
+        self.circle(library, value.places.iter().map(|place| place.path.as_str()))
     }
 
     /// The names that exist for `value` in the scenes that read it, the best ranked first.
@@ -198,20 +128,14 @@ impl Placement<'_> {
             .collect();
         libraries.sort();
         let beside = libraries.first().map(|&(_, path)| folder_of(path));
-        let names = paths().filter_map(|path| path.rsplit('/').next());
-        let capitals = names.clone().filter(|name| name.starts_with(char::is_uppercase)).count();
-        let name = if capitals * 2 > names.count() { "Theme" } else { THEME };
+        let name = self.cased(default_name::THEME);
         let inside = paths().map(folder_of).find(|folder| {
             let last = folder.trim_end_matches('/').rsplit('/').next();
-            last.is_some_and(|last| last.eq_ignore_ascii_case(THEME))
+            last.is_some_and(|last| last.eq_ignore_ascii_case(default_name::THEME))
         });
         // Else beside the scenes: the folder that all of them are in.
         let scenes = self.judgement.scenes.iter().filter(|scene| !scene.aside);
-        let common = scenes.map(|scene| folder_of(&scene.path)).reduce(|first, second| {
-            let same = first.split_inclusive('/').zip(second.split_inclusive('/'));
-            let length = same.take_while(|(one, other)| one == other).map(|(one, _)| one.len()).sum();
-            first.get(..length).unwrap_or_default()
-        });
+        let common = common_folder(scenes.map(|scene| scene.path.as_str()));
         format!("{}{name}.plm", beside.or(inside).or(common).unwrap_or_default())
     }
 
@@ -321,10 +245,6 @@ impl Placement<'_> {
         }
     }
 
-    fn is_new(&self, path: &str) -> bool {
-        !self.files.by_path.contains_key(path)
-    }
-
     /// The files that have to import `target`, a library, and the path each one writes.
     pub(super) fn importers(&self, target: &str, entries: &[Entry]) -> Vec<(String, String)> {
         let mut files: BTreeSet<&str> = BTreeSet::new();
@@ -339,9 +259,6 @@ impl Placement<'_> {
             let origin = entry.moved_from.as_deref().and_then(|origin| origin.rsplit_once(':'));
             files.extend(origin.map(|(path, _)| path));
         }
-        files.remove(target);
-        // A file that already sees it has nothing to add.
-        files.retain(|file| !self.sees(file, target));
-        files.into_iter().map(|file| (file.to_owned(), relative(file, target))).collect()
+        self.importing(target, files)
     }
 }

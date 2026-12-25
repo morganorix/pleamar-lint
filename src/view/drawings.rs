@@ -1,7 +1,7 @@
 //! The lines of `--structure` about the drawings and animations written several times.
 
 use crate::model::drawings::{Drawings, SceneDrawings, Spot};
-use crate::view::advice::{ASIDE, counted_line};
+use crate::view::common::{ASIDE, counted_line};
 use std::collections::BTreeMap;
 
 /// How many drawings, and how many animations, a scene tells.

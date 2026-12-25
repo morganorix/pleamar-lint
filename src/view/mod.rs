@@ -2,6 +2,8 @@
 //! annotations when asked.
 
 pub mod advice;
+pub mod common;
+pub mod components;
 pub mod drawings;
 pub mod github;
 pub mod help;

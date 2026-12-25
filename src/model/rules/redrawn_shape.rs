@@ -84,11 +84,15 @@ fn gather(scene: &ShapeScene<'_>) -> BTreeMap<(Spot, String), Place> {
 /// The finding of a place.
 fn judged(line: usize, place: &Place) -> LineFinding {
     let names = named(place.originals.keys());
-    if place.originals.len() > 1 {
+    let is_any_corner_unknown = place.originals.values().any(|known| !known.has_corner);
+    if place.originals.len() > 1 && is_any_corner_unknown {
+        let message = format!("same size as {names}, where a corner is unknown: which one should this call?");
+        LineFinding::doubt(line, message)
+    } else if place.originals.len() > 1 {
         LineFinding::doubt(line, format!("same shape as {names}: which one should this call?"))
     } else if place.is_in_one {
         LineFinding::doubt(line, format!("same size as {names}, in a component of that size too: should it call it?"))
-    } else if place.originals.values().any(|known| !known.has_corner) {
+    } else if is_any_corner_unknown {
         LineFinding::doubt(line, format!("same size as {names}, whose corner is unknown: should this call it?"))
     } else if place.originals.values().any(|known| !known.is_sure) {
         LineFinding::doubt(line, format!("same shape as {names} with its default values: should this call it?"))

@@ -161,6 +161,16 @@ fn shapes_beside(library: &str, calls: &str, shapes: &str) -> Vec<Finding> {
 const BOX: &str = "box { from: 5, 5; size: W, 20; corner: 4 }";
 
 #[test]
+fn several_originals_with_an_unknown_corner_are_not_called_the_same_shape() {
+    let library = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }
+component B() { size: W, 20\n children }";
+    let findings = shapes_beside(library, "A()\nB()", BOX);
+    let message = &findings.iter().find(|one| one.path == "s.plm").unwrap().message;
+    assert!(message.starts_with("same size as ") && message.contains("corner is unknown"), "{findings:?}");
+    assert!(message.contains("`A`") && message.contains("`B`"), "{findings:?}");
+}
+
+#[test]
 fn face_takes_the_corner_of_a_shape_of_its_own_size_and_computes_the_measures() {
     let library = "component A() { let D = W
     size: D, 20

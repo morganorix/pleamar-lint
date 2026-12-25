@@ -393,8 +393,9 @@ scenes add (`again`), because the component takes a parameter for them too. `lay
 ## Layers
 
 After the map, a short `layers` block gives, for each common folder, the order deduced from the calls, from the bottom
-up (stages without an order between them share a rank), then the pairs whose direction is shared and the circles (all of those that share their weakest step). The
-rules of the deduction are those of [`layer-call`](rules.md#layer-call):
+up (stages without an order between them share a rank), then the pairs whose direction is shared and the circles
+(among those that share their weakest step, the shortest through each stage that is on one). The rules of the
+deduction are those of [`layer-call`](rules.md#layer-call):
 
 ```
 layers, from the bottom up

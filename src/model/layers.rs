@@ -165,34 +165,62 @@ fn pairs(directions: &Directions) -> Vec<Pair> {
 /// The calls of the clear pairs, from each stage to those below it.
 type Below<'pairs> = BTreeMap<&'pairs str, BTreeSet<&'pairs str>>;
 
-/// The ways from `start` to `end`, both included, the shortest first. No way has a shortcut: a
-/// stage does not call one that comes two steps or more after it, or the shorter way says the circle.
-/// Their number grows fast with that of the stages, of which a folder has few.
-fn ways<'pairs>(below: &Below<'pairs>, start: &'pairs str, end: &str) -> Vec<Vec<&'pairs str>> {
-    let mut ways = vec![vec![start]];
-    let mut found = Vec::new();
+/// A shortest way from `start` to `end`, both included, that calls no stage of `blocked` after
+/// `start`; at equal lengths, the first by name. Being shortest, it has no shortcut.
+fn shortest<'pairs>(
+    below: &Below<'pairs>,
+    start: &'pairs str,
+    end: &str,
+    blocked: &BTreeSet<&str>,
+) -> Option<Vec<&'pairs str>> {
+    let mut callers: BTreeMap<&'pairs str, &'pairs str> = BTreeMap::new();
+    let mut reached = vec![start];
     let mut next = 0;
-    while let Some(way) = ways.get(next).cloned() {
+    while let Some(&one) = reached.get(next) {
         next += 1;
-        let Some((&last, before)) = way.split_last() else { continue };
-        if last == end {
-            found.push(way);
-            continue;
+        if one == end {
+            let mut way: Vec<&'pairs str> =
+                std::iter::successors(Some(one), |&stage| callers.get(stage).copied()).collect();
+            way.reverse();
+            return Some(way);
         }
-        let is_shortcut = |one: &str| before.iter().any(|early| below.get(early).is_some_and(|set| set.contains(one)));
-        for &one in below.get(last).into_iter().flatten() {
-            if !way.contains(&one) && !is_shortcut(one) {
-                let mut longer = way.clone();
-                longer.push(one);
-                ways.push(longer);
+        for &called in below.get(one).into_iter().flatten() {
+            if called != start && !blocked.contains(called) && !callers.contains_key(called) {
+                callers.insert(called, one);
+                reached.push(called);
             }
         }
     }
-    found
+    None
 }
 
-/// The circles of the clear pairs. Those of one link are all told on it, the weakest one first, and
-/// it is then left out of `below`: what remains has no circle.
+/// The ways from `start` to `end`, both included: for each stage, a shortest way to it, then from it
+/// a shortest way to `end` that neither comes back nor makes a shortcut (a stage does not call one
+/// that comes two steps or more after it, or the shorter way says the circle). The shortest first,
+/// each one once, at a cost that stays polynomial. Only one way to a stage is tried: finding every
+/// stage that some way without shortcut goes through is NP-hard.
+fn ways<'pairs>(below: &Below<'pairs>, start: &'pairs str, end: &'pairs str) -> Vec<Vec<&'pairs str>> {
+    if shortest(below, start, end, &BTreeSet::new()).is_none() {
+        return Vec::new();
+    }
+    let stages: BTreeSet<&'pairs str> =
+        below.iter().flat_map(|(&upper, lower)| std::iter::once(upper).chain(lower.iter().copied())).collect();
+    let mut found: BTreeSet<(usize, Vec<&'pairs str>)> = BTreeSet::new();
+    for stage in stages {
+        let not_end = BTreeSet::from_iter((stage != end).then_some(end));
+        let Some(mut way) = shortest(below, start, stage, &not_end) else { continue };
+        let Some((_, before)) = way.split_last() else { continue };
+        let called = before.iter().filter_map(|&early| below.get(early)).flatten();
+        let blocked: BTreeSet<&str> = before.iter().chain(called).copied().collect();
+        let Some(rest) = shortest(below, stage, end, &blocked) else { continue };
+        way.extend(rest.into_iter().skip(1));
+        found.insert((way.len(), way));
+    }
+    found.into_iter().map(|(_, way)| way).collect()
+}
+
+/// The circles of the clear pairs. Those that `ways` finds through one link are told on it, the
+/// weakest link first, and it is then left out of `below`: what remains has no circle.
 fn loops<'pairs>(pairs: &'pairs [Pair], below: &mut Below<'pairs>) -> Vec<Loop> {
     let mut clear: Vec<&Pair> = pairs.iter().filter(|pair| pair.is_clear()).collect();
     for pair in &clear {

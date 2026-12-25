@@ -143,7 +143,7 @@ fn loop_of_three_stages_is_told_once_on_its_weakest_link() {
 
 #[test]
 fn two_loops_that_share_their_weakest_link_are_both_told() {
-    let pieces: [Piece<'_>; 9] = [
+    let pieces: [Piece<'_>; 10] = [
         ("v/a/a.plm", "A", &["B"]),
         ("v/b/b1.plm", "B", &["C"]),
         ("v/b/b2.plm", "B2", &["C"]),
@@ -153,9 +153,8 @@ fn two_loops_that_share_their_weakest_link_are_both_told() {
         ("v/c/c2.plm", "C2", &["T"]),
         ("v/d/d.plm", "D", &["T", "U"]),
         ("v/a/t.plm", "T", &[]),
+        ("v/a/u.plm", "U", &[]),
     ];
-    let mut pieces = pieces.to_vec();
-    pieces.push(("v/a/u.plm", "U", &[]));
     let findings = found(&pieces);
     assert_eq!(places(&findings), [("v/a/a.plm", 3, true), ("v/a/a.plm", 3, true)], "{findings:?}");
     let messages: Vec<&str> = findings.iter().map(|one| one.message.as_str()).collect();
@@ -201,6 +200,41 @@ fn skipped_stage_is_one_doubt_unless_what_is_called_is_a_tool() {
 fn project_without_two_stages_that_call_each_other_is_silent() {
     let findings = found(&[("v/a/a.plm", "A", &["B"]), ("v/a/b.plm", "B", &[]), ("v/c/c.plm", "C", &[])]);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+/// Ranks of two stages, each of which calls both of the next rank: the ways from the first rank to
+/// the last double at each one. With `is_closed`, the last rank calls the first.
+fn ladder(is_closed: bool) -> Vec<(String, String)> {
+    const RANKS: usize = 24;
+    let mut files = Vec::new();
+    let mut imports = String::new();
+    for rank in 0..RANKS {
+        for side in ["a", "b"] {
+            let mut calls: Vec<String> = Vec::new();
+            if rank + 1 < RANKS {
+                calls.extend([format!("C{}a", rank + 1), format!("C{}b", rank + 1)]);
+            } else if is_closed && side == "a" {
+                calls.push("C0a".to_owned());
+            }
+            let calls: Vec<&str> = calls.iter().map(String::as_str).collect();
+            let path = format!("v/r{rank:02}{side}/x.plm");
+            files.push((path.clone(), library(&format!("C{rank}{side}"), &calls)));
+            imports.extend(["import \"", &path, "\"\n"]);
+        }
+    }
+    files.push(("s.plm".to_owned(), format!("{imports}scene S {{\n}}\n")));
+    files
+}
+
+#[test]
+fn many_ways_between_two_stages_cost_little_with_or_without_a_loop() {
+    let started = std::time::Instant::now();
+    let looped = check(&ladder(true));
+    assert!(looped.iter().any(|one| one.message.contains("`v/r23a` → `v/r00a`")), "{looped:?}");
+    let straight = check(&ladder(false));
+    assert!(straight.is_empty(), "{straight:?}");
+    let spent = started.elapsed();
+    assert!(spent < std::time::Duration::new(1, 0), "{spent:?}");
 }
 
 fn structure(files: &[(String, String)], name: &str, json: bool) -> String {

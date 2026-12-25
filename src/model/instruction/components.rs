@@ -622,18 +622,28 @@ impl Placement<'_> {
         let name = self.cased(default_name::COMPONENTS);
         let mut found: Vec<(String, bool)> = Vec::new();
         // The places say where it goes; every file that imports it says where it cannot.
+        let group_of = |files: &BTreeSet<&str>| files.iter().find_map(|file| self.group_of(file));
         for (files, importing) in groups {
-            let folder = match (self.components_folder(files), groups.len()) {
-                (Some(folder), _) => folder.to_owned(),
-                (None, 1) => common_folder(files.iter().copied()).unwrap_or_default().to_owned(),
-                (None, _) => format!("{name}/"),
+            // Scenes that share no file with these keep their libraries in their own folder.
+            let group = group_of(files);
+            let own = if self.is_split() { self.folder_of_group(group) } else { "" };
+            let is_alone =
+                !own.is_empty() && groups.iter().filter(|(others, _)| group_of(others) == group).count() == 1;
+            let folder = match self.components_folder(files) {
+                Some(folder) => folder.to_owned(),
+                None if groups.len() == 1 || is_alone => {
+                    common_folder(files.iter().copied()).unwrap_or_default().to_owned()
+                }
+                None => format!("{own}{name}/"),
             };
             let mut path = format!("{folder}{name}.plm");
             let mut number = 1;
             let is_taken = |path: &str, found: &[(String, bool)]| {
                 found.iter().any(|(one, _)| one == path)
                     || (!self.is_new(path)
-                        && (!self.is_editable_library(path) || self.circle(path, importing.iter().copied())))
+                        && (!self.is_of_group(path, group)
+                            || !self.is_editable_library(path)
+                            || self.circle(path, importing.iter().copied())))
             };
             while is_taken(&path, &found) {
                 number += 1;

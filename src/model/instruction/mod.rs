@@ -9,14 +9,15 @@ mod project;
 use crate::model::drawings::{Drawings, drawings};
 use crate::model::rule::Source;
 use crate::model::structure::Construction;
-use crate::model::values::{Answer, Files, Judgement, Local, Sort, Value, judgement};
+use crate::model::values::{Answer, Files, Judgement, Local, Place, Sort, Value, judgement};
 use project::Placement;
 
 pub use components::{
     Called, ComponentStep, Home, Moved, NoLibrary, Parameter, Piece, Refused, Repeat, SceneStep, Skipped, Why,
 };
 pub use measures::{Taken, Unseen};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How many values an instruction cites.
 pub const CITED: usize = 10;
@@ -65,6 +66,9 @@ pub struct Instruction {
     pub entries: Vec<Entry>,
     /// How many common values are left out.
     pub more: usize,
+    /// The cited values repeated in several groups of scenes that share no file: each group has its
+    /// own destination.
+    pub apart: Vec<String>,
     /// The scenes to check: those that read a value, and those that reach a file of the step.
     pub scenes: Vec<String>,
     /// The scenes to film: those that read a value.
@@ -138,6 +142,18 @@ impl Placement<'_> {
         (sorts, values)
     }
 
+    /// Each value, once for each group of scenes that writes it: nothing links two groups.
+    fn by_group(&self, value: Value) -> Vec<Value> {
+        if !self.is_split() {
+            return vec![value];
+        }
+        let mut found: BTreeMap<Option<usize>, Vec<Place>> = BTreeMap::new();
+        for place in &value.places {
+            found.entry(self.group_of(&place.path)).or_default().push(place.clone());
+        }
+        found.into_values().map(|places| Value { places, ..value.clone() }).collect()
+    }
+
     fn instruction(&self) -> Option<Instruction> {
         let (sorts, values) = self.wanted();
         let duplicates = self.judgement.shadows.duplicates.clone();
@@ -145,12 +161,25 @@ impl Placement<'_> {
             return None;
         }
         let more = values.len().saturating_sub(CITED);
-        let mut taken = BTreeSet::new();
-        let mut entries: Vec<Entry> = values.into_iter().map(|value| self.entry(value, &mut taken)).collect();
+        let mut taken = destination::Taken::new();
+        let parts = values.into_iter().flat_map(|value| self.by_group(value));
+        let mut entries: Vec<Entry> = parts.map(|value| self.entry(value, &mut taken)).collect();
         // Every destination is decided before the list is cut: a sort is not scattered by a value
         // that is not cited.
         self.gather(&mut entries);
-        entries.truncate(CITED);
+        // A value of several groups counts once: its entries follow one another.
+        let mut told: BTreeSet<(Sort, String)> = BTreeSet::new();
+        let mut apart: Vec<String> = Vec::new();
+        entries.retain(|entry| {
+            let key = (entry.value.sort, entry.value.text.clone());
+            if told.contains(&key) {
+                if !apart.contains(&key.1) {
+                    apart.push(key.1);
+                }
+                return true;
+            }
+            told.len() < CITED && told.insert(key)
+        });
         let paths: BTreeSet<&str> = entries.iter().map(|entry| entry.destination.as_str()).collect();
         let targets: Vec<Target> = paths
             .into_iter()
@@ -173,6 +202,7 @@ impl Placement<'_> {
         Some(Instruction {
             sorts,
             more,
+            apart,
             scenes: checked.into_iter().map(str::to_owned).collect(),
             filmed: scenes.into_iter().map(str::to_owned).collect(),
             has_strict: places().any(|place| self.is_strict(&place.path)),
@@ -206,7 +236,7 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
-    let project = Placement { files, map, judgement: &judgement };
+    let project = Placement { files, map, judgement: &judgement, groups: map.groups(), claimed: RefCell::default() };
     let step = project.instruction();
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);

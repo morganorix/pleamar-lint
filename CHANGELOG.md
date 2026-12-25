@@ -6,6 +6,13 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `--structure`: scenes that share no file are never linked. No step proposes an import between two such groups: a value
+  repeated in several of them has one destination for each, libraries stay in the folder of their group, and one line
+  says that sharing them is a choice of the project. JSON gains `instruction.apart`, and a value may have several
+  entries, one for each group.
+
 ### Added
 
 - `--structure`, step 2: a component moved into a library of a generic folder says what was ranked before it; an

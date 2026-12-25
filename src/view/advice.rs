@@ -254,6 +254,13 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
             ));
         }
     }
+    if !step.apart.is_empty() {
+        let verb = if step.apart.len() == 1 { "is" } else { "are" };
+        lines.push(format!(
+            "- {} {verb} repeated in scenes that share no file: each keeps its own destination. Sharing one name between them is a choice of the project, for scenes always shipped together. Default: keep them apart",
+            step.apart.join(", ")
+        ));
+    }
     for entry in &step.entries {
         if entry.value.named.is_some() {
             lines.push(format!(

@@ -181,6 +181,23 @@ impl Construction {
         self.doubts.iter().filter(|doubt| doubt.kind == kind).count()
     }
 
+    /// The files of each group of main scenes: scenes that share a file, directly or not, are of
+    /// one group. Two groups share no file.
+    #[must_use]
+    pub fn groups(&self) -> Vec<BTreeSet<&str>> {
+        let mut found: Vec<BTreeSet<&str>> = Vec::new();
+        for scene in self.scenes.iter().filter(|scene| !scene.aside) {
+            let mut joined: BTreeSet<&str> = scene.files.iter().map(String::as_str).collect();
+            let (meeting, mut apart): (Vec<_>, Vec<_>) =
+                found.into_iter().partition(|group| !group.is_disjoint(&joined));
+            joined.extend(meeting.into_iter().flatten());
+            apart.push(joined);
+            found = apart;
+        }
+        found.sort();
+        found
+    }
+
     /// The names that several units have.
     #[must_use]
     pub fn repeated_names(&self) -> BTreeSet<&str> {

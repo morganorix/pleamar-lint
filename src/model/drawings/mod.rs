@@ -521,24 +521,6 @@ fn scene_drawings<'scene>(
     })
 }
 
-/// The group of each main scene: scenes that share a file, directly or not, are of one group.
-fn groups(scenes: &[&SceneMap]) -> Vec<usize> {
-    let mut found: Vec<usize> = (0..scenes.len()).collect();
-    for (at, scene) in scenes.iter().enumerate() {
-        for (before, other) in scenes.iter().enumerate().take(at) {
-            if scene.files.iter().any(|file| other.files.contains(file)) {
-                let (kept, merged) = (found.get(before).copied(), found.get(at).copied());
-                for group in &mut found {
-                    if let (true, Some(kept)) = (Some(*group) == merged, kept) {
-                        *group = kept;
-                    }
-                }
-            }
-        }
-    }
-    found
-}
-
 /// The judgement of the drawings of the project whose map is `map` and whose files are `files`.
 pub(in crate::model) fn drawings(files: &Files<'_>, map: &Construction) -> Drawings {
     let carriers = carriers(map);
@@ -546,7 +528,9 @@ pub(in crate::model) fn drawings(files: &Files<'_>, map: &Construction) -> Drawi
         map.scenes.iter().filter_map(|scene| scene_drawings(files, map, scene, &carriers)).collect();
     let main: Vec<&SceneMap> = map.scenes.iter().filter(|scene| !scene.aside).collect();
     let judged: Vec<&SceneDrawings> = scenes.iter().filter(|scene| !scene.aside).collect();
-    let groups = groups(&main);
+    let joined = map.groups();
+    let groups: Vec<Option<usize>> =
+        judged.iter().map(|scene| joined.iter().position(|files| files.contains(scene.path.as_str()))).collect();
     let mut shapes = BTreeSet::new();
     // A place that two scenes reach counts once; two on one line are two.
     let mut places: BTreeMap<(&str, &Spot), usize> = BTreeMap::new();

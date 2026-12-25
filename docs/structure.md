@@ -107,6 +107,14 @@ language that matter, the questions of meaning each with its default answer, and
   writes it. A library is created or completed when two scenes, a shared component or several files read it: one that
   already names such values, first one that the reading scenes already import, then the one that names the most; else
   `theme.plm`, created beside the library of another sort when there is one.
+- **Scenes that share no file.** Scenes that share a file, directly or through others, are one group. No step
+  proposes an import between two groups: a module that is installed or copied alone keeps working. A value repeated in
+  several groups counts once among the ten and has one destination for each group: the scene if it alone reads it,
+  else a library of the group, inside the folder that all the files of the group are in. An existing library is only
+  completed for the group that reaches it already; two groups that would create the same file get `theme.plm` and
+  `theme_2.plm`. One line says that sharing the value between them is a choice of the project (scenes always shipped
+  together), with its default answer: keep them apart. In JSON, the value has one entry for each group, one after the
+  other, and `instruction.apart` lists those values.
 - **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
   the scene reads go there too. This is decided over all the values, before the list is cut to ten.
 - **Names are provisional.** `tint_ff0000` or `text_size_11_5` repeat the value: the linter does not know the role.
@@ -239,7 +247,9 @@ when the command targets such a scene, it is judged as the others, as for the va
   a component is moved, the files that call it count as places for the circle: they import its library too, scenes set
   aside included, or they would no longer compile. A new
   library goes in a folder named `components` (the whole name) that the concerned scenes reach, else in the folder
-  of the places; `components/` is created only when two libraries are needed.
+  of the places; `components/` is created only when two libraries are needed. Scenes that share no file follow the rule of the
+  values: their libraries stay inside the folder of their group (`a/components.plm` and `b/components.plm`); only groups
+  whose folder is the root of the project use `components/` there.
 
 - **With it:** the imports to add, the gestures in order (one set to call a component, one to make one), the rules
   of the language that the step needs (checked with `pleamar --check`,
@@ -267,7 +277,8 @@ there), `piled` (`shape`, `scene`; only when there are some) and `importers`, `a
 `scene`, `places`) and `more`; then `check`, `filmed`, `known_names`,
 `unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
-files set aside that write cited values, each with its count of places), `units`, `doubts`, `components` (`answer`,
+files set aside that write cited values, each with its count of places, and `apart`, the values that have an entry
+for each group of scenes that share no file), `units`, `doubts`, `components` (`answer`,
 `repeated`, `places`, `generic`, `apart` and `scenes`, each with `name`, `path`, `aside`, `answer`, `drawings` with
 `shape`, `places`, `varies`, `state` and `candidates`, and `animations` with `spring`, `places` and `state`; every
 drawing is there, not five), and

@@ -162,10 +162,15 @@ fn a_missing_import_and_a_generated_file_are_to_check() {
 
 #[test]
 fn two_scenes_share_a_library_and_an_example_does_not_count() {
-    let scene = |name: &str| boxes(3, "#445566").replace("App", name);
+    let scene = |name: &str| scene_with("import \"kit.plm\"\n", 3, "#445566").replace("App", name);
     let project = Project::new(
         "shared",
-        &[("one.plm", &scene("One")), ("two.plm", &scene("Two")), ("examples/three.plm", &boxes(3, "#778899"))],
+        &[
+            ("kit.plm", "library Kit {\n  let gap = 4\n}\n"),
+            ("one.plm", &scene("One")),
+            ("two.plm", &scene("Two")),
+            ("examples/three.plm", &boxes(3, "#778899")),
+        ],
     );
     let map = project.map();
     let step = step(&map);
@@ -732,4 +737,97 @@ fn the_names_cited_are_told_as_examples() {
     let map = Project::new("examples", &[("app.plm", scene)]).map();
     assert!(step(&map).contains("these are only examples"), "{map}");
     assert!(step(&map).contains("search the whole project for the name you choose"), "{map}");
+}
+
+/// The destinations and imports of the step, in the text.
+fn files_of_step(step: &str) -> Vec<&str> {
+    let lines = step.lines().skip_while(|line| *line != "files").skip(1);
+    lines.take_while(|line| line.starts_with("- ")).collect()
+}
+
+fn scene_with(imports: &str, count: usize, colour: &str) -> String {
+    format!("{imports}{}", boxes(count, colour))
+}
+
+#[test]
+fn scenes_that_share_no_file_are_not_linked_by_a_value() {
+    let scene = boxes(3, "#123456");
+    let files = [("horloge/horloge.plm", scene.as_str()), ("meteo/meteo.plm", scene.as_str())];
+    let map = Project::new("apart", &files).map();
+    let step = step(&map);
+    let told = files_of_step(step);
+    assert_eq!(told.len(), 2, "{map}");
+    assert!(told[0].starts_with("- complete horloge/horloge.plm:"), "{map}");
+    assert!(told[1].starts_with("- complete meteo/meteo.plm:"), "{map}");
+    assert!(!step.contains("theme.plm") && !step.contains("adds `import"), "{map}");
+    assert!(step.contains("#123456 is repeated in scenes that share no file"), "{map}");
+    assert!(step.contains("Default: keep them apart"), "{map}");
+}
+
+#[test]
+fn scenes_linked_by_a_library_keep_one_destination() {
+    let library = "library Kit {\n  let gap = 4\n}\n";
+    let scene = scene_with("import \"../kit.plm\"\n", 3, "#123456");
+    let files = [("kit.plm", library), ("a/a.plm", scene.as_str()), ("b/b.plm", scene.as_str())];
+    let map = Project::new("linked", &files).map();
+    let step = step(&map);
+    assert_eq!(files_of_step(step).len(), 1, "{map}");
+    assert!(files_of_step(step)[0].starts_with("- create theme.plm:"), "{map}");
+    assert!(!step.contains("share no file"), "{map}");
+}
+
+#[test]
+fn scenes_linked_step_by_step_are_one_group_apart_from_the_others() {
+    let kit = "library Kit {\n  let gap = 4\n}\n";
+    let box_library = "library Box {\n  let side = 4\n}\n";
+    let first = scene_with("import \"../one.plm\"\n", 3, "#123456");
+    let middle = scene_with("import \"../one.plm\"\nimport \"../two.plm\"\n", 3, "#123456");
+    let last = scene_with("import \"../two.plm\"\n", 3, "#123456");
+    let alone = boxes(3, "#123456");
+    let files = [
+        ("m/one.plm", kit),
+        ("m/two.plm", box_library),
+        ("m/a/a.plm", first.as_str()),
+        ("m/b/b.plm", middle.as_str()),
+        ("m/c/c.plm", last.as_str()),
+        ("n/n.plm", alone.as_str()),
+    ];
+    let map = Project::new("chain", &files).map();
+    let step = step(&map);
+    let told = files_of_step(step);
+    assert_eq!(told.len(), 2, "{map}");
+    assert!(told[0].starts_with("- create m/theme.plm:"), "{map}");
+    assert!(told[1].starts_with("- complete n/n.plm:"), "{map}");
+}
+
+#[test]
+fn an_existing_library_serves_only_the_group_that_reaches_it() {
+    let theme = "library Theme {\n  let ink = #654321\n}\n";
+    let reaching = scene_with("import \"theme.plm\"\n", 3, "#123456");
+    let shared = "library Kit {\n  let gap = 4\n}\n";
+    let other = scene_with("import \"kit.plm\"\n", 3, "#123456");
+    let files = [
+        ("a/theme.plm", theme),
+        ("a/a.plm", reaching.as_str()),
+        ("b/kit.plm", shared),
+        ("b/one.plm", other.as_str()),
+        ("b/two.plm", other.as_str()),
+    ];
+    let map = Project::new("reached", &files).map();
+    let step = step(&map);
+    let told = files_of_step(step);
+    assert!(told.iter().any(|line| line.starts_with("- create b/theme.plm:")), "{map}");
+    assert!(!told.iter().any(|line| line.contains("a/theme.plm") && line.contains("b/")), "{map}");
+}
+
+#[test]
+fn a_component_of_scenes_that_share_no_file_stays_in_their_folder() {
+    let part = "part Side {\n  box { size: 8, 8; corner: 2 }\n}\n";
+    let scene =
+        "scene App {\n  include \"side.plm\"\n  box { size: 8, 8; corner: 2 }\n  box { size: 8, 8; corner: 2 }\n}\n";
+    let files = [("a/a.plm", scene), ("a/side.plm", part), ("b/b.plm", scene), ("b/side.plm", part)];
+    let map = Project::new("pieces", &files).map();
+    assert!(map.contains("instruction, step 2"), "{map}");
+    assert!(map.contains("a/components.plm") && map.contains("b/components.plm"), "{map}");
+    assert!(!map.to_lowercase().contains(" components/components"), "{map}");
 }

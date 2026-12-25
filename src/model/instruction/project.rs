@@ -2,6 +2,7 @@
 
 use crate::model::structure::{Construction, is_aside};
 use crate::model::values::{Files, Judgement, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The names of folders and files used when the project has none. Nothing else writes them.
@@ -19,6 +20,10 @@ pub(super) struct Placement<'files> {
     pub files: Files<'files>,
     pub map: &'files Construction,
     pub judgement: &'files Judgement,
+    /// The files of each group of scenes (`Construction::groups`).
+    pub groups: Vec<BTreeSet<&'files str>>,
+    /// The new libraries of values, with the group each is for.
+    pub claimed: RefCell<BTreeMap<String, usize>>,
 }
 
 /// The folder of `path`, with its last `/`; empty at the root.
@@ -64,6 +69,28 @@ impl Placement<'_> {
         let reads = |files: &[String]| value.places.iter().any(|place| files.contains(&place.path));
         let scenes = self.map.scenes.iter().filter(|scene| reads(&scene.files));
         scenes.filter_map(|scene| self.path_of(scene.scene)).collect()
+    }
+
+    /// Whether some scenes share no file with the others: nothing then links their groups.
+    pub(super) fn is_split(&self) -> bool {
+        self.groups.len() > 1
+    }
+
+    /// The group whose scenes reach `path`.
+    pub(super) fn group_of(&self, path: &str) -> Option<usize> {
+        self.groups.iter().position(|files| files.contains(path))
+    }
+
+    /// Whether a step may complete `path` for `group`: when the project has several groups, only a
+    /// file that the group reaches already.
+    pub(super) fn is_of_group(&self, path: &str, group: Option<usize>) -> bool {
+        !self.is_split() || self.group_of(path) == group
+    }
+
+    /// The folder that all the files of `group` are in.
+    pub(super) fn folder_of_group(&self, group: Option<usize>) -> &str {
+        let files = group.and_then(|one| self.groups.get(one)).into_iter().flatten().copied();
+        common_folder(files).unwrap_or_default()
     }
 
     pub(super) fn is_strict(&self, path: &str) -> bool {

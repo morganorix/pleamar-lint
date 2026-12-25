@@ -7,6 +7,9 @@ use crate::model::values::{Name, Sort, Value, name_rank, shown};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The names proposed, by group of scenes.
+pub(super) type Taken = BTreeMap<Option<usize>, BTreeSet<String>>;
+
 /// The word a proposed name starts with, by the role of the place.
 fn word_of(sort: Sort, role: &str) -> &'static str {
     match (sort, role) {
@@ -60,14 +63,21 @@ impl Placement<'_> {
         scenes.flat_map(|scene| scene.files.iter().map(String::as_str)).collect()
     }
 
+    /// The group of the places of a value: a value of several groups is split before.
+    fn group_of_value(&self, value: &Value) -> Option<usize> {
+        value.places.first().and_then(|place| self.group_of(&place.path))
+    }
+
     /// The libraries that values of `sort` already have, the best first: one that the scenes
     /// reading `value` see, then the one that names the most such values; among those that may be
     /// edited.
     fn naming_libraries(&self, value: &Value) -> Vec<&str> {
         let reached = self.reached();
         let readers = self.readers(value);
-        let libraries =
-            self.files.by_path.iter().filter(|(path, _)| reached.contains(*path) && self.is_editable_library(path));
+        let group = self.group_of_value(value);
+        let libraries = self.files.by_path.iter().filter(|(path, _)| {
+            reached.contains(*path) && self.is_of_group(path, group) && self.is_editable_library(path)
+        });
         let mut ranked: Vec<(usize, usize, &str)> = libraries
             .map(|(path, file)| {
                 let count = file.named.iter().filter(|named| named.sort == value.sort).count();
@@ -93,7 +103,8 @@ impl Placement<'_> {
             for ((sort, key), name) in self.files.every_name(self.files_of(scene), scene) {
                 let is_it = sort == value.sort && shown(sort, key) == value.text;
                 let is_known = found.iter().any(|one| one.path == name.path && one.line == name.line);
-                if is_it && !is_known && (!name.is_overridden || all_in_libraries) {
+                let is_here = self.is_of_group(&name.path, self.group_of_value(value));
+                if is_it && is_here && !is_known && (!name.is_overridden || all_in_libraries) {
                     found.push(name);
                 }
             }
@@ -104,9 +115,34 @@ impl Placement<'_> {
         found
     }
 
-    /// The file of values to create, or the one of that name.
-    fn theme(&self) -> String {
-        let paths = || self.files.by_path.keys().copied().filter(|path| !is_aside(path));
+    /// Whether the new library `path` is free for `group`.
+    fn is_free(&self, path: &str, group: Option<usize>) -> bool {
+        self.is_new(path) && self.claimed.borrow().get(path).is_none_or(|one| Some(*one) == group)
+    }
+
+    /// Keeps the new library `path` for `group`.
+    fn claim(&self, path: &str, group: Option<usize>) {
+        if let Some(group) = group.filter(|_| self.is_new(path)) {
+            self.claimed.borrow_mut().insert(path.to_owned(), group);
+        }
+    }
+
+    /// The first of `theme`, `theme_2`, `theme_3`… that `accepts` takes.
+    fn numbered(theme: String, accepts: impl Fn(&str) -> bool) -> String {
+        let stem = theme.strip_suffix(".plm").unwrap_or(&theme).to_owned();
+        let mut path = theme;
+        let mut number = 1;
+        while !accepts(&path) {
+            number += 1;
+            path = format!("{stem}_{number}.plm");
+        }
+        path
+    }
+
+    /// The file of values to create, or the one of that name, for `group`.
+    fn theme(&self, group: Option<usize>) -> String {
+        let paths =
+            || self.files.by_path.keys().copied().filter(move |path| !is_aside(path) && self.is_of_group(path, group));
         let file_name = format!("{}.plm", default_name::THEME);
         let existing = paths().find(|path| {
             let name = path.rsplit('/').next().unwrap_or_default();
@@ -116,7 +152,7 @@ impl Placement<'_> {
             return path.to_owned();
         }
         // Else beside the library that names the most values.
-        let reached: BTreeSet<&str> = self.reached();
+        let reached: BTreeSet<&str> = self.reached().into_iter().filter(|path| self.is_of_group(path, group)).collect();
         let mut libraries: Vec<_> = paths()
             .filter(|path| reached.contains(path) && self.is_editable_library(path))
             .filter_map(|path| {
@@ -134,16 +170,24 @@ impl Placement<'_> {
         // Else beside the scenes: the folder that all of them are in.
         let scenes = self.judgement.scenes.iter().filter(|scene| !scene.aside);
         let common = common_folder(scenes.map(|scene| scene.path.as_str()));
-        format!("{}{name}.plm", beside.or(inside).or(common).unwrap_or_default())
+        // Scenes that share no file with the others keep their values in the folder of their group.
+        let common = if self.is_split() { Some(self.folder_of_group(group)) } else { common };
+        let theme = format!("{}{name}.plm", beside.or(inside).or(common).unwrap_or_default());
+        if self.is_split() { Self::numbered(theme, |path| self.is_free(path, group)) } else { theme }
     }
 
     /// A name that no file declares and no other value got.
-    fn free_name(&self, value: &Value, taken: &mut BTreeSet<String>) -> String {
+    fn free_name(&self, value: &Value, taken: &mut Taken) -> String {
+        let group = self.group_of_value(value);
+        let taken = taken.entry(group).or_default();
         let text = value.text.trim_start_matches('#').replace('.', "_");
         let base = format!("{}_{text}", word_of(value.sort, main_role(value)));
         let base = base.strip_suffix("ms").map_or_else(|| base.clone(), |number| format!("{number}ms"));
         let is_taken = |name: &str| {
-            taken.contains(name) || self.files.by_path.values().any(|file| file.declared.contains_key(name))
+            // A name of a group that shares no file with this one does not clash with it.
+            let is_apart = |path: &str| self.group_of(path).is_some_and(|one| Some(one) != group);
+            let mut files = self.files.by_path.iter().filter(|(path, _)| !is_apart(path));
+            taken.contains(name) || files.any(|(_, file)| file.declared.contains_key(name))
         };
         let mut name = base.clone();
         let mut number = 1;
@@ -161,17 +205,14 @@ impl Placement<'_> {
         if let Some(path) = self.naming_libraries(value).into_iter().find(|path| !self.is_a_circle(path, value)) {
             return path.to_owned();
         }
-        let theme = self.theme();
-        if !self.is_a_circle(&theme, value) {
-            return theme;
-        }
-        let stem = theme.strip_suffix(".plm").unwrap_or(&theme);
-        let mut number = 2;
-        let mut path = format!("{stem}_{number}.plm");
-        while !self.is_new(&path) {
-            number += 1;
-            path = format!("{stem}_{number}.plm");
-        }
+        let group = self.group_of_value(value);
+        let theme = self.theme(group);
+        let path = if self.is_a_circle(&theme, value) {
+            Self::numbered(theme, |path| self.is_free(path, group) && !self.is_a_circle(path, value))
+        } else {
+            theme
+        };
+        self.claim(&path, group);
         path
     }
 
@@ -187,7 +228,7 @@ impl Placement<'_> {
     }
 
     /// Where the value goes and under which name.
-    pub(super) fn entry(&self, mut value: Value, taken: &mut BTreeSet<String>) -> Entry {
+    pub(super) fn entry(&self, mut value: Value, taken: &mut Taken) -> Entry {
         let needs_library = self.needs_library(&value);
         let candidates = self.candidates(&value);
         // A name of a library that a place would have to import in a circle is passed over.
@@ -218,12 +259,12 @@ impl Placement<'_> {
     /// Keeps a sort of values of a scene together: once one of them goes to a library, the others
     /// that the scene reads go there too.
     pub(super) fn gather(&self, entries: &mut [Entry]) {
-        let shared: Vec<(Sort, String, Vec<String>)> = entries
+        let shared: Vec<(Sort, Option<usize>, String, Vec<String>)> = entries
             .iter()
             .filter(|entry| self.is_library(&entry.destination) || self.is_new(&entry.destination))
             .map(|entry| {
                 let readers = self.readers(&entry.value).into_iter().map(str::to_owned).collect();
-                (entry.value.sort, entry.destination.clone(), readers)
+                (entry.value.sort, self.group_of_value(&entry.value), entry.destination.clone(), readers)
             })
             .collect();
         for entry in entries {
@@ -231,10 +272,13 @@ impl Placement<'_> {
                 continue;
             }
             let readers = self.readers(&entry.value);
-            let library = shared.iter().find(|(sort, _, scenes)| {
-                *sort == entry.value.sort && scenes.iter().any(|scene| readers.contains(&scene.as_str()))
+            let group = self.group_of_value(&entry.value);
+            let library = shared.iter().find(|(sort, of, _, scenes)| {
+                *sort == entry.value.sort
+                    && *of == group
+                    && scenes.iter().any(|scene| readers.contains(&scene.as_str()))
             });
-            let Some((_, library, _)) = library else { continue };
+            let Some((_, _, library, _)) = library else { continue };
             if entry.is_declared {
                 entry.moved_from = entry.value.named.as_ref().map(|named| format!("{}:{}", named.path, named.line));
                 entry.is_declared = false;

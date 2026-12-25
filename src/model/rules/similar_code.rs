@@ -25,11 +25,11 @@ use std::sync::LazyLock;
 /// Name of the kind of rule.
 pub const NAME: &str = "similar-code";
 
-/// What the finding says when the configuration gives no `message`.
 /// Length of a copied block, by default.
 pub(in crate::model) const DEFAULT_MINIMUM_LINES: usize = 8;
 /// Words and signs of a copied block, by default.
 pub(in crate::model) const DEFAULT_MINIMUM_TOKENS: usize = 50;
+/// What the finding says when the configuration gives no `message`.
 const DEFAULT_MESSAGE: &str = "block copied: share it";
 
 /// The words of the languages read (Luau, pleamar, shell), kept as they are in a shape.

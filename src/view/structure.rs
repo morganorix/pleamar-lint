@@ -1,10 +1,11 @@
 //! The lines of the map of `--structure`: by scene, the generic components first, then the shared
 //! ones, the ones of a single caller, the parts and the root; by folder inside each group.
 
+use crate::core::list::first_of;
 use crate::model::instruction::Advice;
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
-use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
+use crate::view::advice::{ANSWER_WORDS, LATER, advice_lines, summary};
 use crate::view::common::{ASIDE, counted};
 use crate::view::drawings::drawing_summary;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,15 +31,6 @@ fn group_of(unit: &Unit) -> usize {
     }
 }
 
-/// The first names of a list, and how many more there are.
-fn listed(names: &[String]) -> String {
-    let shown = names.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join(", ");
-    match names.len().checked_sub(SHOWN) {
-        Some(more) if more > 0 => format!("{shown} and {more} more"),
-        _ => shown,
-    }
-}
-
 /// The names of the units `numbers`, with their file when several units have the name.
 fn named(map: &Construction, repeated: &BTreeSet<&str>, numbers: &[usize]) -> String {
     let names: Vec<String> = numbers
@@ -52,12 +44,12 @@ fn named(map: &Construction, repeated: &BTreeSet<&str>, numbers: &[usize]) -> St
             }
         })
         .collect();
-    listed(&names)
+    first_of(&names, SHOWN)
 }
 
 /// The state a component uses, after its callers.
 fn using(uses: &[String]) -> String {
-    if uses.is_empty() { String::new() } else { format!("; uses {}", listed(uses)) }
+    if uses.is_empty() { String::new() } else { format!("; uses {}", first_of(uses, SHOWN)) }
 }
 
 /// What is said of `unit` after its name and place.
@@ -126,7 +118,8 @@ fn review_lines(review: &Review) -> Vec<String> {
     let told = review.remarks.len() + review.more;
     let mut lines = vec![format!("configuration ({path}): {}", counted(told, "remark"))];
     for one in &review.remarks {
-        lines.push(format!("  {path}:{}: {}; why it counts: {}. Fix: {}", one.line, one.seen, one.why, one.fix));
+        let place = one.line.map_or_else(String::new, |line| format!("{path}:{line}: "));
+        lines.push(format!("  {place}{}; why it counts: {}. Fix: {}", one.seen, one.why, one.fix));
     }
     if review.more > 0 {
         lines.push(format!("  and {} more", review.more));
@@ -154,21 +147,16 @@ pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> 
         drawing_summary(&advice.drawings),
     ];
     if review.ignored > 0 {
-        lines.insert(
-            5,
-            format!(
-                "summary: {} files ignored by the configuration, {} of them reached by a scene",
-                review.ignored,
-                review.reached.len()
-            ),
-        );
+        lines.push(format!(
+            "summary: {} files ignored by the configuration, {} of them reached by a scene",
+            review.ignored,
+            review.reached.len()
+        ));
     }
     // After the steps, before the line about what is judged later.
-    let mut advised = advice_lines(advice);
-    let later = advised.pop();
-    lines.extend(advised);
+    lines.extend(advice_lines(advice));
     lines.extend(review_lines(review));
-    lines.extend(later);
+    lines.push(LATER.to_owned());
     let mut told = BTreeSet::new();
     for scene in &map.scenes {
         let Some(root) = map.units.get(scene.scene) else { continue };

@@ -1,6 +1,7 @@
 //! The lines of `--structure` about the values: the answers, then the first step to take, written
 //! so that a person or a program without any other context can follow it.
 
+use crate::core::list::first_of;
 use crate::model::instruction::{Advice, Entry, Instruction, Target};
 use crate::model::values::{Answer, Judgement, Local, Place, SceneReport, Sort, SortReport};
 use crate::view::common::{
@@ -10,20 +11,11 @@ use crate::view::components::component_lines;
 use crate::view::drawings::drawing_lines;
 use std::collections::BTreeMap;
 
-/// The last line about the values.
-const LATER: &str = "assembled pieces and pages will be judged later";
+/// The last line about the values, after what is said of the configuration.
+pub(in crate::view) const LATER: &str = "assembled pieces and pages will be judged later";
 
 /// What the words of the answers say, told where they are first used.
 pub const ANSWER_WORDS: &str = "  (absent: repeated and nothing names it; bypassed: names exist and code repeats values all the same; present: named, nothing repeated; not needed: nothing repeated or named; to check: a missing or generated file may change it)";
-
-/// The first paths of a list, and how many more there are.
-pub(in crate::view) fn some_of(paths: &[String]) -> String {
-    let shown = paths.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
-    match paths.len().checked_sub(3) {
-        Some(more) if more > 0 => format!("{shown} and {more} more"),
-        _ => shown,
-    }
-}
 
 /// The answer of each sort, on one line.
 fn answers(sorts: &[SortReport]) -> String {
@@ -56,7 +48,7 @@ fn answer_lines(judgement: &Judgement, lines: &mut Vec<String>) {
         lines.push(format!("  scene {} ({}){aside}: {}", scene.name, scene.path, answers(&scene.sorts)));
         lines.extend(scene.missing.iter().map(|missing| format!("    not found: {missing}")));
         if !scene.ignored.is_empty() {
-            lines.push(format!("    ignored by the configuration: {}", some_of(&scene.ignored)));
+            lines.push(format!("    ignored by the configuration: {}", first_of(&scene.ignored, 3)));
         }
         lines.extend(scene.generated.iter().map(|path| format!("    generated, its values are not proposed: {path}")));
     }
@@ -79,7 +71,7 @@ fn unchecked_line(scene: &SceneReport) -> String {
     let mut lacks: Vec<String> = scene.missing.iter().map(|missing| format!("not found {missing}")).collect();
     lacks.extend(scene.generated.iter().map(|path| format!("generated {path}")));
     if !scene.ignored.is_empty() {
-        lacks.push(format!("ignored by the configuration {}", some_of(&scene.ignored)));
+        lacks.push(format!("ignored by the configuration {}", first_of(&scene.ignored, 3)));
     }
     let open: Vec<&str> =
         scene.sorts.iter().filter(|report| report.answer == Answer::ToCheck).map(|report| report.sort.name()).collect();
@@ -392,6 +384,5 @@ pub fn advice_lines(advice: &Advice) -> Vec<String> {
         }
     }
     lines.extend(drawing_lines(drawings, step.is_some()));
-    lines.push(LATER.to_owned());
     lines
 }

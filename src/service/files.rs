@@ -27,10 +27,26 @@ pub fn project_files(root: &Path) -> Result<Vec<String>, Error> {
 ///
 /// Those of [`project_files`].
 pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<String>, Error> {
+    walked(root, skipped, |_, error| Err(error))
+}
+
+/// The files under `root` that `skipped` does not accept; `unread` says whether the walk goes on
+/// past a folder that cannot be read.
+fn walked(
+    root: &Path,
+    skipped: impl Fn(&str) -> bool,
+    mut unread: impl FnMut(&Path, Error) -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
     let mut found = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        let entries = fs::read_dir(&folder).map_err(|error| read_error(&folder, &error))?;
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) => {
+                unread(&folder, read_error(&folder, &error))?;
+                continue;
+            }
+        };
         for entry in entries {
             let entry = entry.map_err(|error| read_error(&folder, &error))?;
             let kind = entry.file_type().map_err(|error| read_error(&entry.path(), &error))?;
@@ -44,6 +60,26 @@ pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Res
     }
     found.sort_unstable();
     Ok(found)
+}
+
+/// Every file of the project, those of `[project] ignore` too, and the folders that cannot be read.
+#[must_use]
+pub fn listed_readable_files(root: &Path) -> (Vec<String>, Vec<String>) {
+    let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
+    let mut shut = Vec::new();
+    let walk = walked(
+        root,
+        |path| by_git.contains(path),
+        |folder, _| {
+            shut.push(relative(root, folder).unwrap_or_else(|| folder.display().to_string()));
+            Ok(())
+        },
+    );
+    let files = walk.unwrap_or_else(|error| {
+        shut.push(error.to_string());
+        Vec::new()
+    });
+    (files, shut)
 }
 
 /// The files of the project, without those of `[project] ignore` nor those git ignores.

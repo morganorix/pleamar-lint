@@ -80,12 +80,13 @@ fn sort(report: &SortReport) -> String {
 fn scenes(judgement: &Judgement) -> String {
     list(judgement.scenes.iter().map(|scene| {
         format!(
-            "{{\"name\":{},\"path\":{},\"aside\":{},\"sorts\":{},\"not_found\":{},\"generated\":{}}}",
+            "{{\"name\":{},\"path\":{},\"aside\":{},\"sorts\":{},\"not_found\":{},\"ignored\":{},\"generated\":{}}}",
             quoted(&scene.name),
             quoted(&scene.path),
             scene.aside,
             list(scene.sorts.iter().map(sort)),
             strings(&scene.missing),
+            strings(&scene.ignored),
             strings(&scene.generated),
         )
     }))
@@ -413,7 +414,7 @@ fn configuration(review: &Review) -> String {
     let remarks = review.remarks.iter().map(|one| {
         format!(
             "{{\"line\":{},\"seen\":{},\"why\":{},\"fix\":{}}}",
-            one.line,
+            one.line.map_or_else(|| "null".to_owned(), |line| line.to_string()),
             quoted(&one.seen),
             quoted(&one.why),
             quoted(&one.fix),

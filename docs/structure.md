@@ -360,21 +360,30 @@ or in the format of the file, and the linter never edits it. Without a `config.t
 `[project] ignore` is respected, but what it takes away is said: the summary gets
 `<n> files ignored by the configuration, <m> of them reached by a scene`. When a main scene, ignored or not, reaches an
 ignored file, the answers that depend on it are `to check` (`present` and `not needed` too, as well as those a missing
-file opens), for that scene and for the project. When this changes an answer, a line says so before step 1. Ignored
-files that nothing reaches change nothing. An ignored scene inside a folder whose name starts with a dot belongs to a
-tool, not to the project: it is counted and changes no answer.
+file opens), for that scene and for the project. When this changes an answer, a line says so before step 1. When only a
+scene set aside (test, example, prototype) reaches it, a note says so and the answers of the project do not change.
+Ignored files that nothing reaches change nothing. An ignored scene inside a folder whose name starts with a dot belongs
+to a tool, not to the project: it is counted and changes no answer. A file of such a folder that an analysed scene
+reaches counts like any other. An ignored folder or file that cannot be read is noted: the answers do not take it into
+account.
 
 ### Remarks
 
 Each remark gives `config.toml:line`, what is seen, why it counts and a correction. Ten at most, the gravest first
 (what distorts the analysis, then what hides, then what freezes), then `and N more`.
 
-- **Hides**: a rule turned off; a rule whose `files` matches no file of the project; a rule whose `exclude` takes all
-  its files away; the number of faults noted in the baseline, by rule. A rule whose patterns are `**/*.<extension>`
-  and whose kind of file the project does not have at all is only noted, without any correction.
+- **Distorts**: ignored files that a main scene reaches; `ignore` leaving out every file that a rule reads (the line
+  is that of `ignore`).
+- **Hides**: a rule turned off; a rule whose `files` matches no file of the project; a `**/*.<extension>` pattern whose
+  extension no file of the project has and that the configuration of `--init` does not write; a rule whose `exclude`
+  takes all its files away, or 9 in 10 or more of 10 files or more (both numbers are told); the number of faults noted
+  in the baseline, by rule (a rule that is no longer in the configuration has no line). A rule whose patterns are
+  `**/*.<extension>`, with the extensions of `--init` only, and whose kind of file the project does not have at all is
+  only noted, without any correction.
 - **Freezes**: a limit (`max_lines`, `max_depth`, `minimum_files`, `minimum_lines`, `minimum_tokens`) beyond twice
   the default of its rule; a value of `allowed` of `literal-outside-let` that the values find repeated (said as a
-  doubt); an option or a message that names a `.plm` or `.luau` file the project does not have.
+  doubt); an option or a message that names a `.plm` or `.luau` file the project does not have (the end of a pattern,
+  such as `*Test.luau`, an absolute path and a path in `~/` name none).
 
 ### Kept on purpose
 
@@ -382,5 +391,6 @@ A remark is a choice when a comment is written on the line it is about, just abo
 rule: it is then only counted (`N kept on purpose, with a comment`). This never applies to ignored files that distort
 the analysis.
 
-In JSON, the same is in `configuration`: `path`, `found`, `ignored_files`, `reached`, `remarks` (`line`, `seen`,
-`why`, `fix`), `more`, `kept`, `notes`.
+In JSON, the same is in `configuration`: `path`, `found`, `ignored_files`, `reached`, `remarks` (`line`, `null` when
+the configuration has no line for it, `seen`, `why`, `fix`), `more`, `kept`, `notes`. Each entry of `scenes` gives in
+`ignored` the ignored files it reaches.

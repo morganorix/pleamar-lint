@@ -9,7 +9,7 @@ use crate::model::review::{Facts, Review, leave_out, review};
 use crate::model::rule::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::configuration::written_at;
-use crate::service::files::{listed_files, read_text, read_text_if_present};
+use crate::service::files::{listed_files, listed_readable_files, read_text, read_text_if_present};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -46,32 +46,33 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     let sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source { path, text }).collect();
     let mut map = construction(&sources, &libraries_of(&files));
 
-    // An ignored folder may be unreadable: it then stays unseen, as before.
-    let all_files = if ignored == Ignored::default() {
-        files.clone()
-    } else {
-        listed_files(root, &Ignored::default()).unwrap_or_else(|_| files.clone())
-    };
+    // What was listed without the ignored folders was read: what cannot be read is in one of them.
+    let (all_files, mut unread) =
+        if ignored == Ignored::default() { (files.clone(), Vec::new()) } else { listed_readable_files(root) };
     let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
     let mut review_start = Review { path: shown(root, configuration), ignored: left_out.len(), ..Review::default() };
-    let extra: Vec<(&str, String)> = left_out
-        .iter()
-        .filter(|path| extension(path) == Some("plm"))
-        .filter_map(|path| read_text(&root.join(path)).ok().map(|text| (*path, text)))
-        .collect();
+    let mut extra: Vec<(&str, String)> = Vec::new();
+    for path in left_out.iter().filter(|path| extension(path) == Some("plm")) {
+        match read_text(&root.join(path)) {
+            Ok(text) => extra.push((path, text)),
+            Err(_) => unread.push((*path).to_owned()),
+        }
+    }
+    let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
+    review_start.notes.extend(notes);
     if !extra.is_empty() {
         let mut every: Vec<Source<'_>> = sources.clone();
         every.extend(extra.iter().map(|(path, text)| Source { path, text }));
         every.sort_by_key(|source| source.path);
         let full = construction(&every, &libraries_of(&all_files));
-        review_start.reached = leave_out(&mut map, &full, &left_out);
+        leave_out(&mut review_start, &mut map, &full, &left_out);
     }
 
     let advice = advice(&sources, &map);
-    let noted = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
+    let noted_faults = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
     let mut baseline = Vec::new();
-    if let Some(text) = noted {
+    if let Some(text) = noted_faults {
         if let Ok(found) = Baseline::parse(&text) {
             baseline = found.entries();
         } else {

@@ -204,11 +204,20 @@ type Homeless<'drawn> = (usize, usize, BTreeSet<&'drawn str>, BTreeSet<&'drawn s
 /// will import it, the pieces.
 type Group<'drawn> = (BTreeSet<&'drawn str>, BTreeSet<&'drawn str>, BTreeSet<&'drawn str>, Vec<(usize, usize)>);
 
+/// Where a place stands: its file, its block and its position. Two places with the same are at the
+/// same location.
+fn location<'place>(spot: &'place Spot, site: &'place Site) -> (&'place str, usize, Option<&'place str>) {
+    (spot.path.as_str(), site.block, site.position.as_deref())
+}
+
 /// The positions of the places, when each has one: two drawings with the same are layers.
 fn positions(drawing: &Drawing) -> Option<Vec<(&str, usize, &str)>> {
     let each = drawing.places.iter().zip(&drawing.sites);
     let mut found = each
-        .map(|(spot, site)| Some((spot.path.as_str(), site.block, site.position.as_deref()?)))
+        .map(|(spot, site)| {
+            let (path, block, position) = location(spot, site);
+            Some((path, block, position?))
+        })
         .collect::<Option<Vec<_>>>()?;
     found.sort_unstable();
     Some(found)
@@ -240,7 +249,7 @@ fn layered(drawings: &[Drawing]) -> Vec<Vec<&Drawing>> {
 /// The place of `layer` that stands where `(spot, site)` does.
 fn beside<'drawing>(layer: &'drawing Drawing, spot: &Spot, site: &Site) -> Option<(&'drawing Spot, &'drawing Site)> {
     let mut each = layer.places.iter().zip(&layer.sites);
-    each.find(|(other, its)| other.path == spot.path && its.block == site.block && its.position == site.position)
+    each.find(|(other, its)| location(other, its) == location(spot, site))
 }
 
 /// Each place of the layers: the spot and the site of every layer that stands there.
@@ -266,6 +275,11 @@ fn reads_at<'drawn>(places: &[Vec<(&'drawn Spot, &'drawn Site)>]) -> impl Iterat
     places.iter().flatten().flat_map(|(_, site)| site.reads.iter().map(String::as_str))
 }
 
+/// An entry of a place without its layer.
+fn spot_and_site<'drawn>(&(_, spot, site): &(&Drawing, &'drawn Spot, &'drawn Site)) -> (&'drawn Spot, &'drawn Site) {
+    (spot, site)
+}
+
 /// Adds the layers of one place to what a draft writes. A position it already writes receives
 /// only the layers not told before: the place is written once.
 fn add_place<'drawn>(
@@ -275,19 +289,15 @@ fn add_place<'drawn>(
 ) {
     let known = written.iter_mut().find(|one| {
         one.iter().any(|(other, its)| {
-            its.position.is_some()
-                && place.iter().any(|(_, spot, site)| {
-                    other.path == spot.path && its.block == site.block && its.position == site.position
-                })
+            its.position.is_some() && place.iter().any(|(_, spot, site)| location(other, its) == location(spot, site))
         })
     });
     let Some(known) = known else {
-        written.push(place.iter().map(|&(_, spot, site)| (spot, site)).collect());
+        written.push(place.iter().map(spot_and_site).collect());
         return;
     };
     let new = place.iter().filter(|(layer, spot, _)| !told.contains_key(&(layer.shape.as_str(), *spot)));
-    known.extend(new.map(|&(_, spot, site)| (spot, site)));
-    // Layers are told in the order they are written.
+    known.extend(new.map(spot_and_site));
     known.sort_by_key(|(spot, _)| spot.line);
 }
 
@@ -686,6 +696,10 @@ impl Placement<'_> {
                 }
                 for (earlier, places) in by_draft {
                     let Some(draft) = drafts.get_mut(earlier) else { continue };
+                    // The states read at all the places received count, those already told included.
+                    let received: Vec<Vec<_>> =
+                        places.iter().map(|one| one.iter().map(spot_and_site).collect()).collect();
+                    draft.reads.extend(reads_at(&received));
                     // What a scene above told is told by its new places only.
                     let is_new = |&(layer, spot, _): &(&'drawn Drawing, &'drawn Spot, &Site)| {
                         !told.contains_key(&(layer.shape.as_str(), spot))
@@ -703,8 +717,7 @@ impl Placement<'_> {
                     }
                     let shape = shapes_of(&new);
                     let new: Vec<Vec<(&Spot, &Site)>> =
-                        new.iter().map(|one| one.iter().map(|&(_, spot, site)| (spot, site)).collect()).collect();
-                    draft.reads.extend(reads_at(&new));
+                        new.iter().map(|one| one.iter().map(spot_and_site).collect()).collect();
                     let scene = scenes.get(draft.scene).map(|one| one.name.clone()).unwrap_or_default();
                     repeats.push(Repeat { shape, scene, places: spots_of(&new) });
                 }

@@ -1178,3 +1178,24 @@ fn a_place_already_told_in_part_is_not_counted_twice() {
     let six = "\"property\":\"opacity\",\"values\":[[\"0.5\"],[\"0.5\"],[\"0.5\"],[\"0.7\"],[\"0.7\"],[\"0.7\"]]";
     assert!(json.contains(six), "{json}");
 }
+
+#[test]
+fn a_place_already_told_still_gives_the_states_a_later_scene_reads() {
+    let pads = |names: &[&str]| {
+        let each: Vec<String> = names.iter().map(|name| format!("  include \"{name}.plm\"\n")).collect();
+        each.concat()
+    };
+    // One reaches more files than Two: it is told first, and there `on` is not a state.
+    let one = format!("scene One {{\n  let on = 0\n{}}}\n", pads(&["first", "pad_a", "pad_b"]));
+    let two = format!("scene Two {{\n  fact on = 0\n{}}}\n", pads(&["first"]));
+    let first = format!("part A {{\n{}}}\n", shown_cards(0, "on"));
+    let files = [
+        ("one.plm", one.as_str()),
+        ("two.plm", &two),
+        ("first.plm", &first),
+        ("pad_a.plm", "part PadA {\n}\n"),
+        ("pad_b.plm", "part PadB {\n}\n"),
+    ];
+    let map = map_of("states-of-a-told-place", &files);
+    assert!(step(&map).contains("state read by the places: on ("), "{map}");
+}

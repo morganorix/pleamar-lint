@@ -48,7 +48,9 @@ pub(in crate::model) fn push_new(found: &mut Vec<String>, value: &str) {
 pub struct Writing {
     /// As written.
     pub text: String,
-    /// The rank of the layer among those of the place, in the order they are painted.
+    /// Whether the layer is a zone.
+    pub is_zone: bool,
+    /// The rank of the layer among the shapes of the place, or among its zones, in the order they are written.
     pub layer: usize,
     /// The names of values it reads that nothing around it declares.
     pub reads: Vec<String>,
@@ -293,10 +295,14 @@ fn copies_of<'drawn>(
             .collect();
         let spot = Spot { path: path.to_owned(), line: first.line };
         let mut written: BTreeMap<String, Vec<Writing>> = BTreeMap::new();
-        for (layer, element) in stack.elements.iter().enumerate() {
+        let (mut shapes, mut zones) = (0, 0);
+        for element in &stack.elements {
+            let next = if element.is_zone { &mut zones } else { &mut shapes };
+            let (is_zone, layer) = (element.is_zone, *next);
+            *next += 1;
             for (name, text) in &element.written {
                 let reads = element.reads_of.get(name).cloned().unwrap_or_default();
-                written.entry(name.clone()).or_default().push(Writing { text: text.clone(), layer, reads });
+                written.entry(name.clone()).or_default().push(Writing { text: text.clone(), is_zone, layer, reads });
             }
         }
         let position = (!position.is_empty()).then(|| position.to_owned());

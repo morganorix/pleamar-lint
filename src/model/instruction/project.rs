@@ -89,9 +89,14 @@ impl Placement<'_> {
         scenes.into_iter().all(|scene| self.files.sees(file, self.files_of(scene)).contains(&target))
     }
 
-    /// A library that a step may change: neither generated nor set aside.
+    /// A file that a step may change: neither generated nor set aside.
+    pub(super) fn is_editable(&self, path: &str) -> bool {
+        !is_aside(path) && self.files.by_path.get(path).is_some_and(|file| !file.is_generated)
+    }
+
+    /// A library that a step may change.
     pub(super) fn is_editable_library(&self, path: &str) -> bool {
-        !is_aside(path) && self.files.by_path.get(path).is_some_and(|file| file.is_library && !file.is_generated)
+        self.is_editable(path) && self.is_library(path)
     }
 
     pub(super) fn is_new(&self, path: &str) -> bool {

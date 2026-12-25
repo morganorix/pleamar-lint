@@ -342,7 +342,7 @@ fn the_writings_of_two_shapes_of_one_place_are_a_list() {
     let json = project.told(&["--structure", "--format", "json"]);
     assert!(json.contains("\"values\":[[\"PAPER / 2\",\"INK\"],[\"PAPER / 3\",\"INK\"],[\"INK\"]]"), "{json}");
     let map = project.map();
-    assert!(step(&map).contains("color: PAPER / 2 or INK | PAPER / 3 or INK | INK"), "{map}");
+    assert!(step(&map).contains("color: PAPER / 2 and INK | PAPER / 3 and INK | INK"), "{map}");
 }
 
 #[test]
@@ -596,9 +596,13 @@ fn a_folder_without_a_library_is_said_and_the_next_one_is_not_called_the_first()
     assert!(!found.contains("the folder with the most generic components"), "{map}");
 }
 
+/// A box of 40 by 40 at `at`.
+fn plate(at: usize) -> String {
+    format!("  box {{ at: {at}, 0; size: 40, 40; corner: 8 }}\n")
+}
+
 #[test]
 fn a_layer_never_told_is_not_lost_under_a_repeat() {
-    let plate = |at: usize| format!("  box {{ at: {at}, 0; size: 40, 40; corner: 8 }}\n");
     let both = |at: usize| plate(at) + &format!("  box {{ at: {at}, 0; size: 20, 20; corner: 4 }}\n");
     let shared = format!("part S {{\n{}}}\n", both(0));
     let one = format!("scene One {{\n  include \"shared.plm\"\n{}{}}}\n", plate(100), plate(200));
@@ -612,7 +616,6 @@ fn a_layer_never_told_is_not_lost_under_a_repeat() {
 
 /// Two boxes, one over the other, that scene One sees apart and scene Two sees piled.
 fn apart_then_piled(name: &str, inner_opacity_of_two: &str) -> String {
-    let plate = |at: usize| format!("  box {{ at: {at}, 0; size: 40, 40; corner: 8 }}\n");
     let pile = |at: usize, opacity: &str| {
         plate(at) + &format!("  box {{ at: {at}, 0; size: 20, 20; corner: 4; opacity: {opacity} }}\n")
     };
@@ -834,4 +837,241 @@ fn the_reason_says_that_a_library_is_preferred_for_the_values_it_sees() {
     let reason =
         "new component in parts/measures.plm: parts/kit.plm lacks names that its fixed values read; a library of";
     assert!(step(&map).contains(reason), "{map}");
+}
+
+#[test]
+fn a_component_that_could_only_be_moved_is_cited_beside_the_one_to_call() {
+    let kit = format!("library Kit {{\n{}}}\n", component("Card", CARD));
+    let tile = component("Tile", CARD) + &twice("Tile");
+    let app = format!("import \"lib/kit.plm\"\nimport \"lib/rows.plm\"\n{}", scene(&(tile + &twice("Card") + ROWS)));
+    let map = map_of("call-and-move", &[("app.plm", &app), ("lib/kit.plm", &kit), ("lib/rows.plm", &rows(""))]);
+    let found = step(&map);
+    assert!(found.contains("call `Card` (lib/kit.plm:2"), "{map}");
+    assert!(found.contains("`Tile` (app.plm:") && found.contains("could only be moved"), "{map}");
+}
+
+#[test]
+fn the_states_read_at_the_places_of_later_scenes_are_told() {
+    let shared = format!("part S {{\n{}}}\n", cards(3, "456, 64"));
+    let one = "scene One {\n  include \"shared.plm\"\n}\n";
+    let card = "  box { at: 0, 900; size: 456, 64; corner: 16; show: on }\n";
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n  fact on = 0\n{card}}}\n");
+    let map = map_of("later-state", &[("one.plm", one), ("two.plm", &two), ("shared.plm", &shared)]);
+    assert!(step(&map).contains("state read by the places: on ("), "{map}");
+}
+
+/// The files of a scene whose most generic components are in `parts/`, which has no library it reaches.
+fn generics_in_parts(library: bool) -> Vec<(&'static str, String)> {
+    let dot = |name: &str| component(name, "ellipse { at: 2, 2; radius: 2 }");
+    let part = format!("part P {{\n{}{}{}{}}}\n", dot("Pip"), dot("Peg"), twice("Pip"), twice("Peg"));
+    let app = scene(&format!("  include \"parts/p.plm\"\n{}", cards(3, "456, 64")));
+    let mut files = vec![("app.plm", app), ("parts/p.plm", part)];
+    if library {
+        files.push(("parts/extra.plm", "library Extra {\n  let GAP = 4\n}\n".to_owned()));
+    }
+    files
+}
+
+fn project_of(name: &str, files: &[(&str, String)]) -> Project {
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, body)| (*path, body.as_str())).collect();
+    Project::new(name, &files)
+}
+
+#[test]
+fn a_library_the_scene_does_not_import_is_not_said_missing() {
+    let map = project_of("unreached-library", &generics_in_parts(true)).map();
+    let said = "parts/ holds generic components but the scene imports no library there that can be edited (parts/extra.plm is not imported)";
+    assert!(step(&map).contains(said), "{map}");
+}
+
+#[test]
+fn folders_passed_over_are_told_when_no_folder_fits() {
+    let project = project_of("no-folder-fits", &generics_in_parts(false));
+    let map = project.map();
+    assert!(step(&map).contains("new component in app.plm, where all its places are"), "{map}");
+    assert!(step(&map).contains("parts/ holds generic components but no library that can be edited"), "{map}");
+    let json = project.told(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"without_library\":[\"parts/\"]"), "{json}");
+}
+
+#[test]
+fn the_root_folder_is_worded_by_the_text_only() {
+    let app = scene(&format!("{GENERIC}{}", cards(3, "456, 64")));
+    let project = Project::new("root-folder", &[("app.plm", &app)]);
+    let map = project.map();
+    assert!(step(&map).contains("./ holds generic components"), "{map}");
+    let json = project.told(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"without_library\":[\"\"]"), "{json}");
+}
+
+#[test]
+fn a_scene_set_aside_that_calls_a_moved_component_imports_it() {
+    let card = format!("part C {{\n{}}}\n", component("Card", CARD));
+    let app = format!(
+        "import \"lib/rows.plm\"\n{}",
+        scene(&format!("  include \"parts/card.plm\"\n{}{ROWS}", twice("Card")))
+    );
+    let demo = "scene Demo {\n  include \"../parts/card.plm\"\n  Card()\n}\n";
+    let files =
+        [("app.plm", app.as_str()), ("parts/card.plm", &card), ("lib/rows.plm", &rows("")), ("tests/demo.plm", demo)];
+    let map = map_of("aside-caller", &files);
+    assert!(step(&map).contains("move `Card` into lib/components.plm"), "{map}");
+    assert!(step(&map).contains("tests/demo.plm adds `import \"../lib/components.plm\"`"), "{map}");
+}
+
+#[test]
+fn a_new_layer_on_a_told_one_says_what_it_is_piled_with() {
+    let both = |at: usize| plate(at) + &format!("  box {{ at: {at}, 0; size: 20, 20; corner: 4 }}\n");
+    let shared = format!("part S {{\n{}}}\n", both(0));
+    let one = format!("scene One {{\n  include \"shared.plm\"\n{}{}}}\n", plate(100), plate(200));
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n{}{}}}\n", both(300), both(400));
+    let map = map_of("piled-with", &[("one.plm", &one), ("two.plm", &two), ("shared.plm", &shared)]);
+    let inner = piece(&map, "box 20, 20, corner 4: 3 places");
+    assert!(inner.contains("one over the other with box 40, 40, corner 8, told under scene One"), "{map}");
+}
+
+#[test]
+fn a_drawing_receives_only_the_places_it_told_of_a_layer_of_two() {
+    let part = |name: &str, down| format!("part {name} {{\n{}}}\n", cards_from(down, 3, "456, 64"));
+    // One and Two reach more files than Three: they are told first.
+    let one = "scene One {\n  include \"first.plm\"\n  include \"pad_a.plm\"\n  include \"pad_b.plm\"\n}\n";
+    let two = "scene Two {\n  include \"second.plm\"\n  include \"pad_c.plm\"\n  include \"pad_d.plm\"\n}\n";
+    let three = format!(
+        "scene Three {{\n  include \"first.plm\"\n  include \"second.plm\"\n{}}}\n",
+        cards_from(2000, 1, "456, 64")
+    );
+    let files = [
+        ("one.plm", one),
+        ("two.plm", two),
+        ("three.plm", &three),
+        ("first.plm", &part("A", 0)),
+        ("second.plm", &part("B", 900)),
+        ("pad_a.plm", "part PadA {\n}\n"),
+        ("pad_b.plm", "part PadB {\n}\n"),
+        ("pad_c.plm", "part PadC {\n}\n"),
+        ("pad_d.plm", "part PadD {\n}\n"),
+    ];
+    let map = map_of("two-tellers", &files);
+    let found = step(&map);
+    assert!(found.contains("three.plm adds `import "), "{map}");
+    assert!(!found.contains("two.plm adds `import "), "{map}");
+}
+
+#[test]
+fn a_new_library_file_is_not_asked_when_none_is_created() {
+    let map = run("same-file-question", &cards(3, "456, 64"));
+    assert!(!step(&map).contains("name of a new library file"), "{map}");
+}
+
+#[test]
+fn the_callers_of_a_moved_component_count_for_a_new_library_too() {
+    let app = format!(
+        "import \"lib/rows.plm\"\nimport \"lib/callers.plm\"\n{}",
+        scene(&(component("Card", CARD) + "  LeftCard()\n  RightCard()\n" + ROWS))
+    );
+    let taken = "import \"callers.plm\"\nlibrary Components {\n  let GAP = 4\n}\n";
+    let files = [
+        ("app.plm", app.as_str()),
+        ("lib/components.plm", taken),
+        ("lib/callers.plm", &callers()),
+        ("lib/rows.plm", &rows("")),
+    ];
+    let map = map_of("new-callers", &files);
+    assert!(step(&map).contains("move `Card` into lib/components_2.plm, then call it"), "{map}");
+}
+
+#[test]
+fn two_lets_of_one_name_are_each_compared() {
+    let library = |name: &str| {
+        let shapes = cards_from(if name == "Rows" { 0 } else { 900 }, 2, "WIDE, 64");
+        format!(
+            "library {name} {{\n  let WIDE = 456\n  component {name}Cards() {{\n    size: 10, 10\n{shapes}  }}\n}}\n"
+        )
+    };
+    let calls = format!("{DOT_CALLS}  RowsCards()\n  MoreCards()\n");
+    let app = format!("import \"parts/kit.plm\"\nimport \"lib/rows.plm\"\nimport \"lib/more.plm\"\n{}", scene(&calls));
+    let files = [
+        ("app.plm", app.as_str()),
+        ("parts/kit.plm", DOTS),
+        ("lib/rows.plm", &library("Rows")),
+        ("lib/more.plm", &library("More")),
+    ];
+    let map = map_of("two-lets", &files);
+    let found = step(&map);
+    assert!(found.contains("`WIDE` (lib/rows.plm:2"), "{map}");
+    assert!(found.contains("`WIDE` (lib/more.plm:2"), "{map}");
+}
+
+#[test]
+fn a_zone_and_a_shape_are_not_mixed_by_their_rank() {
+    let mut shapes = String::new();
+    for at in 0..3 {
+        let place = format!("at: {at}, {}", at * 90);
+        let shape = format!("  box {{ {place}; size: WIDE, 64; corner: 16 }}\n");
+        let zone = format!("  zone box z{at} {{ {place}; size: TALL, 64; corner: 16 }}\n");
+        let both = if at == 1 { zone + &shape } else { shape + &zone };
+        shapes.push_str(&both);
+    }
+    let app = format!(
+        "import \"parts/measures.plm\"\nimport \"parts/kit.plm\"\n{}",
+        scene(&format!("  let TALL = 456\n{DOT_CALLS}{shapes}"))
+    );
+    let measures = "library Measures {\n  let WIDE = 456\n}\n";
+    let map = map_of("zone-rank-two", &[("app.plm", &app), ("parts/kit.plm", DOTS), ("parts/measures.plm", measures)]);
+    assert!(step(&map).contains("`TALL` (app.plm:"), "{map}");
+}
+
+#[test]
+fn a_name_that_is_not_a_let_in_the_library_is_a_collision_too() {
+    let kit = DOTS.replace("  let SEEN = #112233\n", "  prop WIDE = 0\n");
+    let app = format!(
+        "import \"parts/kit.plm\"\n{}",
+        scene(&format!("  let WIDE = 456\n{DOT_CALLS}{}", cards(3, "WIDE, 64")))
+    );
+    let map = map_of("prop-taken", &[("app.plm", &app), ("parts/kit.plm", &kit)]);
+    let said = "does not see `WIDE` (app.plm:3; `WIDE` there is already declared otherwise, parts/kit.plm:2)";
+    assert!(step(&map).contains(said), "{map}");
+}
+
+#[test]
+fn a_name_declared_by_a_component_hides_the_let_of_the_scene() {
+    let declarations = [
+        "pages TONE {\n      page a \"A\" { }\n    }",
+        "windows TONE max 2",
+        "hints TONE { keys: \"as\" }",
+        "mount \"unit.plm\" Unit() as TONE",
+    ];
+    for (number, declaration) in declarations.iter().enumerate() {
+        let mut shapes = format!("  component Row() {{\n    {declaration}\n");
+        for at in 0..3 {
+            writeln!(shapes, "    box {{ at: {at}, {}; size: 456, 64; corner: 16; color: TONE }}", at * 90).unwrap();
+        }
+        shapes.push_str("  }\n  Row()\n");
+        let map = dotted(&format!("declared-{number}"), "  let TONE = #445566\n", &shapes);
+        assert!(step(&map).contains("fixed: color: TONE"), "{map}");
+        assert!(!step(&map).contains("does not see"), "{map}");
+    }
+}
+
+#[test]
+fn a_local_let_is_followed_to_the_names_of_the_scene() {
+    let mut shapes = "  let WIDE = 456\n  component Row() {\n    let HALF = WIDE\n    let W = HALF\n".to_owned();
+    for at in 0..3 {
+        writeln!(shapes, "    box {{ at: {at}, {}; size: W, 64; corner: 16 }}", at * 90).unwrap();
+    }
+    shapes.push_str("  }\n  Row()\n");
+    let map = dotted("local-let", "", &shapes);
+    assert!(step(&map).contains("parts/kit.plm does not see `WIDE` (app.plm:7)."), "{map}");
+}
+
+#[test]
+fn piled_layers_are_not_told_as_a_choice() {
+    let mut shapes = String::new();
+    for at in 0..3 {
+        for tone in ["HIDDEN", "SEEN"] {
+            writeln!(shapes, "  box {{ at: {at}, {}; size: 456, 64; corner: 16; color: {tone} }}", at * 90).unwrap();
+        }
+    }
+    let map = dotted("piled-and", "  let HIDDEN = #445566\n", &shapes);
+    assert!(step(&map).contains("color: HIDDEN and SEEN"), "{map}");
 }

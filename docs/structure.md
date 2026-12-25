@@ -180,7 +180,8 @@ step is [the second one](#the-second-step-components). The thresholds below are 
   | bypassed | a drawing is copied and there are generic components |
   | present | nothing copied, there are generic components |
   | not needed | neither |
-  | to check | an import is not found (where the answer would be absent or not needed), or generated files hide a repetition |
+  | to check | an import is not found (where the answer would be absent or not needed), or generated files hide a
+  repetition |
 
 - **Scenes that share no file** (modules of one repository) are never added up. A drawing copied in one group of
   scenes and also written in another is told in one line, and no merge is proposed.
@@ -201,9 +202,13 @@ when the command targets such a scene, it is judged as the others, as for the va
   are always at the same positions of the same blocks (the layers of one plate) are one entry, in the order they are
   written. A drawing told under an earlier scene is not told in full again: a reference names that scene and gives
   only the new places; a layer of that pile that no earlier scene told is an entry of its own. What is fixed and
-  what differs count these new places too. For each: measures, places, what is fixed (goes into the component), what differs
+  what differs count these new places too. For each: measures, places, what is fixed (goes into the component), what
+  differs
   (parameters, with the value of each place when there are few and short), and the states read (passed by the
-  caller). A measure written under several names is told with each, joined by ` or ` (never `/`, which divides).
+  caller). A measure written under several names is told with each, joined by ` or ` (never `/`, which divides); the
+  values of layers one above the other are joined by ` and `. A layer that no earlier scene told, piled on a told one,
+  says with which drawing and under which scene. A layer told by two earlier entries gives each only the places it
+  told; a new place of such a layer goes to the first of them.
 - **Destination.** A component is a destination only when it carries all the layers of the drawing and every place
   can call it, with an `import` if needed and never in a circle. Otherwise the step says why it is not.
 
@@ -211,7 +216,8 @@ when the command targets such a scene, it is judged as the others, as for the va
   |---|---|
   | a component carries the drawing and the places can call it | call it |
   | several do | a question, the default being the most called |
-  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it; several are a question too |
+  | it is outside a library, another file needs it, it reads no state | move it into a library, then call it; several
+  are a question too |
   | else, and there are generic components | a new component in a library of the folder with the most of them |
   | no generic component, all places in one file | a new component in that file |
   | no generic component, several files | a new library |
@@ -222,13 +228,18 @@ when the command targets such a scene, it is judged as the others, as for the va
   that lack some of those names. When none sees them, the destination stays the same and the step tells each name it
   does not see, where it is declared and what to do with it; when the name is already another `let` there, it says
   where, as the value has to be renamed or become a parameter. A value written without a name is always seen. The
-  names are those that the drawing reads and that no block around it declares (a parameter, a turn variable, a
-  local `let` are not), and a name that nothing resolves is never said unseen.
+  names are those that the drawing reads and that no block around it declares (a parameter, a turn variable, what
+  `pages`, `windows`, `hints` or `mount … as` declares, a local `let` are not; a local `let` is followed to the names
+  it reads itself), and a name that nothing resolves is never said unseen. A name that the library declares otherwise
+  than by a `let` (`prop`, `spring`…) is a collision too. When two places write one name with two `let`s, each is
+  compared.
 
   Generic components count for their folder whether or not they are in a library. The folder is one the scene
   reaches and that has a library the places can import without a circle; the line says why that library, and names
-  the folders ranked before it that have no library to edit. When a component is moved, the files that call it count
-  as places for the circle: they import its library too. A new
+  the folders ranked before it that have no library to edit, or none that the scene imports. Those are told whatever
+  the destination ends up being. A component that could only be moved, when another can be called, is cited too. When
+  a component is moved, the files that call it count as places for the circle: they import its library too, scenes set
+  aside included, or they would no longer compile. A new
   library goes in a folder named `components` (the whole name) that the concerned scenes reach, else in the folder
   of the places; `components/` is created only when two libraries are needed.
 
@@ -237,7 +248,8 @@ when the command targets such a scene, it is judged as the others, as for the va
   [language reference](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md)),
   the questions of meaning with their default, the checks (text, images, this map, the checks of the project) and
   when the step is done. The name of a component is asked only when one is to be written. The scenes to film are
-  those with places to replace, new places of a drawing told above included. The linter cannot know what was left on purpose: a later run tells it again.
+  those with places to replace, new places of a drawing told above included. The linter cannot know what was left on
+  purpose: a later run tells it again.
 
 ## JSON
 
@@ -247,9 +259,11 @@ renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and com
 `common_value`), `unnameable`, `component_instruction` (`null` unless the second step is given: `scenes`, each with
 `name`, `path`, `pieces` of `shape`, `places`, `fixed` (`property`, `values`: each writing), `parameters`
 (`property`, `values`: for each place, its writings), `state`, `destination` (`kind`: `call`, `generic folder`,
-`same file` or `library`, `candidates`, `passed_over`, `without_library`, and `without_values` when a library lacks names that the values read), `moved` (`component`, `unseen_by`,
+`same file` or `library`, `candidates`, `passed_over`, `without_library` (the folders without a library to edit, `""`
+being the root of the project; both lists are given whatever the kind), and `without_values` when a library lacks
+names that the values read), `moved` (`component`, `unseen_by`,
 `others`), `refused`, `unseen` (`name`, `path`, `line`, and `taken` (`path`, `line`) when the name is another `let`
-there) and `importers`, `again` (`shape`,
+there), `piled` (`shape`, `scene`; only when there are some) and `importers`, `again` (`shape`,
 `scene`, `places`) and `more`; then `check`, `filmed`, `known_names`,
 `unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the
@@ -257,7 +271,9 @@ files set aside that write cited values, each with its count of places), `units`
 `repeated`, `places`, `generic`, `apart` and `scenes`, each with `name`, `path`, `aside`, `answer`, `drawings` with
 `shape`, `places`, `varies`, `state` and `candidates`, and `animations` with `spring`, `places` and `state`; every
 drawing is there, not five), and
-`text`: every line of the text output, without its indentation. Places are one entry each, not grouped.
+`text`: every line of the text output, without its indentation. Places are one entry each, not grouped. In a piece,
+`parameters.values` may be longer than `places`: `places` lists those of the scene that tells the entry, and `values`
+also those that later scenes add (`again`), because the component takes a parameter for them too.
 
 ## What the map says
 

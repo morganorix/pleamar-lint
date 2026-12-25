@@ -1,7 +1,7 @@
 //! The lines of the second step, written so that a person or a program without any other context
 //! can follow it. The rules of the language it tells were tried with `pleamar --check`.
 
-use crate::model::instruction::{Called, ComponentStep, Home, Piece, Refused, SceneStep, Unseen, Why};
+use crate::model::instruction::{Called, ComponentStep, Home, Piece, Refused, SceneStep, Skipped, Unseen, Why};
 use crate::view::common::{
     ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines, unchecked_files,
 };
@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Between two writings of one measure: never `/`, which divides.
 const OR: &str = " or ";
+
+/// Between the writings of the layers of one place: all of them are written.
+const AND: &str = " and ";
 
 /// The longest value, and the most places, whose values are written one by one.
 const SHORT: usize = 40;
@@ -33,6 +36,9 @@ fn refused_line(one: &Refused) -> String {
             "    {name} is declared outside a library and {file} cannot import it; it reads {}, so it cannot be moved: not the destination",
             one.called.uses.join(", ")
         ),
+        Why::Movable(file) => format!(
+            "    {name} draws it too; it is declared outside a library and {file} cannot import it, so it could only be moved: not the destination"
+        ),
     }
 }
 
@@ -42,13 +48,14 @@ fn unseen_line(path: &str, unseen: &[Unseen]) -> String {
         .iter()
         .map(|one| {
             let taken = one.taken.as_ref().map_or_else(String::new, |other| {
-                format!("; `{}` there is already another `let`, {}:{}", one.name, other.path, other.line)
+                let what = if other.is_let { "another `let`" } else { "declared otherwise" };
+                format!("; `{}` there is already {what}, {}:{}", one.name, other.spot.path, other.spot.line)
             });
             format!("`{}` ({}:{}{taken})", one.name, one.path, one.line)
         })
         .collect();
     let renamed = if unseen.iter().any(|one| one.taken.is_some()) {
-        ". A name that is already another `let` there cannot move as it is: rename it or make it a parameter"
+        ". A name that is already taken there cannot move as it is: rename it or make it a parameter"
     } else {
         ""
     };
@@ -56,6 +63,42 @@ fn unseen_line(path: &str, unseen: &[Unseen]) -> String {
         "    {path} does not see {}. Default: for each, move that `let` into {path} when the file that declares it already imports {path} or can import it without a circle (add that import), else make it a parameter of the component{renamed}",
         each.join(", ")
     )
+}
+
+/// Why no library of the folders ranked before the destination is the one.
+fn skipped_reasons(skipped: &Skipped) -> Vec<String> {
+    let folder_name = |folder: &str| if folder.is_empty() { "./".to_owned() } else { folder.to_owned() };
+    let mut reasons = Vec::new();
+    let none: Vec<String> = skipped
+        .without_library
+        .iter()
+        .filter(|one| one.unreached.is_empty())
+        .map(|one| folder_name(&one.folder))
+        .collect();
+    if !none.is_empty() {
+        let verb = if none.len() == 1 { "holds" } else { "hold" };
+        reasons.push(format!("{} {verb} generic components but no library that can be edited", none.join(", ")));
+    }
+    for one in skipped.without_library.iter().filter(|one| !one.unreached.is_empty()) {
+        let verb = if one.unreached.len() == 1 { "is" } else { "are" };
+        reasons.push(format!(
+            "{} holds generic components but the scene imports no library there that can be edited ({} {verb} not imported)",
+            folder_name(&one.folder),
+            one.unreached.join(", ")
+        ));
+    }
+    if !skipped.passed_over.is_empty() {
+        reasons.push(format!("{} would be imported in a circle", skipped.passed_over.join(", ")));
+    }
+    reasons
+}
+
+/// What was ranked before a destination that is not in a generic folder.
+fn skipped_line(skipped: &Skipped, lines: &mut Vec<String>) {
+    let reasons = skipped_reasons(skipped);
+    if !reasons.is_empty() {
+        lines.push(format!("    not in a generic folder: {}", reasons.join("; ")));
+    }
 }
 
 fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
@@ -80,6 +123,9 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             "    destination: move `{}` into {path}, then call it in place of each drawing; if it cannot be moved, write a new component in {path} under another name",
             one.component.name
         ));
+        if !matches!(home, Home::Folder { .. }) {
+            skipped_line(&piece.skipped, lines);
+        }
         return;
     }
     match home {
@@ -95,18 +141,8 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             }
             lines.push(format!("    destination: call {} in place of each drawing that is not in it", said(first)));
         }
-        Home::Folder { path, generics, passed_over, without_values, without_library, is_top } => {
-            let mut reasons = Vec::new();
-            if !without_library.is_empty() {
-                let verb = if without_library.len() == 1 { "holds" } else { "hold" };
-                reasons.push(format!(
-                    "{} {verb} generic components but no library that can be edited",
-                    without_library.join(", ")
-                ));
-            }
-            if !passed_over.is_empty() {
-                reasons.push(format!("{} would be imported in a circle", passed_over.join(", ")));
-            }
+        Home::Folder { path, generics, without_values, is_top } => {
+            let mut reasons = skipped_reasons(&piece.skipped);
             if !without_values.is_empty() {
                 let verb = if without_values.len() == 1 { "lacks" } else { "lack" };
                 reasons.push(format!("{} {verb} names that its fixed values read", without_values.join(", ")));
@@ -124,15 +160,17 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
         }
         Home::SameFile(path) => {
             lines.push(format!("    destination: new component in {path}, where all its places are"));
+            skipped_line(&piece.skipped, lines);
         }
         Home::Library { path, .. } => {
             lines.push(format!("    destination: new component in {path}, a library: its places are in several files"));
+            skipped_line(&piece.skipped, lines);
         }
     }
 }
 
 fn parameter_line(property: &str, values: &[Vec<String>], has_later_values: bool) -> String {
-    let values: Vec<String> = values.iter().map(|writings| writings.join(OR)).collect();
+    let values: Vec<String> = values.iter().map(|writings| writings.join(AND)).collect();
     let is_short = values.len() <= MOST && values.iter().all(|value| value.chars().count() <= SHORT);
     if is_short {
         let later = if has_later_values { ", then of those told under later scenes" } else { "" };
@@ -146,11 +184,12 @@ fn piece_lines(piece: &Piece, lines: &mut Vec<String>) {
     lines.push(format!("  - {}: {}", piece.shape, counted(piece.places.len(), "place")));
     lines.extend(spot_lines(piece.places.iter().flatten()));
     if !piece.fixed.is_empty() {
-        let each: Vec<String> =
-            piece.fixed.iter().map(|(name, writings)| format!("{name}: {}", writings.join(OR))).collect();
+        let each = piece.fixed.iter().map(|(name, choices)| {
+            let choices: Vec<String> = choices.iter().map(|layers| layers.join(AND)).collect();
+            format!("{name}: {}", choices.join(OR))
+        });
         // `at: from: 0, 0` says `from:` once.
-        let each: Vec<String> =
-            each.into_iter().map(|one| one.replace("at: at:", "at:").replace("from: from:", "from:")).collect();
+        let each: Vec<String> = each.map(|one| one.replace("at: at:", "at:").replace("from: from:", "from:")).collect();
         lines.push(format!("    fixed: {}", each.join("; ")));
     }
     let parameters = piece.parameters.iter();
@@ -159,6 +198,11 @@ fn piece_lines(piece: &Piece, lines: &mut Vec<String>) {
         lines.push(format!(
             "    state read by the places: {} (the caller passes it; a generic component reads no state of the scene)",
             piece.reads.join(", ")
+        ));
+    }
+    for (shape, scene) in &piece.piled {
+        lines.push(format!(
+            "    one over the other with {shape}, told under scene {scene}: keep them together, in the order they are written"
         ));
     }
     home_lines(piece, lines);
@@ -217,7 +261,7 @@ fn file_lines(step: &ComponentStep, lines: &mut Vec<String>) {
 const NEW_COMPONENT: [&str; 7] = [
     "take the images told under checks, before any change",
     "take one drawing of the list and answer the questions below for it; if you leave it, note why and take the next one",
-    "write the component from its first place, with a parameter for each thing that differs; shapes and zones that are one above the other go together, in the order they are written; a fixed measure told with ` or ` is one per shape, or one value written under several names: check they are equal and write one that the file of the component sees",
+    "write the component from its first place, with a parameter for each thing that differs; shapes and zones that are one above the other go together, in the order they are written; values joined with ` and ` are one per shape; a fixed measure told with ` or ` is one value written under several names: check they are equal and write one that the file of the component sees",
     "replace that first place by the call, where the drawing was (things are painted in the order they are written)",
     "run `pleamar --check` on the scenes",
     "replace the other places one at a time, checking after each",
@@ -281,7 +325,7 @@ fn question_lines(step: &ComponentStep, lines: &mut Vec<String>) {
         lines.push(component_name_line(&step.known_names));
     }
     let is_new_library = |piece: &Piece| matches!(piece.home, Some(Home::Library { is_new: true, .. }));
-    if pieces().any(|piece| !is_call(piece) || is_new_library(piece)) {
+    if pieces().any(is_new_library) {
         lines.push("- name of a new library file: the one told is provisional. Default: keep it".to_owned());
     }
 }

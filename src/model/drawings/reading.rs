@@ -83,6 +83,8 @@ pub(in crate::model) struct Drawn {
     pub(super) motions: Vec<Motion>,
     /// The `let`s outside components; a name that is not a fixed `let` is `Unfixed`.
     pub(super) lets: BTreeMap<String, Vec<Atom>>,
+    /// The line of each of those names.
+    pub(in crate::model) lines: BTreeMap<String, usize>,
     /// What each of those `let`s holds, as words.
     pub(super) texts: BTreeMap<String, Vec<Word>>,
 }
@@ -93,6 +95,31 @@ struct Local {
     atoms: Vec<Atom>,
     /// The words of a `let`; nothing for what belongs to the place.
     text: Option<Vec<Word>>,
+}
+
+/// The name that `statement` declares by another word than its second one: the fact of `pages`, the model
+/// of `hints`, the windows of `windows`, the interface of `mount … as`.
+fn named_by(statement: &[Token]) -> Option<&str> {
+    let name = match name_of(statement.first())? {
+        "pages" | "windows" | "hints" if !is_mark(statement.get(1), ":") => statement.get(1),
+        "mount" => {
+            let [.., word, name] = statement else { return None };
+            return name_of(Some(name)).filter(|_| name_of(Some(word)) == Some("as"));
+        }
+        _ => None,
+    };
+    name_of(name)
+}
+
+/// The names of values among `words`, those that a local `let` reads included.
+fn free_names(words: &[Word], found: &mut Vec<String>) {
+    for word in words {
+        match word {
+            Word::Name(name) if !name.contains('.') => push_new(found, name),
+            Word::Local(_, held, _) => free_names(held, found),
+            _ => {}
+        }
+    }
 }
 
 /// The words of `words`, those of the `let`s it holds counted too.
@@ -175,13 +202,7 @@ impl Walk {
     /// a function nor a dotted name.
     fn free_values(&self, tokens: &[Token]) -> Vec<String> {
         let mut found = Vec::new();
-        for word in self.words(tokens) {
-            if let Word::Name(name) = word
-                && !name.contains('.')
-            {
-                push_new(&mut found, &name);
-            }
-        }
+        free_names(&self.words(tokens), &mut found);
         found
     }
 
@@ -214,7 +235,7 @@ impl Walk {
     }
 
     /// Declares `name`, for the block or for the file.
-    fn declare(&mut self, name: &str, mut value: Vec<Atom>, mut text: Option<Vec<Word>>) {
+    fn declare(&mut self, name: &str, line: usize, mut value: Vec<Atom>, mut text: Option<Vec<Word>>) {
         // A local value is copied where it is read: a chain of them would grow without end.
         if value.len() > LONGEST || value.contains(&Atom::Unfixed) {
             value = vec![Atom::Unfixed];
@@ -229,6 +250,7 @@ impl Walk {
         if let Some(text) = text {
             self.found.texts.insert(name.to_owned(), text);
         }
+        self.found.lines.insert(name.to_owned(), line);
         self.found.lets.insert(name.to_owned(), value);
     }
 
@@ -292,6 +314,7 @@ impl Walk {
 
     fn open(&mut self, statement: &[Token]) {
         let head = name_of(statement.first()).unwrap_or_default();
+        self.declare_named(statement);
         self.opened += 1;
         let inherited = self.blocks.last().and_then(|block| block.component.clone());
         let mut block = Block { number: self.opened, component: inherited, ..Block::default() };
@@ -360,29 +383,38 @@ impl Walk {
         }
     }
 
+    fn declare_named(&mut self, statement: &[Token]) {
+        if let Some(name) = named_by(statement) {
+            let line = statement.first().map_or(0, |token| token.line);
+            self.declare(name, line, vec![Atom::Unfixed], None);
+        }
+    }
+
     fn statement(&mut self, statement: &[Token], ends: Option<&str>) {
         if ends == Some("{") {
             self.open(statement);
             return;
         }
         let head = name_of(statement.first()).unwrap_or_default();
+        let line = statement.first().map_or(0, |token| token.line);
+        self.declare_named(statement);
         if head == "let" {
             if let (Some(name), true) = (name_of(statement.get(1)), is_mark(statement.get(2), "=")) {
                 let after = statement.get(3..).unwrap_or_default();
                 let value = atoms(after, |one| self.atoms_of(one));
                 let text = self.words(after);
-                self.declare(name, value, Some(text));
+                self.declare(name, line, value, Some(text));
             }
         } else if head == "prop" || head == "follow" {
             if head == "prop"
                 && let Some(name) = name_of(statement.get(1))
             {
-                self.declare(name, vec![Atom::Unfixed], None);
+                self.declare(name, line, vec![Atom::Unfixed], None);
             }
             self.motion(head, statement);
         } else if DECLARING.contains(&head) && !is_mark(statement.get(1), ":") {
             if let Some(name) = name_of(statement.get(1)) {
-                self.declare(name, vec![Atom::Unfixed], None);
+                self.declare(name, line, vec![Atom::Unfixed], None);
             }
         } else if is_mark(statement.get(1), ":") && !self.blocks.iter().any(|block| block.is_rule) {
             self.property(head, statement.get(2..).unwrap_or_default());

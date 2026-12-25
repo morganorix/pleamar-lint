@@ -4,7 +4,7 @@
 use crate::core::quote::quoted;
 use crate::model::drawings::{Drawings, Spot};
 use crate::model::instruction::{
-    Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, Target, Why,
+    Advice, Called, ComponentStep, Entry, Home, Instruction, Moved, Piece, Refused, Repeat, Skipped, Target, Why,
 };
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
@@ -136,7 +136,7 @@ fn instruction(step: Option<&Instruction>) -> String {
     )
 }
 
-fn home(home: &Home) -> String {
+fn home(home: &Home, skipped: &Skipped) -> String {
     let (kind, path, name, is_new) = match home {
         Home::Call(called) => {
             let first = called.first().map(|one| &one.component);
@@ -150,14 +150,9 @@ fn home(home: &Home) -> String {
         Home::Call(candidates) => list(candidates.iter().map(called)),
         _ => list([]),
     };
-    let passed_over = match home {
-        Home::Folder { passed_over, .. } => strings(passed_over),
-        _ => list([]),
-    };
-    let without_library = match home {
-        Home::Folder { without_library, .. } => strings(without_library),
-        _ => list([]),
-    };
+    let passed_over = strings(&skipped.passed_over);
+    let folders: Vec<String> = skipped.without_library.iter().map(|one| one.folder.clone()).collect();
+    let without_library = strings(&folders);
     // Told only when a library was preferred for the values it sees.
     let without_values = match home {
         Home::Folder { without_values, .. } if !without_values.is_empty() => {
@@ -204,6 +199,7 @@ fn refused(one: &Refused) -> String {
         Why::Layers(shapes) => ("layers", strings(shapes), None),
         Why::Circle => ("circle", list([]), None),
         Why::Unseen(file) => ("unseen", list([]), Some(file.as_str())),
+        Why::Movable(file) => ("movable", list([]), Some(file.as_str())),
     };
     format!(
         "{{\"component\":{},\"why\":{},\"layers\":{layers},\"unseen_by\":{}}}",
@@ -223,10 +219,15 @@ fn repeat(one: &Repeat) -> String {
 }
 
 fn piece(piece: &Piece) -> String {
-    let fixed = piece
-        .fixed
-        .iter()
-        .map(|(name, writings)| format!("{{\"property\":{},\"values\":{}}}", quoted(name), strings(writings)));
+    let fixed = piece.fixed.iter().map(|(name, choices)| {
+        let mut writings: Vec<String> = Vec::new();
+        for writing in choices.iter().flatten() {
+            if !writings.contains(writing) {
+                writings.push(writing.clone());
+            }
+        }
+        format!("{{\"property\":{},\"values\":{}}}", quoted(name), strings(&writings))
+    });
     let parameters = piece.parameters.iter().map(|one| {
         let values = list(one.values.iter().map(strings));
         format!("{{\"property\":{},\"values\":{values}}}", quoted(&one.property))
@@ -235,18 +236,21 @@ fn piece(piece: &Piece) -> String {
         piece.importers.iter().map(|(file, path)| format!("{{\"file\":{},\"import\":{}}}", quoted(file), quoted(path)));
     let unseen = piece.unseen.iter().map(|one| {
         let taken = one.taken.as_ref().map_or_else(String::new, |other| {
-            format!(",\"taken\":{{\"path\":{},\"line\":{}}}", quoted(&other.path), other.line)
+            format!(",\"taken\":{{\"path\":{},\"line\":{}}}", quoted(&other.spot.path), other.spot.line)
         });
         format!("{{\"name\":{},\"path\":{},\"line\":{}{taken}}}", quoted(&one.name), quoted(&one.path), one.line)
     });
+    let piled =
+        piece.piled.iter().map(|(shape, scene)| format!("{{\"shape\":{},\"scene\":{}}}", quoted(shape), quoted(scene)));
+    let piled = if piece.piled.is_empty() { String::new() } else { format!(",\"piled\":{}", list(piled)) };
     format!(
-        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"moved\":{},\"refused\":{},\"unseen\":{},\"importers\":{}}}",
+        "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"moved\":{},\"refused\":{},\"unseen\":{},\"importers\":{}{piled}}}",
         quoted(&piece.shape),
         list(piece.places.iter().map(|layers| spots(layers))),
         list(fixed),
         list(parameters),
         strings(&piece.reads),
-        piece.home.as_ref().map_or_else(|| "null".to_owned(), home),
+        piece.home.as_ref().map_or_else(|| "null".to_owned(), |one| home(one, &piece.skipped)),
         moved(piece.moved.as_ref()),
         list(piece.refused.iter().map(refused)),
         list(unseen),

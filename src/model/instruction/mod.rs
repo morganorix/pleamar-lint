@@ -12,8 +12,10 @@ use crate::model::structure::Construction;
 use crate::model::values::{Answer, Files, Judgement, Local, Sort, Value, judgement};
 use project::Placement;
 
-pub use components::{Called, ComponentStep, Home, Moved, Parameter, Piece, Refused, Repeat, SceneStep, Why};
-pub use measures::Unseen;
+pub use components::{
+    Called, ComponentStep, Home, Moved, NoLibrary, Parameter, Piece, Refused, Repeat, SceneStep, Skipped, Why,
+};
+pub use measures::{Taken, Unseen};
 use std::collections::BTreeSet;
 
 /// How many values an instruction cites.

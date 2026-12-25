@@ -8,6 +8,11 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- `--structure`, step 2: a component that could only be moved is cited beside the one to call; the folders passed over
+  are told whatever the destination; a scene set aside that calls a moved component is given its `import`; a layer
+  piled on a told one says so; a name declared otherwise than by a `let` in the library is a collision; names declared
+  by `pages`, `windows`, `hints` and `mount … as`, and local `let`s, are followed; values of piled layers are joined
+  by ` and `. JSON gains `piled` and the refusal `movable`.
 - `--structure`, step 2: the library proposed for a new component is one that sees the names of its fixed values
   when its folder has one; else each name it does not see is told, with its declaration and what to do. Each layer
   needs its own value, a name that is already another `let` there is said, and so is why a library was preferred.

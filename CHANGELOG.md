@@ -8,6 +8,9 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `--structure`: values `to check` are named first (`values`, also in `later.to_check_first`); an animation that reads
+  a state says it is not compared further; the note on surnamed imports of step 4 also covers an alias written by the
+  scene of a part; pages with nothing to cut give way to finishing.
 - `--structure`: drawings `to check` are named (`generic components`, also in `later.to_check_first`). Steps 3 to 5:
   what an animation does not compare is said so; mixed gestures name their scenes and entries; a stage with nothing
   to propose gives way to the next one and keeps its `left as it is` lines; `import` lines are spoken of only when one

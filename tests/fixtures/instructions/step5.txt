@@ -7,7 +7,7 @@ scene App (app.plm)
       places:
         app.plm:5,9,13
       fixed (goes into the component): the movement or the shape itself, with its spring
-      varies: the state `there`, passed by the caller
+      varies: the state `there`, passed by the caller; not compared further: read the places
       destination: app.plm (complete)
 gestures, in order, one entry at a time
 1. read every place cited and keep only those that play one role

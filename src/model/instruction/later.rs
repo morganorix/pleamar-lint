@@ -33,6 +33,9 @@ pub(super) struct Left {
 /// Said of what varies in an animation that reads no state: the copies are not compared further.
 const NOT_COMPARED: &str = "not compared: read the places";
 
+/// Said of an animation that reads a state: nothing but that state is compared.
+const NOT_COMPARED_FURTHER: &str = "not compared further: read the places";
+
 /// Why a sequence or a drawing with no possible destination is not proposed.
 const NO_HOME: &str = "no file that a step may change can hold the component (not a test, an example, a prototype or a generated file): not proposed";
 
@@ -276,8 +279,13 @@ impl Placement<'_> {
             format!("in {}, where the block was, write: include \"{}\"", file.path, relative(&file.path, &destination)),
             "the new file needs no `import`: a part reads what the scene and its other parts import".to_owned(),
         ];
-        let has_surname =
-            self.files.by_path.get(file.path.as_str()).is_some_and(|written| written.joins != written.imports);
+        // A part reads what the scene and its other parts import: the surname may be written there.
+        // A library or a mounted file of the scene keeps its imports to itself.
+        let shared = self.files_of(&scene.path).iter().map(String::as_str);
+        let shared = shared.filter(|path| !self.is_library(path) && !self.map.mounted.contains(*path));
+        let has_surname = std::iter::once(file.path.as_str())
+            .chain(shared)
+            .any(|path| self.files.by_path.get(path).is_some_and(|written| written.joins != written.imports));
         if has_surname {
             notes.push("a component imported `as name` is called `name.Component` there too; a value of that library is read without the name".to_owned());
         }
@@ -311,8 +319,9 @@ impl Placement<'_> {
         };
         let state = one.state.iter().map(|read| format!("the state `{read}`, passed by the caller"));
         let mut varies: Vec<String> = one.varies.iter().cloned().chain(state).collect();
-        if varies.is_empty() && !one.is_compared {
-            varies.push(NOT_COMPARED.to_owned());
+        if !one.is_compared {
+            let said = if varies.is_empty() { NOT_COMPARED } else { NOT_COMPARED_FURTHER };
+            varies.push(said.to_owned());
         }
         Ok(Task {
             title: one.title.clone(),
@@ -365,7 +374,8 @@ impl Placement<'_> {
                 if !found.is_empty() {
                     (kind, scenes) = (Some(TaskKind::Page), found);
                 }
-            } else if stages.finishing() == "to do" {
+            }
+            if scenes.is_empty() && stages.finishing() == "to do" {
                 let (found, why) = self.finishing_tasks(drawn);
                 if !found.is_empty() || !why.is_empty() {
                     (kind, scenes) = (Some(TaskKind::Finishing), found);

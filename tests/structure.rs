@@ -492,6 +492,13 @@ fn a_long_file_with_several_pages_written_in_place_is_told() {
     assert!(map.contains("doubt: app.plm"), "{map}");
 }
 
+/// The part of a long file with two pages, and the scene that includes it after `imports`.
+fn long_part(name: &str, imports: &str) -> Project {
+    let part = pages(1002, SECOND_PAGE).replace("scene App {\n  surface { size: 100, 100 }\n", "part Long {\n");
+    let scene = format!("{imports}scene App {{\n  surface {{ size: 100, 100 }}\n  include \"long.plm\"\n}}\n");
+    Project::new(name, &[("app.plm", &scene), ("long.plm", &part), ("atoms.plm", ATOMS)])
+}
+
 /// The same movement written `count` times: a property, what it follows and the reset.
 fn moving(count: usize) -> String {
     let mut scene = String::new();
@@ -780,6 +787,12 @@ fn the_json_tells_each_sequence_once_and_the_text_counts_the_quiet_scenes() {
     let project_wide = later.split(",\"scenes\":").next().unwrap();
     assert_eq!(project_wide.matches("\"calls\":").count(), 1, "{json}");
     assert!(later.contains("\"name\":\"Quiet\""), "{json}");
+
+    // No scene apart from the one told: no line counts zero.
+    let project = Project::new("no-other-scene", &[("app.plm", &first), ("rows.plm", part), ("atoms.plm", ATOMS)]);
+    let map = project.map();
+    assert!(!map.contains("other scene"), "{map}");
+    assert!(!map.contains("not told, see the JSON"), "{map}");
 }
 
 #[test]
@@ -879,6 +892,24 @@ fn drawings_to_check_are_named_instead_of_nothing_alone() {
     assert!(map.contains("  to check first: "), "{map}");
     let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
     assert!(json.contains("\"to_check_first\":\"generic components\""), "{json}");
+
+    let scene = "scene App {\n  surface { size: 100, 100 }\n  box { size: 33, 33 }\n}\n";
+    let project = Project::new("drawings-judged", &[("app.plm", scene)]);
+    let map = project.map();
+    assert!(!map.contains("nothing to propose until "), "{map}");
+    let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
+    assert!(json.contains("\"to_check_first\":null"), "{json}");
+}
+
+#[test]
+fn values_to_check_are_named_before_drawings_to_check() {
+    let scene = "scene App {\n  surface { size: 100, 100 }\n  include \"gone.plm\"\n}\n";
+    let project = Project::new("values-blocked", &[("app.plm", scene)]);
+    let map = project.map();
+    assert!(map.contains("generic components: to check"), "{map}");
+    assert!(map.contains("nothing to propose until values, `to check`, is checked"), "{map}");
+    let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
+    assert!(json.contains("\"to_check_first\":\"values\""), "{json}");
 }
 
 /// Three copies of a box, each in its group, `paint` giving what each one writes beside its
@@ -918,8 +949,24 @@ fn what_is_not_compared_in_an_animation_is_not_said_to_vary_nothing() {
     assert!(step.contains("varies: not compared: read the places"), "{map}");
     assert!(!step.contains("varies: nothing"), "{map}");
 
+    assert!(!step.contains("not compared further"), "{map}");
+
     let map = boxes("identical-drawings", |_| String::new()).map();
     assert!(from(&map, "step 5: ").contains("varies: nothing"), "{map}");
+}
+
+#[test]
+fn an_animation_that_reads_a_state_is_not_compared_further() {
+    let head = "scene App {\n  surface { size: 100, 100 }\n  fact there = 0\n";
+    let map = Project::new("state-read", &[("app.plm", &format!("{head}{}}}\n", moving(3)))]).map();
+    let step = from(&map, "step 5: ");
+    assert!(
+        step.contains("varies: the state `there`, passed by the caller; not compared further: read the places"),
+        "{map}"
+    );
+
+    let map = boxes("state-drawings", |_| "; show: there".to_owned()).map();
+    assert!(!map.contains("not compared further"), "{map}");
 }
 
 #[test]
@@ -997,6 +1044,38 @@ fn a_stage_with_nothing_to_propose_gives_way_to_the_next() {
     let json = text(&project.run(&["--structure", "--format", "json"]).stdout);
     assert!(json.contains("\"step\":{\"step\":4,"), "{json}");
     assert!(from(&json, "\"step\":{\"step\":4,").contains("\"left\":[\"`Pair` (kit.plm)"), "{json}");
+
+    // One sequence can be proposed: step 3 stays.
+    let atoms = ATOMS.replace(
+        "library Atoms {\n",
+        "library Atoms {\n  component Dot() { box { size: 1, 1 } }\n  component Bar() { box { size: 2, 1 } }\n",
+    );
+    let written = "  group {\n    Dot()\n    Bar()\n  }\n".repeat(3);
+    let scene = scene.replacen("  Row2()\n", &format!("  Row2()\n{written}"), 1);
+    let files = [("app.plm", scene.as_str()), ("atoms.plm", &atoms), ("kit.plm", kit), ("places.plm", &places)];
+    let map = Project::new("one-still-possible", &files).map();
+    assert!(from(&map, "step 3: ").contains("Dot + Bar"), "{map}");
+    assert!(!map.contains("step 4: "), "{map}");
+}
+
+#[test]
+fn pages_with_nothing_to_cut_give_way_to_finishing() {
+    // Two pages that open and close on the same lines: each holds the other, neither can be cut.
+    let nested = "    page one \"One\" { box { size: 1, 1 } page two \"Two\" { box { size: 2, 2 } } }\n";
+    let head = "scene App {\n  fact there = 0\n";
+    let scene = |written: &str| {
+        let found = pages(1001, "").replace("    page one \"One\" {\n      box { size: 1, 1 }\n    }\n", written);
+        found.replace("scene App {\n", &format!("{head}{}", moving(3)))
+    };
+    let map = Project::new("nothing-to-cut", &[("app.plm", &scene(nested))]).map();
+    assert!(map.contains("pages and scenes: absent"), "{map}");
+    assert!(!map.contains("step 4: "), "{map}");
+    assert!(map.contains("step 5: "), "{map}");
+
+    let apart = format!("    page one \"One\" {{\n      box {{ size: 1, 1 }}\n    }}\n{SECOND_PAGE}");
+    let map = Project::new("something-to-cut", &[("app.plm", &scene(&apart))]).map();
+    assert!(map.contains("step 4: "), "{map}");
+    assert!(!map.contains("step 5: "), "{map}");
 }
 
 #[test]
@@ -1075,6 +1154,12 @@ fn the_page_step_says_how_a_surnamed_import_is_read_in_the_part() {
     let scene = format!("import \"atoms.plm\" as k\n{}", pages(1001, SECOND_PAGE));
     let map = Project::new("page-surname", &[("app.plm", &scene), ("atoms.plm", ATOMS)]).map();
     assert!(from(&map, "step 4: ").contains(said), "{map}");
+
+    let map = long_part("part-surname", "import \"atoms.plm\" as k\n").map();
+    assert!(from(&map, "step 4: ").contains("in long.plm, where the block was"), "{map}");
+    assert!(from(&map, "step 4: ").contains(said), "{map}");
+    let map = long_part("part-no-surname", "import \"atoms.plm\"\n").map();
+    assert!(!from(&map, "step 4: ").contains(said), "{map}");
 
     let scene = format!("import \"atoms.plm\"\n{}", pages(1001, SECOND_PAGE));
     let map = Project::new("page-no-surname", &[("app.plm", &scene), ("atoms.plm", ATOMS)]).map();

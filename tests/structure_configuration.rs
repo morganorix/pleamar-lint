@@ -68,6 +68,8 @@ fn an_ignored_file_that_a_scene_reaches_is_told_and_opens_the_answers() {
     assert!(!map.contains("colour present") && !map.contains("colour not needed"), "{map}");
     assert!(map.contains("before step 1:"), "{map}");
     assert!(told(&map).contains(&at(2)), "{map}");
+    assert!(map.contains("nothing to propose until values, `to check`, is checked"), "{map}");
+    assert!(map.contains("  to check first: take the files that a scene reaches out of `ignore`"), "{map}");
 }
 
 #[test]
@@ -79,6 +81,7 @@ fn an_ignored_file_that_nothing_reaches_changes_nothing() {
     assert!(map.contains("summary: values: absent"), "{map}");
     assert!(!map.contains("before step 1:"), "{map}");
     assert!(!told(&map).contains("ignore"), "{map}");
+    assert!(!map.contains("nothing to propose until "), "{map}");
 }
 
 #[test]

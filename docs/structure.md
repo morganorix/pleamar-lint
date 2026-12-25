@@ -298,10 +298,11 @@ for each scene, then `and N more`.
 The destinations of steps 3 and 5 are never in the folders of a test, an example, a prototype, a generated file or
 another group of scenes, and so are the `widgets` and `pages` folders they reuse.
 
-A stage that is `to check` stops the later ones: the text then names it (`nothing to propose until …`, `generic
-components` for the drawings) and says what to check first. A stage whose entries are all `left as it is` gives way to
+A stage that is `to check` stops the later ones: the text then names the first one, in the order of the steps
+(`nothing to propose until …`, `values` for the values, `generic components` for the drawings) and says what to check
+first. Pages with no block that can be cut alone give way to finishing. A stage whose entries are all `left as it is` gives way to
 the next one, which keeps those lines. An animation is compared by the state it reads only: with none, what varies is
-`not compared: read the places`. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or
+`not compared: read the places`, and with one, the state is followed by `not compared further: read the places`. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or
 pages have their line; the others are counted (`N other scenes: no piece to assemble, no page to move`); tests, examples and prototypes are counted apart (`not told, see the JSON`).
 
 ## JSON

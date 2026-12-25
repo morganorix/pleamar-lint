@@ -298,7 +298,10 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let found = stages(sources, &project.files, map, &drawn);
     let is_open = step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded);
     let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
-    let to_check_first = if step.is_none() && drawn.answer == Answer::ToCheck {
+    // The first stage that is `to check`, in the order of the steps.
+    let to_check_first = if step.is_none() && judgement.answer == Answer::ToCheck {
+        Some("values")
+    } else if step.is_none() && drawn.answer == Answer::ToCheck {
         Some("generic components")
     } else {
         let is_stuck = is_open && later.as_ref().is_none_or(|one| one.scenes.is_empty());

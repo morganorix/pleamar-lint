@@ -118,10 +118,13 @@ fn task_lines(kind: TaskKind, number: usize, task: &Task, lines: &mut Vec<String
     lines.extend(task.notes.iter().map(|note| format!("      note: {note}")));
 }
 
+/// The words that open a gesture which needs the `import` lines first.
+const IMPORTS_THEN: &str = "add the `import` lines given above, then ";
+
 const CALL_ORIGINAL: [&str; 4] = [
     "read every place cited and keep only those that play one role",
     "call `NAME`, which writes it already: give it, with the present value as default, each parameter it lacks for what varies; do not write another component",
-    "replace the calls of one place by one call of `NAME`, check, then the next places",
+    "{imports}replace the calls of one place by one call of `NAME`, check, then the next places",
     "delete the calls that were replaced",
 ];
 
@@ -153,12 +156,13 @@ fn written_gestures(kind: TaskKind, has_imports: bool) -> Vec<String> {
         (TaskKind::Assembly, true) => {
             "add the `import` lines given above: those of the places, and in the destination those of the components it calls"
         }
-        (_, true) => "add the `import` lines given above, then ",
+        (_, true) => IMPORTS_THEN,
     };
     let filled = gestures.iter().map(|gesture| gesture.replace("{imports}", imports));
     filled.filter(|gesture| !gesture.is_empty()).collect()
 }
 
+/// Whether some of these entries gives an `import` line to write.
 fn has_imports(tasks: &[&(String, usize, &Task)]) -> bool {
     tasks.iter().any(|(_, _, task)| !task.importers.is_empty() || !task.writes.is_empty())
 }
@@ -191,15 +195,13 @@ fn gesture_lines(step: &LaterStep, lines: &mut Vec<String>) {
         let aim: Vec<_> = tasks.iter().filter(|(_, _, task)| task.original.as_deref() == original).collect();
         let gestures: Vec<String> = match original {
             None => written_gestures(step.kind, has_imports(&aim)),
-            Some(name) => CALL_ORIGINAL
-                .iter()
-                .enumerate()
-                .map(|(at, gesture)| {
-                    let imports =
-                        if at == 2 && has_imports(&aim) { "add the `import` lines given above, then " } else { "" };
-                    format!("{imports}{}", gesture.replace("NAME", name))
-                })
-                .collect(),
+            Some(name) => {
+                let imports = if has_imports(&aim) { IMPORTS_THEN } else { "" };
+                CALL_ORIGINAL
+                    .iter()
+                    .map(|gesture| gesture.replace("{imports}", imports).replace("NAME", name))
+                    .collect()
+            }
         };
         if is_mixed {
             let what = original.map_or_else(|| "to write a component".to_owned(), |name| format!("to call `{name}`"));

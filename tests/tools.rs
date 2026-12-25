@@ -3,6 +3,8 @@
 //! The tests that need the real tools are ignored: `cargo test --test tools -- --ignored`.
 
 mod common;
+#[path = "common/program.rs"]
+mod program_copy;
 
 use common::text;
 use std::fs;
@@ -450,7 +452,7 @@ fn a_program_placed_in_a_skill_folder_runs_the_tools_of_that_folder() {
     project.script(&format!("skill/vendor/{platform}/shellcheck"), FAKE_SHELLCHECK);
     let program = project.0.join("skill/target/release/pleamar-lint");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_pleamar-lint"), &program).unwrap();
+    program_copy::copy_program(&program, "");
     let output = Command::new(program)
         .env_remove("PLEAMAR_LINT_VENDOR")
         .env("FAKE_LOG", project.0.join("tool.log"))

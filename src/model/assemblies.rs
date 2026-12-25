@@ -4,7 +4,7 @@
 use crate::core::plm::{Kind, Token, name_of, tokens};
 use crate::model::drawings::{Spot, written_of};
 use crate::model::rule::Source;
-use crate::model::rules::scenes::{between_commas, bracketed, names_in, statements};
+use crate::model::rules::scenes::{between_commas, bracketed, names_in, root_of, statements};
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
 use crate::model::values::{Answer, COMMON, Files, Unread};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,7 +48,7 @@ struct Item {
 /// The names that `value` reads, those in its texts included, each cut at its first dot.
 fn names_of(value: &[Token]) -> Vec<String> {
     let names = names_in(value).into_iter();
-    names.map(|name| name.split_once('.').map_or(name.as_str(), |(root, _)| root).to_owned()).collect()
+    names.map(|name| root_of(&name).to_owned()).collect()
 }
 
 /// Calls that follow one another in one block.
@@ -398,8 +398,7 @@ struct Kept {
 fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -> (Vec<Sequence>, bool) {
     let mut is_hidden = false;
     let mut kept: Vec<Kept> = Vec::new();
-    // The originals with too few places to be told: they still hold their parts.
-    let mut left_out: Vec<(Vec<String>, Vec<Start>)> = Vec::new();
+    let mut originals_with_too_few_places: Vec<(Vec<String>, Vec<Start>)> = Vec::new();
     for (keys, starts) in frequent(runs) {
         if keys.iter().collect::<BTreeSet<_>>().len() < 2 {
             continue;
@@ -423,7 +422,7 @@ fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -
         if counted.len() < COMMON {
             is_hidden |= starts.len() >= COMMON && starts.iter().any(|one| of(one).is_some_and(|run| run.is_generated));
             if is_original {
-                left_out.push((keys, edited));
+                originals_with_too_few_places.push((keys, edited));
             }
             continue;
         }
@@ -435,7 +434,7 @@ fn sequences(runs: &[Run], map: &Construction, bodies: &BTreeMap<usize, Body>) -
     let mut found: Vec<Sequence> = kept
         .iter()
         .zip(&plain)
-        .filter(|(_, short)| !plain.iter().chain(&left_out).any(|long| is_inside(short, long)))
+        .filter(|(_, short)| !plain.iter().chain(&originals_with_too_few_places).any(|long| is_inside(short, long)))
         .map(|(Kept { keys, counted: starts, fit, .. }, _)| {
             let places = places_of(runs, starts, keys.len());
             let (varies, fixed) = compared(&places);

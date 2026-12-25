@@ -894,7 +894,7 @@ impl Scenes {
 }
 
 /// The first part of the dotted `name`.
-fn root_of(name: &str) -> &str {
+pub(in crate::model) fn root_of(name: &str) -> &str {
     name.split_once('.').map_or(name, |(root, _)| root)
 }
 

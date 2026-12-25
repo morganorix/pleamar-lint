@@ -291,15 +291,18 @@ generated files, follow the rules of the first two stages.
   [Drawings and animations](#drawings-and-animations) finds them: nothing more is counted.
 
 A step says its goal, the files and lines, what is fixed and what varies, the destination, the gestures in order, the
-rules of the language it needs, the questions with their default, the checks and when it is done. Five entries at most
+rules of the language it needs, the questions with their default, the checks and when it is done (in steps 3 and 5,
+what is left with its reason noted counts as done). Five entries at most
 for each scene, then `and N more`.
 
 The destinations of steps 3 and 5 are never in the folders of a test, an example, a prototype, a generated file or
 another group of scenes, and so are the `widgets` and `pages` folders they reuse.
 
-A stage that is `to check` stops the later ones: the text then names it (`nothing to propose until …`) and says what
-to check first. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or
-pages have their line; the others are counted (`N other scenes: nothing to do`), those set aside included.
+A stage that is `to check` stops the later ones: the text then names it (`nothing to propose until …`, `generic
+components` for the drawings) and says what to check first. A stage whose entries are all `left as it is` gives way to
+the next one, which keeps those lines. An animation is compared by the state it reads only: with none, what varies is
+`not compared: read the places`. Under the three lines, only the scenes that are `absent`, `bypassed` or `to check` for pieces or
+pages have their line; the others are counted (`N other scenes: no piece to assemble, no page to move`); tests, examples and prototypes are counted apart (`not told, see the JSON`).
 
 ## JSON
 

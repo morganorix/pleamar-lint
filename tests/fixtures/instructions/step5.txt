@@ -12,7 +12,7 @@ scene App (app.plm)
 gestures, in order, one entry at a time
 1. read every place cited and keep only those that play one role
 2. write the component in the destination, with what belongs to the place as parameters; a new file is `library Name { … }` around the component
-3. add the `import` lines given above, then replace one place by a call, check, then the next places
+3. replace one place by a call, check, then the next places
 4. delete what was replaced
 rules of the language to keep
 - `component Name(x: number, tone: color = #111) { … }`; two components cannot have the same name, imported ones included
@@ -29,4 +29,4 @@ checks
   an image that shows the time or live data may differ without a fault: then film both versions at the same time
 - pleamar-lint --structure
 - the checks that the project documents (this linter does not know them)
-this step is done when the checks pass and what is cited above is no longer told; then run `pleamar-lint --structure` again: the lines will have moved
+this step is done when the checks pass and what is cited above is no longer told, or is left with its reason noted; then run `pleamar-lint --structure` again: the lines will have moved

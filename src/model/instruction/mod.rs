@@ -256,7 +256,7 @@ pub struct Advice {
     pub stages: Stages,
     /// The third, fourth or fifth step, when the earlier ones have nothing to do.
     pub later: Option<LaterStep>,
-    /// The stage that is `to check` and stops the last three, when nothing else is proposed.
+    /// The first stage that is `to check` and stops the next ones, when nothing else is proposed.
     pub to_check_first: Option<&'static str>,
 }
 
@@ -270,12 +270,14 @@ fn left_of(drawn: &Drawings) -> Vec<later::Drawn> {
                 places: one.places.clone(),
                 varies: Vec::new(),
                 state: one.reads.clone(),
+                is_compared: false,
             });
             let drawings = scene.drawings.iter().map(|one| later::Left {
                 title: one.shape.clone(),
                 places: one.places.clone(),
                 varies: one.varies.iter().map(|&what| what.to_owned()).collect(),
                 state: one.reads.clone(),
+                is_compared: true,
             });
             (scene.name.clone(), scene.path.clone(), animations.chain(drawings).collect())
         })
@@ -296,7 +298,12 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let found = stages(sources, &project.files, map, &drawn);
     let is_open = step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded);
     let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
-    let to_check_first = (is_open && later.is_none()).then(|| found.to_check_first()).flatten();
+    let to_check_first = if step.is_none() && drawn.answer == Answer::ToCheck {
+        Some("generic components")
+    } else {
+        let is_stuck = is_open && later.as_ref().is_none_or(|one| one.scenes.is_empty());
+        is_stuck.then(|| found.to_check_first()).flatten()
+    };
     let is_skewed = map.is_skewed && {
         let mut naive = map.clone();
         naive.is_skewed = false;

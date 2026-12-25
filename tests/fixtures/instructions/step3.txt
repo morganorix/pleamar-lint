@@ -34,4 +34,4 @@ checks
   an image that shows the time or live data may differ without a fault: then film both versions at the same time
 - pleamar-lint --structure
 - the checks that the project documents (this linter does not know them)
-this step is done when the checks pass and what is cited above is no longer told; then run `pleamar-lint --structure` again: the lines will have moved
+this step is done when the checks pass and what is cited above is no longer told, or is left with its reason noted; then run `pleamar-lint --structure` again: the lines will have moved

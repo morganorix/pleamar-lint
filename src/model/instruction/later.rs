@@ -5,12 +5,15 @@ use crate::model::assemblies::Sequence;
 use crate::model::drawings::Spot;
 use crate::model::pages::Block;
 use crate::model::stages::Stages;
-use crate::model::structure::{Role, UnitKind};
+use crate::model::structure::{Role, UnitKind, is_aside};
 use crate::model::values::Answer;
 use std::collections::BTreeSet;
 
 /// How many entries a scene tells.
 const CITED_TASKS: usize = 5;
+
+/// The file of a component, whether it is new, and who has to import it.
+type ComponentHome = (String, bool, Vec<(String, String)>);
 
 /// A scene, its file, its entries and how many more it has.
 pub type SceneTasks = (String, String, Vec<Task>, usize);
@@ -23,7 +26,15 @@ pub(super) struct Left {
     pub varies: Vec<String>,
     /// The state of the scene they read.
     pub state: Vec<String>,
+    /// Whether the copies were compared beyond the state they read.
+    pub is_compared: bool,
 }
+
+/// Said of what varies in an animation that reads no state: the copies are not compared further.
+const NOT_COMPARED: &str = "not compared: read the places";
+
+/// Why a sequence or a drawing with no possible destination is not proposed.
+const NO_HOME: &str = "no file that a step may change can hold the component (not a test, an example, a prototype or a generated file): not proposed";
 
 /// A scene, its file, and what is left in it.
 pub(super) type Drawn = (String, String, Vec<Left>);
@@ -78,18 +89,23 @@ pub struct LaterStep {
 }
 
 impl Placement<'_> {
-    /// Where a component that the places `spots` call can live.
-    fn shared_home(&self, spots: &[Spot]) -> (String, bool, Vec<(String, String)>) {
+    /// Where a component that the places `spots` call can live: nothing when no file suits.
+    fn shared_home(&self, spots: &[Spot]) -> Option<ComponentHome> {
         let places: BTreeSet<&str> = spots.iter().map(|spot| spot.path.as_str()).collect();
-        if let (1, Some(only)) = (places.len(), places.first()) {
-            return ((*only).to_owned(), false, Vec::new());
+        if let (1, Some(only)) = (places.len(), places.first())
+            && self.is_editable(only)
+        {
+            return Some(((*only).to_owned(), false, Vec::new()));
         }
         let group = places.first().and_then(|place| self.group_of(place));
         // Neither a test, an example or a generated file, nor another group's.
         let is_here = |path: &str| self.is_editable(path) && self.is_of_group(path, group);
         // No circle: a place does not have to import what imports it back.
-        let is_usable =
-            |path: &str| is_here(path) && self.is_library(path) && !self.circle(path, places.iter().copied());
+        let is_usable = |path: &str| {
+            self.is_editable_library(path)
+                && self.is_of_group(path, group)
+                && !self.circle(path, places.iter().copied())
+        };
         let in_widgets = |path: &str| is_folder_named(folder_of(path), default_name::WIDGETS);
         let reached: BTreeSet<&str> = places
             .iter()
@@ -119,19 +135,22 @@ impl Placement<'_> {
             .filter(|(is_elsewhere, std::cmp::Reverse(count), _)| !is_elsewhere || *count > 0)
             .collect();
         libraries.sort();
-        let path = libraries.first().map_or_else(
-            || {
-                let paths = self.files.by_path.keys().copied();
-                let widgets = paths.filter(|path| is_here(path)).find(|path| in_widgets(path)).map(folder_of);
-                let folder = widgets.or_else(|| common_folder(places.iter().copied())).unwrap_or_default();
-                let stem = format!("{folder}{}", self.cased(default_name::WIDGETS));
-                first_free(&stem, ".plm", |path| self.is_new(path))
-            },
-            |found| found.2.to_owned(),
-        );
+        let path = if let Some(found) = libraries.first() {
+            found.2.to_owned()
+        } else {
+            let paths = self.files.by_path.keys().copied();
+            let widgets = paths.filter(|path| is_here(path)).find(|path| in_widgets(path)).map(folder_of);
+            let folder = widgets.or_else(|| common_folder(places.iter().copied())).unwrap_or_default();
+            let stem = format!("{folder}{}", self.cased(default_name::WIDGETS));
+            let path = first_free(&stem, ".plm", |path| self.is_new(path));
+            if is_aside(&path) {
+                return None;
+            }
+            path
+        };
         let importers = self.importing(&path, places.clone());
         let is_new = self.is_new(&path);
-        (path, is_new, importers)
+        Some((path, is_new, importers))
     }
 
     /// The `import` lines that `destination` needs for the components it calls, those of the files
@@ -200,7 +219,9 @@ impl Placement<'_> {
             task.importers = importers;
             task.notes.push(format!("`{name}` already writes it: call it"));
         } else {
-            let (destination, is_new, importers) = self.shared_home(&one.places);
+            let Some((destination, is_new, importers)) = self.shared_home(&one.places) else {
+                return Err(format!("{}: {NO_HOME}", task.title));
+            };
             let (writes, notes) = self.written_imports(&destination, &one.from);
             (task.destination, task.is_new, task.importers, task.writes, task.notes) =
                 (destination, is_new, importers, writes, notes);
@@ -255,6 +276,11 @@ impl Placement<'_> {
             format!("in {}, where the block was, write: include \"{}\"", file.path, relative(&file.path, &destination)),
             "the new file needs no `import`: a part reads what the scene and its other parts import".to_owned(),
         ];
+        let has_surname =
+            self.files.by_path.get(file.path.as_str()).is_some_and(|written| written.joins != written.imports);
+        if has_surname {
+            notes.push("a component imported `as name` is called `name.Component` there too; a value of that library is read without the name".to_owned());
+        }
         let others: Vec<String> =
             blocks.iter().skip(1).map(|one| format!("{} (line {})", one.what, one.line)).collect();
         if !others.is_empty() {
@@ -278,56 +304,76 @@ impl Placement<'_> {
         vec![(scene.name.clone(), scene.path.clone(), vec![task], 0)]
     }
 
-    fn finishing_tasks(&self, drawn: &[Drawn]) -> Vec<SceneTasks> {
-        let mut told: BTreeSet<Vec<Spot>> = BTreeSet::new();
-        let mut found = Vec::new();
-        for (name, path, entries) in drawn {
-            let new: Vec<_> = entries.iter().filter(|one| !told.contains(&one.places)).collect();
-            let tasks: Vec<Task> = new
-                .iter()
-                .take(CITED_TASKS)
-                .map(|one| {
-                    let (destination, is_new, importers) = self.shared_home(&one.places);
-                    let state = one.state.iter().map(|read| format!("the state `{read}`, passed by the caller"));
-                    Task {
-                        title: one.title.clone(),
-                        places: one.places.clone(),
-                        fixed: vec!["the movement or the shape itself, with its spring".to_owned()],
-                        varies: one.varies.iter().cloned().chain(state).collect(),
-                        destination,
-                        is_new,
-                        importers,
-                        writes: Vec::new(),
-                        original: None,
-                        notes: Vec::new(),
-                    }
-                })
-                .collect();
-            told.extend(new.iter().map(|one| one.places.clone()));
-            if !tasks.is_empty() {
-                found.push((name.clone(), path.clone(), tasks, new.len().saturating_sub(CITED_TASKS)));
-            }
+    /// What a shared movement or drawing is, once its destination is known.
+    fn finishing_task(&self, one: &Left) -> Result<Task, String> {
+        let Some((destination, is_new, importers)) = self.shared_home(&one.places) else {
+            return Err(format!("{}: {NO_HOME}", one.title));
+        };
+        let state = one.state.iter().map(|read| format!("the state `{read}`, passed by the caller"));
+        let mut varies: Vec<String> = one.varies.iter().cloned().chain(state).collect();
+        if varies.is_empty() && !one.is_compared {
+            varies.push(NOT_COMPARED.to_owned());
         }
-        found
+        Ok(Task {
+            title: one.title.clone(),
+            places: one.places.clone(),
+            fixed: vec!["the movement or the shape itself, with its spring".to_owned()],
+            varies,
+            destination,
+            is_new,
+            importers,
+            writes: Vec::new(),
+            original: None,
+            notes: Vec::new(),
+        })
     }
 
-    /// The step of the first of the last three stages that has something to do.
+    fn finishing_tasks(&self, drawn: &[Drawn]) -> (Vec<SceneTasks>, Vec<String>) {
+        let mut told: BTreeSet<Vec<Spot>> = BTreeSet::new();
+        let (mut found, mut left) = (Vec::new(), Vec::new());
+        for (name, path, entries) in drawn {
+            let new: Vec<_> = entries.iter().filter(|one| !told.contains(&one.places)).collect();
+            let mut tasks = Vec::new();
+            for one in &new {
+                match self.finishing_task(one) {
+                    Ok(task) => tasks.push(task),
+                    Err(why) => left.push(why),
+                }
+            }
+            told.extend(new.iter().map(|one| one.places.clone()));
+            let more = tasks.len().saturating_sub(CITED_TASKS);
+            tasks.truncate(CITED_TASKS);
+            if !tasks.is_empty() {
+                found.push((name.clone(), path.clone(), tasks, more));
+            }
+        }
+        (found, left)
+    }
+
+    /// The step of the first of the last three stages that has something to propose, with what the
+    /// stages before it leave as it is.
     pub(super) fn later(&self, stages: &Stages, drawn: &[Drawn]) -> Option<LaterStep> {
         let is_to_do = |answer: Answer| matches!(answer, Answer::Absent | Answer::Bypassed);
-        let mut left = Vec::new();
-        let (kind, scenes) = if is_to_do(stages.assembled) {
-            let (tasks, why) = self.assembly_tasks(stages);
-            left = why;
-            (TaskKind::Assembly, tasks)
-        } else if stages.to_check_first().is_some() {
-            return None;
-        } else if is_to_do(stages.paged) {
-            (TaskKind::Page, self.page_tasks(stages))
-        } else if stages.finishing() != "to do" {
-            return None;
-        } else {
-            (TaskKind::Finishing, self.finishing_tasks(drawn))
-        };
+        let (mut kind, mut scenes, mut left) = (None, Vec::new(), Vec::new());
+        if is_to_do(stages.assembled) {
+            (scenes, left) = self.assembly_tasks(stages);
+            kind = Some(TaskKind::Assembly);
+        }
+        if scenes.is_empty() && stages.to_check_first().is_none() {
+            if is_to_do(stages.paged) {
+                let found = self.page_tasks(stages);
+                if !found.is_empty() {
+                    (kind, scenes) = (Some(TaskKind::Page), found);
+                }
+            } else if stages.finishing() == "to do" {
+                let (found, why) = self.finishing_tasks(drawn);
+                if !found.is_empty() || !why.is_empty() {
+                    (kind, scenes) = (Some(TaskKind::Finishing), found);
+                    left.extend(why);
+                }
+            }
+        }
+        let kind = kind?;
         if scenes.is_empty() && left.is_empty() {
             return None;
         }

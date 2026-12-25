@@ -34,20 +34,14 @@ pub struct Stages {
 }
 
 impl Stages {
-    /// The stage that is `to check` before any stage that has something to do, by its name.
+    /// The stage among assembled pieces and pages that is `to check` and stops the next ones, by
+    /// its name. Finishing is `to check` only with generic components, which come before.
     #[must_use]
     pub fn to_check_first(&self) -> Option<&'static str> {
-        let is_to_do = |answer: Answer| matches!(answer, Answer::Absent | Answer::Bypassed);
-        if is_to_do(self.assembled) {
-            None
-        } else if self.assembled == Answer::ToCheck {
+        if self.assembled == Answer::ToCheck {
             Some("assembled pieces")
-        } else if is_to_do(self.paged) {
-            None
-        } else if self.paged == Answer::ToCheck {
-            Some("pages and scenes")
         } else {
-            (self.finishing() == "to check").then_some("finishing")
+            (self.paged == Answer::ToCheck).then_some("pages and scenes")
         }
     }
 

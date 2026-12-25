@@ -361,6 +361,18 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
     lines
 }
 
+/// What to do when a file that is not read may change an answer.
+const GIVE_FILES: &str = "give the files that are not found, or read what generates the generated ones";
+
+fn to_check_line(is_skewed: bool) -> String {
+    let what = if is_skewed {
+        "take the files that a scene reaches out of `ignore` (see `configuration`)"
+    } else {
+        GIVE_FILES
+    };
+    format!("  to check first: {what}, then run again")
+}
+
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
 pub fn advice_lines(advice: &Advice) -> Vec<String> {
@@ -376,16 +388,11 @@ pub fn advice_lines(advice: &Advice) -> Vec<String> {
         lines.extend(component_lines(components));
     } else if let Some(stage) = to_check_first {
         lines.push(format!("nothing to propose until {stage}, `to check`, is checked"));
-        let what = if *is_skewed {
-            "take the files that a scene reaches out of `ignore` (see `configuration`)"
-        } else {
-            "give the files that are not found, or read what generates the generated ones"
-        };
-        lines.push(format!("  to check first: {what}, then run again"));
+        lines.push(to_check_line(*is_skewed));
     } else if later.is_none() {
         lines.push("nothing to propose".to_owned());
-        if !*is_skewed && judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
-            lines.push("  to check first: give the files that are not found, or read what generates the generated ones, then run again".to_owned());
+        if judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
+            lines.push(to_check_line(*is_skewed));
         }
     }
     lines.extend(drawing_lines(drawings, step.is_some()));

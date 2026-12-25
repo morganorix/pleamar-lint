@@ -34,10 +34,12 @@ fn summaries(stages: &Stages, lines: &mut Vec<String>) {
 /// about pages.
 fn scene_lines(stages: &Stages, lines: &mut Vec<String>) {
     let mut doubted = BTreeSet::new();
-    let mut quiet = 0;
+    let (mut quiet, mut aside) = (0, 0);
     let is_told = |answer: Answer| !matches!(answer, Answer::Present | Answer::NotNeeded);
     for (scene, paged) in stages.assemblies.iter().zip(&stages.pages) {
-        if scene.aside || !(is_told(scene.answer) || is_told(paged.answer)) {
+        if scene.aside {
+            aside += 1;
+        } else if !(is_told(scene.answer) || is_told(paged.answer)) {
             quiet += 1;
         } else {
             lines.push(format!(
@@ -63,7 +65,11 @@ fn scene_lines(stages: &Stages, lines: &mut Vec<String>) {
         }
     }
     if quiet > 0 {
-        lines.push(format!("  {}: nothing to do", counted(quiet, "other scene")));
+        lines.push(format!("  {}: no piece to assemble, no page to move", counted(quiet, "other scene")));
+    }
+    if aside > 0 {
+        let what = if aside == 1 { "test, example or prototype" } else { "tests, examples or prototypes" };
+        lines.push(format!("  {aside} {what}: not told, see the JSON"));
     }
 }
 
@@ -115,20 +121,17 @@ fn task_lines(kind: TaskKind, number: usize, task: &Task, lines: &mut Vec<String
 const CALL_ORIGINAL: [&str; 4] = [
     "read every place cited and keep only those that play one role",
     "call `NAME`, which writes it already: give it, with the present value as default, each parameter it lacks for what varies; do not write another component",
-    "add the `import` lines given above, then replace the calls of one place by one call of `NAME`, check, then the next places",
+    "replace the calls of one place by one call of `NAME`, check, then the next places",
     "delete the calls that were replaced",
 ];
 
-fn gesture_lines(step: &LaterStep, lines: &mut Vec<String>) {
-    lines.push("gestures, in order, one entry at a time".to_owned());
-    let tasks = || step.scenes.iter().flat_map(|scene| &scene.2);
-    let originals: BTreeSet<&str> = tasks().filter_map(|task| task.original.as_deref()).collect();
-    let is_written = tasks().any(|task| task.original.is_none());
-    let gestures: &[&str] = match step.kind {
+/// The gestures that write a component. `{imports}` stands where the `import` lines are added.
+fn written_gestures(kind: TaskKind, has_imports: bool) -> Vec<String> {
+    let gestures: &[&str] = match kind {
         TaskKind::Assembly => &[
             "read every place cited and keep only those that play one role",
             "write the component in the destination: what is fixed in its body, what varies as parameters; a new file is its `import` lines, then `library Name { … }` around the component",
-            "add the `import` lines given above: those of the places, and in the destination those of the components it calls",
+            "{imports}",
             "replace the calls of one place by one call, check, then the next places",
             "delete the calls that were replaced",
         ],
@@ -141,23 +144,70 @@ fn gesture_lines(step: &LaterStep, lines: &mut Vec<String>) {
         TaskKind::Finishing => &[
             "read every place cited and keep only those that play one role",
             "write the component in the destination, with what belongs to the place as parameters; a new file is `library Name { … }` around the component",
-            "add the `import` lines given above, then replace one place by a call, check, then the next places",
+            "{imports}replace one place by a call, check, then the next places",
             "delete what was replaced",
         ],
     };
-    let mut number = 0;
-    let mut add = |gesture: String| {
-        number += 1;
-        lines.push(format!("{number}. {gesture}"));
+    let imports = match (kind, has_imports) {
+        (_, false) => "",
+        (TaskKind::Assembly, true) => {
+            "add the `import` lines given above: those of the places, and in the destination those of the components it calls"
+        }
+        (_, true) => "add the `import` lines given above, then ",
     };
-    if is_written {
-        for gesture in gestures {
-            add((*gesture).to_owned());
+    let filled = gestures.iter().map(|gesture| gesture.replace("{imports}", imports));
+    filled.filter(|gesture| !gesture.is_empty()).collect()
+}
+
+fn has_imports(tasks: &[&(String, usize, &Task)]) -> bool {
+    tasks.iter().any(|(_, _, task)| !task.importers.is_empty() || !task.writes.is_empty())
+}
+
+/// The scenes and entry numbers that a list of gestures is for.
+fn aimed(tasks: &[&(String, usize, &Task)]) -> String {
+    let mut scenes: Vec<(&str, Vec<String>)> = Vec::new();
+    for (scene, number, _) in tasks {
+        match scenes.last_mut() {
+            Some((last, numbers)) if *last == scene.as_str() => numbers.push(number.to_string()),
+            _ => scenes.push((scene, vec![number.to_string()])),
         }
     }
-    for name in originals {
-        for gesture in CALL_ORIGINAL {
-            add(gesture.replace("NAME", name));
+    let each: Vec<String> =
+        scenes.into_iter().map(|(scene, numbers)| format!("scene {scene}: {}", numbers.join(", "))).collect();
+    each.join("; ")
+}
+
+fn gesture_lines(step: &LaterStep, lines: &mut Vec<String>) {
+    lines.push("gestures, in order, one entry at a time".to_owned());
+    let tasks: Vec<(String, usize, &Task)> = step
+        .scenes
+        .iter()
+        .flat_map(|(name, _, tasks, _)| tasks.iter().zip(1..).map(move |(task, number)| (name.clone(), number, task)))
+        .collect();
+    let originals: BTreeSet<Option<&str>> = tasks.iter().map(|(_, _, task)| task.original.as_deref()).collect();
+    let is_mixed = originals.len() > 1;
+    let mut number = 0;
+    for original in originals {
+        let aim: Vec<_> = tasks.iter().filter(|(_, _, task)| task.original.as_deref() == original).collect();
+        let gestures: Vec<String> = match original {
+            None => written_gestures(step.kind, has_imports(&aim)),
+            Some(name) => CALL_ORIGINAL
+                .iter()
+                .enumerate()
+                .map(|(at, gesture)| {
+                    let imports =
+                        if at == 2 && has_imports(&aim) { "add the `import` lines given above, then " } else { "" };
+                    format!("{imports}{}", gesture.replace("NAME", name))
+                })
+                .collect(),
+        };
+        if is_mixed {
+            let what = original.map_or_else(|| "to write a component".to_owned(), |name| format!("to call `{name}`"));
+            lines.push(format!("{what} ({})", aimed(&aim)));
+        }
+        for gesture in gestures {
+            number += 1;
+            lines.push(format!("{number}. {gesture}"));
         }
     }
 }
@@ -218,7 +268,8 @@ fn step_lines(step: &LaterStep) -> Vec<String> {
     image_lines(&step.check, &mut lines);
     lines.push("- pleamar-lint --structure".to_owned());
     lines.push(PROJECT_CHECKS.to_owned());
-    lines.push("this step is done when the checks pass and what is cited above is no longer told; then run `pleamar-lint --structure` again: the lines will have moved".to_owned());
+    let kept = if step.kind == TaskKind::Page { "" } else { ", or is left with its reason noted" };
+    lines.push(format!("this step is done when the checks pass and what is cited above is no longer told{kept}; then run `pleamar-lint --structure` again: the lines will have moved"));
     lines
 }
 

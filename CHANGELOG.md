@@ -8,6 +8,11 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `--structure`: drawings `to check` are named (`generic components`, also in `later.to_check_first`). Steps 3 to 5:
+  what an animation does not compare is said so; mixed gestures name their scenes and entries; a stage with nothing
+  to propose gives way to the next one and keeps its `left as it is` lines; `import` lines are spoken of only when one
+  is given; no component is written in a test, example, prototype or generated file; steps 3 and 5 end also on what is
+  left with its reason noted; step 4 says how a surnamed import is read in the part.
 - `--structure`, steps 3 to 5: a component that already writes a sequence is called from its own file; no destination
   is in a test, generated or other group's folder; a new library says which `import` lines it needs; step 4 gives the
   `include` line and never moves a block that holds other pages, and a `surface` drawn by its pages alone is not a

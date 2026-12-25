@@ -48,7 +48,7 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
 
     // What was listed without the ignored folders was read: what cannot be read is in one of them.
     let (all_files, mut unread) =
-        if ignored == Ignored::default() { (files.clone(), Vec::new()) } else { listed_readable_files(root) };
+        if ignored == Ignored::default() { (files.clone(), Vec::new()) } else { listed_readable_files(root, &files) };
     let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
     let mut review_start = Review { path: shown(root, configuration), ignored: left_out.len(), ..Review::default() };

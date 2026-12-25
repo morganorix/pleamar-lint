@@ -361,3 +361,70 @@ fn no_remark_but_the_ignored_files_goes_before_the_steps() {
     assert!(!before.contains("turned off") && !before.contains("before step 1"), "{map}");
     assert!(after.contains("turned off"), "{map}");
 }
+
+#[test]
+fn an_ignored_file_of_a_hidden_folder_counts_only_when_an_analysed_scene_reaches_it() {
+    let shell = "[project]\nignore = [\".claude\"]\n[rules.shell-check]\nfiles = [\"**/*.sh\"]\n";
+    let files = [("app.plm", PLAIN), (".claude/verify.sh", "#!/bin/sh\n")];
+    let found = told(&Project::new("hidden-script", shell, &files).map());
+    assert!(found.contains("the project has no .sh file") && !found.contains("Fix:"), "{found}");
+    let shown = shell.replace(".claude", "tools");
+    let files = [("app.plm", PLAIN), ("tools/verify.sh", "#!/bin/sh\n")];
+    let found = told(&Project::new("shown-script", &shown, &files).map());
+    assert!(line_with(&found, "shell-check").contains("`ignore` leaves out all 1 file"), "{found}");
+    let reached = "[project]\nignore = [\".tools\"]\n[rules.whitespace]\nfiles = [\".tools/*.plm\"]\n";
+    let scene = SCENE.replace("part/", ".tools/");
+    let files = [("app.plm", scene.as_str()), (".tools/a.plm", PART)];
+    let found = told(&Project::new("hidden-read", reached, &files).map());
+    assert!(line_with(&found, "rule `whitespace`").contains("leaves out all 1 file"), "{found}");
+}
+
+#[test]
+fn a_comment_keeps_the_remark_that_ignore_takes_every_file_of_a_rule() {
+    let configuration =
+        "[project]\n# generated\nignore = [\"**/*.luau\"]\n[rules.luau-global]\nfiles = [\"**/*.luau\"]\n";
+    let files = [("app.plm", PLAIN), ("a.luau", "local a = 1\n")];
+    let found = told(&Project::new("kept-all", configuration, &files).map());
+    assert!(!found.contains("leaves out all") && found.contains("1 kept on purpose"), "{found}");
+    let bare = configuration.replace("# generated\n", "");
+    let found = told(&Project::new("bare-all", &bare, &files).map());
+    assert!(line_with(&found, "leaves out all").contains(&at(2)), "{found}");
+}
+
+#[test]
+fn an_absent_extension_is_seen_at_the_end_of_any_pattern() {
+    let configuration = |end: &str| format!("[rules.captured-name]\nfiles = [\"*.plm\", \"src/**/*.{end}\"]\n");
+    let files = [("app.plm", PLAIN), ("lib/a.kt", "")];
+    let found = told(&Project::new("deep-lua", &configuration("lua"), &files).map());
+    assert!(line_with(&found, "`.lua`").contains(&at(2)), "{found}");
+    let found = told(&Project::new("deep-kt", &configuration("kt"), &files).map());
+    assert_eq!(found.lines().count(), 1, "{found}");
+}
+
+#[test]
+fn a_path_that_starts_with_a_variable_names_no_file() {
+    let configuration = |message: &str| {
+        format!(
+            "[rules.colors]\nkind = \"forbidden-pattern\"\nfiles = [\"*.plm\"]\noptions = {{ pattern = 'x', message = '{message}' }}\n"
+        )
+    };
+    let message = "$HOME/a.plm ${X}/a.plm $DIR.plm";
+    let found = told(&Project::new("variable", &configuration(message), &[("app.plm", PLAIN)]).map());
+    assert_eq!(found.lines().count(), 1, "{found}");
+    let found = told(&Project::new("no-variable", &configuration("HOME/a.plm"), &[("app.plm", PLAIN)]).map());
+    assert!(found.contains("HOME/a.plm"), "{found}");
+}
+
+#[test]
+fn a_noted_rule_that_is_there_or_belongs_to_the_program_is_never_said_gone() {
+    let configuration = "[rules.whitespace]\nfiles = [\"*.plm\"]\n";
+    let entry = |rule: &str| format!("[[entry]]\nrule = \"{rule}\"\nfile = \"app.plm\"\nline = \"x\"\ncount = 2\n");
+    let baseline = ["whitespace", "exception", "baseline", "old-rule"].map(entry).concat();
+    let files = [("app.plm", PLAIN), (".pleamar-lint/baseline.toml", baseline.as_str())];
+    let found = told(&Project::new("still-there", configuration, &files).map());
+    for rule in ["whitespace", "exception", "baseline"] {
+        let line = line_with(&found, &format!("rule `{rule}`"));
+        assert!(line.contains("2 faults noted") && !line.contains("no longer"), "{found}");
+    }
+    assert!(line_with(&found, "rule `old-rule`").contains("no longer in the configuration"), "{found}");
+}

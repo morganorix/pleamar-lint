@@ -25,6 +25,9 @@ All notable changes to this project are written here. The format follows
   the answers that depend on them into `to check`; rules that are off, read nothing or exclude all their files, faults in
   the baseline, limits beyond twice the default, repeated allowed values and named files that are not there are told
   with their line. A comment keeps a remark only counted. JSON gains `configuration` and, in each scene, `ignored`.
+  Also told: `ignore` taking away every file a rule reads, an absent extension that `--init` does not write, `exclude`
+  taking 9 files in 10 or more, noted faults of a rule that is gone (no line: `null` in JSON), ignored files reached by
+  a scene set aside only, and ignored folders or files that cannot be read.
 - `--structure`, step 2: a component moved into a library of a generic folder says what was ranked before it; an
   entry is told only the states read at its own places; a place already told in part is written once. JSON gains
   `unreached`, the libraries of a folder that the scene does not import.

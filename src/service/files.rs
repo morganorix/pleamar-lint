@@ -4,6 +4,7 @@ use crate::core::path::relative;
 use crate::model::configuration::Ignored;
 use crate::model::error::Error;
 use crate::service::git::Repository;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -31,7 +32,7 @@ pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Res
 }
 
 /// The files under `root` that `skipped` does not accept; `unread` says whether the walk goes on
-/// past a folder that cannot be read.
+/// past a folder or an entry that cannot be read.
 fn walked(
     root: &Path,
     skipped: impl Fn(&str) -> bool,
@@ -48,8 +49,9 @@ fn walked(
             }
         };
         for entry in entries {
-            let entry = entry.map_err(|error| read_error(&folder, &error))?;
-            let kind = entry.file_type().map_err(|error| read_error(&entry.path(), &error))?;
+            // Such an error has no path of its own: the folder is named.
+            let Some(entry) = readable(entry, &folder, &mut unread)? else { continue };
+            let Some(kind) = readable(entry.file_type(), &entry.path(), &mut unread)? else { continue };
             let Some(path) = relative(root, &entry.path()).filter(|path| !skipped(path)) else { continue };
             if kind.is_dir() && entry.file_name() != SKIPPED_FOLDER {
                 folders.push(entry.path());
@@ -62,23 +64,45 @@ fn walked(
     Ok(found)
 }
 
-/// Every file of the project, those of `[project] ignore` too, and the folders that cannot be read.
+/// The value of `read`; when there is none, `path` is given to `unread`.
+fn readable<Value>(
+    read: std::io::Result<Value>,
+    path: &Path,
+    unread: &mut impl FnMut(&Path, Error) -> Result<(), Error>,
+) -> Result<Option<Value>, Error> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => unread(path, read_error(path, &error)).map(|()| None),
+    }
+}
+
+/// What git ignores under `root`; without git, nothing is ignored by it.
+fn ignored_by_git(root: &Path) -> BTreeSet<String> {
+    Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default()
+}
+
+/// Every file of the project, those of `[project] ignore` too, and what cannot be read. Those of
+/// `read` are always among them: they are what is left when the list cannot be made.
 #[must_use]
-pub fn listed_readable_files(root: &Path) -> (Vec<String>, Vec<String>) {
-    let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
+pub fn listed_readable_files(root: &Path, read: &[String]) -> (Vec<String>, Vec<String>) {
+    let by_git = ignored_by_git(root);
     let mut shut = Vec::new();
     let walk = walked(
         root,
         |path| by_git.contains(path),
-        |folder, _| {
-            shut.push(relative(root, folder).unwrap_or_else(|| folder.display().to_string()));
+        |path, _| {
+            let inside = relative(root, path).filter(|inside| !inside.is_empty());
+            shut.push(inside.unwrap_or_else(|| path.display().to_string()));
             Ok(())
         },
     );
-    let files = walk.unwrap_or_else(|error| {
+    let mut files = walk.unwrap_or_else(|error| {
         shut.push(error.to_string());
         Vec::new()
     });
+    files.extend(read.iter().cloned());
+    files.sort_unstable();
+    files.dedup();
     (files, shut)
 }
 
@@ -88,8 +112,7 @@ pub fn listed_readable_files(root: &Path) -> (Vec<String>, Vec<String>) {
 ///
 /// Those of [`project_files`].
 pub fn listed_files(root: &Path, ignored: &Ignored) -> Result<Vec<String>, Error> {
-    // Without git, nothing is ignored by it.
-    let by_git = Repository::open(root).and_then(|repository| repository.ignored()).unwrap_or_default();
+    let by_git = ignored_by_git(root);
     project_files_without(root, |path| by_git.contains(path) || ignored.contains(path))
 }
 
@@ -261,5 +284,26 @@ mod tests {
         let files = project_files(&root);
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(files.unwrap(), ["a.sh", "b/x.plm"]);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_is_named_and_the_walk_goes_on() {
+        let mut named = Vec::new();
+        let mut unread = |path: &Path, _| {
+            named.push(path.to_path_buf());
+            Ok(())
+        };
+        let failing = Err::<(), _>(std::io::Error::other("broken"));
+        assert!(matches!(readable(failing, Path::new("a/b"), &mut unread), Ok(None)));
+        assert!(matches!(readable(Ok(1), Path::new("a/c"), &mut unread), Ok(Some(1))));
+        assert_eq!(named, [Path::new("a/b")]);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_made_keeps_the_files_already_read() {
+        let root = std::env::temp_dir().join(format!("pleamar-lint-absent-{}", std::process::id()));
+        let (files, shut) = listed_readable_files(&root, &["a.plm".to_owned()]);
+        assert_eq!(files, ["a.plm"]);
+        assert_eq!(shut, [root.display().to_string()]);
     }
 }

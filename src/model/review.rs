@@ -152,8 +152,14 @@ pub fn review(mut review: Review, facts: &Facts<'_>) -> Review {
         remarks.push(ignoring(written, &review.analysed));
     }
     review.notes.extend(ignored_by_aside(written, &review));
+    // An ignored file of a hidden folder belongs to a tool, unless an analysed scene reaches it.
+    let due: Vec<&String> = facts
+        .all_files
+        .iter()
+        .filter(|path| !is_hidden(path) || facts.files.contains(path) || review.analysed.contains(path))
+        .collect();
     for rule in &written.rules {
-        remarks.extend(hidden(rule, written, facts, &mut review.notes));
+        remarks.extend(hidden(rule, written, facts.files, &due, &mut review.notes));
         remarks.extend(frozen(rule, facts));
     }
     remarks.extend(noted(written, facts.baseline));
@@ -167,6 +173,7 @@ pub fn review(mut review: Review, facts: &Facts<'_>) -> Review {
     review
 }
 
+/// The word that follows a `number` of files.
 fn files_noun(number: usize) -> &'static str {
     if number == 1 { "file" } else { "files" }
 }
@@ -203,20 +210,34 @@ fn remark(rule: &WrittenRule, gravity: Gravity, line: usize, told: [String; 3]) 
     Remark { gravity, line: Some(line), header: Some(rule.header), seen, why, fix }
 }
 
+/// The extension of a pattern that ends with `*.<extension>`.
+fn ending_of(pattern: &str) -> Option<&str> {
+    pattern.rsplit_once("*.").map(|(_, end)| end).filter(|end| !end.contains(['*', '/', '.']))
+}
+
 /// The extension of a pattern written `**/*.<extension>`.
 fn extension_of(pattern: &str) -> Option<&str> {
-    pattern.strip_prefix("**/*.").filter(|end| !end.contains(['*', '/', '.']))
+    ending_of(pattern).filter(|end| pattern.strip_prefix("**/*.") == Some(*end))
 }
 
 /// The extensions that patterns name, that no file of the project has and that `--init` does not write.
-fn unknown_extensions(patterns: &[String], all_files: &[String]) -> Vec<String> {
+fn unknown_extensions(patterns: &[String], all_files: &[&String]) -> Vec<String> {
     let has = |end: &str| all_files.iter().any(|path| extension(path) == Some(end));
-    let ends = patterns.iter().filter_map(|one| extension_of(one));
-    ends.filter(|end| !STARTER_EXTENSIONS.contains(*end) && !has(end)).map(|end| format!("`.{end}`")).collect()
+    let ends: BTreeSet<&str> = patterns.iter().filter_map(|one| ending_of(one)).collect();
+    ends.into_iter()
+        .filter(|end| !STARTER_EXTENSIONS.contains(*end) && !has(end))
+        .map(|end| format!("`.{end}`"))
+        .collect()
 }
 
 /// What keeps a rule from judging.
-fn hidden(rule: &WrittenRule, written: &Written, facts: &Facts<'_>, notes: &mut Vec<String>) -> Option<Remark> {
+fn hidden(
+    rule: &WrittenRule,
+    written: &Written,
+    files: &[String],
+    all_files: &[&String],
+    notes: &mut Vec<String>,
+) -> Option<Remark> {
     let name = &rule.name;
     let told = |line, seen: String, why: &str, fix: &str| {
         Some(remark(rule, Gravity::Hides, line, [seen, why.to_owned(), fix.to_owned()]))
@@ -233,7 +254,7 @@ fn hidden(rule: &WrittenRule, written: &Written, facts: &Facts<'_>, notes: &mut 
     let (wanted, left) = (matching(patterns), matching(&rule.exclude.1));
     let is_wanted = |path: &String| wanted.iter().any(|one| one.matches(path));
     let is_left = |path: &String| left.iter().any(|one| one.matches(path));
-    let targeted: Vec<&String> = facts.all_files.iter().filter(|path| is_wanted(path)).collect();
+    let targeted: Vec<&String> = all_files.iter().copied().filter(|path| is_wanted(path)).collect();
     if targeted.is_empty() {
         // A pattern for a kind of file that a starting project names and this one has not is no mistake.
         let starting: Option<Vec<&str>> =
@@ -246,7 +267,7 @@ fn hidden(rule: &WrittenRule, written: &Written, facts: &Facts<'_>, notes: &mut 
         let seen = format!("`files` of rule `{name}` matches no file of the project");
         return told(*line, seen, "the rule judges nothing and the run says `ok`", "correct the patterns of `files`");
     }
-    let read: Vec<&String> = facts.files.iter().filter(|path| is_wanted(path)).collect();
+    let read: Vec<&String> = files.iter().filter(|path| is_wanted(path)).collect();
     let excluded = read.iter().filter(|path| is_left(path)).count();
     let due = targeted.iter().filter(|path| !is_left(path)).count();
     if due > 0 && excluded == read.len() {
@@ -256,9 +277,10 @@ fn hidden(rule: &WrittenRule, written: &Written, facts: &Facts<'_>, notes: &mut 
             "ignore less, or remove the rule".to_owned(),
         ];
         let line = written.ignore_line.unwrap_or(1);
-        return Some(remark(rule, Gravity::Distorts, line, told));
+        // No answer of the map depends on it: a comment may keep it.
+        return Some(remark(rule, Gravity::Hides, line, told));
     }
-    let unknown = unknown_extensions(patterns, facts.all_files);
+    let unknown = unknown_extensions(patterns, all_files);
     if !unknown.is_empty() {
         let seen = format!("`files` of rule `{name}` names {}, and the project has no such file", unknown.join(", "));
         return told(*line, seen, "what was meant to be read is not", "correct the patterns of `files`");
@@ -338,10 +360,11 @@ fn copied(rule: &WrittenRule, option: &Setting, judgement: &Judgement) -> Vec<Re
 }
 
 /// Whether `found`, at `start` of `text`, names a file of the project: it follows no sign of a
-/// pattern (`*Test.luau`, `[a-z]x.plm`) and is no absolute path, `~/` included.
+/// pattern (`*Test.luau`, `[a-z]x.plm`) or a variable (`$HOME/a.plm`) and is no absolute path,
+/// `~/` included.
 fn names_a_file(text: &str, start: usize, found: &str) -> bool {
     let before = text.get(..start).and_then(|head| head.chars().next_back());
-    !found.starts_with('/') && !before.is_some_and(|sign| matches!(sign, '*' | '?' | ']' | '}' | '\\'))
+    !found.starts_with('/') && !before.is_some_and(|sign| matches!(sign, '*' | '?' | ']' | '}' | '\\' | '$'))
 }
 
 /// The files that a message or an option names and that are not there.

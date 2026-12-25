@@ -222,8 +222,7 @@ impl Placement<'_> {
                 file == destination || target.is_some_and(|target| target.importers.iter().any(|(one, _)| one == file))
             })
         };
-        // A `let` that moves away is not one already in place.
-        let leaving: BTreeSet<(&str, &str)> = entries
+        let moved_away: BTreeSet<(&str, &str)> = entries
             .iter()
             .filter_map(|entry| Some((entry.moved_from.as_deref()?.rsplit_once(':')?.0, entry.name.as_str())))
             .collect();
@@ -249,7 +248,7 @@ impl Placement<'_> {
                     let other = self.group_of(path);
                     let is_in_place = file.is_library
                         && file.declared.contains_key(&entry.name)
-                        && !leaving.contains(&(path, entry.name.as_str()));
+                        && !moved_away.contains(&(path, entry.name.as_str()));
                     if !is_in_place || other.is_none() || other == group {
                         return None;
                     }
@@ -257,7 +256,8 @@ impl Placement<'_> {
                     (!scenes.is_empty()).then(|| (path.to_owned(), None, scenes))
                 })
             };
-            // The `let` of a scene comes after its imports: it changes what the name means.
+            // The engine puts imports before the scene, whose own `let` then replaces theirs
+            // (pleamar, `src/language/mod.rs:887` and `src/language/compiler.rs:5039`).
             let in_scene = || {
                 let value = Some((entry.value.sort, entry.value.key));
                 let aside = self.map.scenes.iter().filter(|scene| scene.aside);

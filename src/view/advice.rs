@@ -269,12 +269,20 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
         } else {
             format!("is in {first} already and moves to {second}{}", origin(from_second))
         };
-        let verb = if one.scenes.len() == 1 { "reads" } else { "read" };
+        // The first file is the scene itself when the other `let` is its own.
+        let told = if from_first.is_none() && one.scenes.contains(first) {
+            format!(
+                "moves to {second}{}, and {first}, set aside, declares that name already: it would receive the moved one too",
+                origin(from_second)
+            )
+        } else {
+            let verb = if one.scenes.len() == 1 { "reads" } else { "read" };
+            let scenes = one.scenes.join(" and ");
+            format!("{start}, and {scenes}, set aside, {verb} both: it would get the name twice")
+        };
         lines.push(format!(
-            "- `{}` {start}, and {}, set aside, {verb} both: it would get the name twice, and one value would win there. Default: name the one of {second} `{}`, at its `let` and wherever it is read: each scene then draws what it draws today",
-            one.name,
-            one.scenes.join(" and "),
-            one.other_name
+            "- `{}` {told}, and one value would win there. Default: name the one of {second} `{}`, at its `let` and wherever it is read: each scene then draws what it draws today",
+            one.name, one.other_name
         ));
     }
     for entry in &step.entries {

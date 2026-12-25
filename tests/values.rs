@@ -834,7 +834,7 @@ fn a_value_written_once_in_a_group_gives_it_nothing() {
 
 /// A library with a component that writes the colour three times.
 fn painted(name: &str, component: &str) -> String {
-    let one = "    box { size: 4, 4; color: #123456 }\n";
+    let one = "    box { at: 2, 2; size: 4, 4; color: #123456 }\n";
     format!("library {name} {{\n  component {component}() {{\n    size: 4, 4\n{}  }}\n}}\n", one.repeat(3))
 }
 
@@ -908,8 +908,10 @@ fn a_value_of_several_groups_counts_once_among_the_cited_ones() {
 /// Two groups, each with a `let INK` of a scene that moves to its library, and `show` set aside.
 fn two_inks(name: &str, show: Option<&str>) -> Project {
     let scene = |component: &str, colour: &str| {
-        let ink = format!("  let INK = {colour}\n  box {{ size: 4, 4; color: INK }}\n");
-        format!("import \"kit.plm\"\nscene App {{\n{ink}  box {{ size: 4, 4; color: {colour} }}\n  {component}()\n}}\n")
+        let ink = format!("  let INK = {colour}\n  box {{ at: 2, 2; size: 4, 4; color: INK }}\n");
+        format!(
+            "import \"kit.plm\"\nscene App {{\n{ink}  box {{ at: 2, 2; size: 4, 4; color: {colour} }}\n  {component}()\n}}\n"
+        )
     };
     let kit = |library: &str, component: &str, colour: &str| painted(library, component).replace("#123456", colour);
     let (first, second) = (kit("KitA", "Tile", "#123456"), kit("KitB", "Chip", "#654321"));
@@ -951,6 +953,36 @@ fn a_name_moved_by_two_groups_that_nothing_reads_together_is_not_told() {
 }
 
 #[test]
+fn a_name_that_two_libraries_give_up_is_asked_once_with_both_moved() {
+    // Each `INK` is in a library that imports the one painting the colour: it cannot stay there.
+    let theme = |name: &str, colour: &str| format!("library {name} {{\n  let INK = {colour}\n}}\n");
+    let kit = |library: &str, component: &str, colour: &str| painted(library, component).replace("#123456", colour);
+    let theme_of = |name: &str, colour: &str| format!("import \"kit.plm\"\n{}", theme(name, colour));
+    let (first, second) = (theme_of("ThemeA", "#123456"), theme_of("ThemeB", "#654321"));
+    let (first_kit, second_kit) = (kit("KitA", "Tile", "#123456"), kit("KitB", "Chip", "#654321"));
+    let uses = |component: &str| format!("import \"theme.plm\"\nscene App {{\n  {component}()\n}}\n");
+    let (tile, chip) = (uses("Tile"), uses("Chip"));
+    let show = "import \"../a/theme.plm\"\nimport \"../b/theme.plm\"\nscene Show {\n  Tile()\n  Chip()\n}\n";
+    let files = [
+        ("a/kit.plm", first_kit.as_str()),
+        ("a/theme.plm", first.as_str()),
+        ("a/one.plm", tile.as_str()),
+        ("a/two.plm", tile.as_str()),
+        ("b/kit.plm", second_kit.as_str()),
+        ("b/theme.plm", second.as_str()),
+        ("b/one.plm", chip.as_str()),
+        ("b/two.plm", chip.as_str()),
+        ("examples/show.plm", show),
+    ];
+    let project = Project::new("two-inks-given-up", &files);
+    let map = project.map();
+    assert_eq!(step(&map).matches("the name twice").count(), 1, "{map}");
+    let json = json_of(&project);
+    let told = "\"same_names\":[{\"name\":\"INK\",\"other_name\":\"INK_2\",\"files\":[{\"destination\":\"a/theme_2.plm\",\"moved_from\":\"a/theme.plm:3\"},{\"destination\":\"b/theme_2.plm\",\"moved_from\":\"b/theme.plm:3\"}],\"scenes\":[\"examples/show.plm\"]}]";
+    assert!(json.contains(told), "{json}");
+}
+
+#[test]
 fn a_name_moved_by_one_group_and_already_in_a_library_of_another_is_told() {
     let show = "import \"../a/kit.plm\"\nimport \"../b/theme.plm\"\nscene Show {\n  Tile()\n}\n";
     let project = one_ink("ink-in-place", show);
@@ -966,8 +998,15 @@ fn a_name_moved_by_one_group_and_already_in_a_library_of_another_is_told() {
 fn a_name_that_a_scene_set_aside_declares_with_another_value_is_told() {
     let show = "import \"../a/kit.plm\"\nscene Show {\n  let INK = #0000ff\n  Tile()\n}\n";
     let map = one_ink("ink-own", show).map();
-    let asked = "- `INK` is in examples/show.plm already and moves to a/theme.plm (from a/one.plm:3)";
+    let asked = "- `INK` moves to a/theme.plm (from a/one.plm:3), and examples/show.plm, set aside, declares that name already: it would receive the moved one too, and one value would win there. Default: name the one of a/theme.plm `INK_2`, at its `let` and wherever it is read: each scene then draws what it draws today";
     assert!(step(&map).contains(asked), "{map}");
+}
+
+#[test]
+fn a_name_that_a_scene_set_aside_declares_with_a_computed_value_is_told() {
+    let show = "import \"../a/kit.plm\"\nscene Show {\n  let blue = 255\n  let INK = rgb(0, 0, blue)\n  Tile()\n}\n";
+    let map = one_ink("ink-own-computed", show).map();
+    assert!(step(&map).contains("examples/show.plm, set aside, declares that name already"), "{map}");
 }
 
 #[test]
@@ -980,27 +1019,46 @@ fn a_name_that_a_scene_set_aside_declares_with_the_same_value_is_not_told() {
 #[test]
 fn the_second_step_asks_about_a_name_that_the_first_one_did_not_cite() {
     // Nine colours of `a` written more often than the `INK` of `b` leave it out of the first ten.
-    let others: String = (10..19).map(|one| format!("  box {{ size: 4, 4; color: #2222{one} }}\n").repeat(4)).collect();
+    let others: String =
+        (10..19).map(|one| format!("  box {{ at: 2, 2; size: 4, 4; color: #2222{one} }}\n").repeat(8)).collect();
     let ink = |colour: &str, count: usize| {
-        let places = format!("  box {{ size: 4, 4; color: {colour} }}\n").repeat(count);
-        format!("  let INK = {colour}\n  box {{ size: 4, 4; color: INK }}\n{places}")
+        let places = format!("  box {{ at: 2, 2; size: 4, 4; color: {colour} }}\n").repeat(count);
+        format!("  let INK = {colour}\n  box {{ at: 2, 2; size: 4, 4; color: INK }}\n{places}")
     };
-    let first = format!("scene App {{\n{}{others}}}\n", ink("#123456", 8));
-    let second = format!("scene App {{\n{}}}\n", ink("#654321", 3));
-    let show = "import \"../a/one.plm\"\nimport \"../b/one.plm\"\nscene Show {\n}\n";
-    let before = [("a/one.plm", first.as_str()), ("b/one.plm", second.as_str()), ("examples/show.plm", show)];
+    let scene =
+        |component: &str, body: String| format!("import \"kit.plm\"\nscene App {{\n{body}  {component}()\n}}\n");
+    let kit = |library: &str, component: &str, colour: &str| painted(library, component).replace("#123456", colour);
+    let (first_kit, second_kit) = (kit("KitA", "Tile", "#123456"), kit("KitB", "Chip", "#654321"));
+    let first = scene("Tile", format!("{}{others}", ink("#123456", 8)));
+    let second = scene("Chip", ink("#654321", 3));
+    let uses = |component: &str| scene(component, String::new());
+    let (tile, chip) = (uses("Tile"), uses("Chip"));
+    let show = "import \"../a/kit.plm\"\nimport \"../b/kit.plm\"\nscene Show {\n  Tile()\n  Chip()\n}\n";
+    let before = [
+        ("a/kit.plm", first_kit.as_str()),
+        ("a/one.plm", first.as_str()),
+        ("a/two.plm", tile.as_str()),
+        ("b/kit.plm", second_kit.as_str()),
+        ("b/one.plm", second.as_str()),
+        ("b/two.plm", chip.as_str()),
+        ("examples/show.plm", show),
+    ];
     let map = Project::new("cut-before", &before).map();
     assert!(!step(&map).contains("#654321"), "{map}");
     assert!(!step(&map).contains("the name twice"), "{map}");
     // The first instruction is done: `a` has its values in its library.
     let lets: Vec<String> = (10..19).map(|one| format!("  let tint_{one} = #2222{one}\n")).collect();
     let theme = format!("library Theme {{\n  let INK = #123456\n{}}}\n", lets.concat());
-    let done = "import \"theme.plm\"\nscene App {\n  box { size: 4, 4; color: INK }\n}\n";
-    let show = "import \"../a/theme.plm\"\nimport \"../b/one.plm\"\nscene Show {\n}\n";
+    let done_kit = format!("import \"theme.plm\"\n{}", first_kit.replace("#123456", "INK"));
+    let done = "import \"theme.plm\"\nimport \"kit.plm\"\nscene App {\n  box { at: 2, 2; size: 4, 4; color: INK }\n  Tile()\n}\n";
     let after = [
         ("a/theme.plm", theme.as_str()),
+        ("a/kit.plm", done_kit.as_str()),
         ("a/one.plm", done),
+        ("a/two.plm", tile.as_str()),
+        ("b/kit.plm", second_kit.as_str()),
         ("b/one.plm", second.as_str()),
+        ("b/two.plm", chip.as_str()),
         ("examples/show.plm", show),
     ];
     let map = Project::new("cut-after", &after).map();
@@ -1009,12 +1067,12 @@ fn the_second_step_asks_about_a_name_that_the_first_one_did_not_cite() {
 
 /// `a` moves a `let INK` to its library, `b` has one in its library already, and `show` is set aside.
 fn one_ink(name: &str, show: &str) -> Project {
-    let ink = "  let INK = #123456\n  box { size: 4, 4; color: INK }\n  box { size: 4, 4; color: #123456 }\n";
+    let ink = "  let INK = #123456\n  box { at: 2, 2; size: 4, 4; color: INK }\n  box { at: 2, 2; size: 4, 4; color: #123456 }\n";
     let tile = format!("import \"kit.plm\"\nscene App {{\n{ink}  Tile()\n}}\n");
     let other_tile = "import \"kit.plm\"\nscene App {\n  Tile()\n}\n";
     let kit = painted("KitA", "Tile");
     let theme = "library Theme {\n  let INK = #654321\n}\n";
-    let chip = "import \"theme.plm\"\nscene App {\n  box { size: 4, 4; color: INK }\n}\n";
+    let chip = "import \"theme.plm\"\nscene App {\n  box { at: 2, 2; size: 4, 4; color: INK }\n}\n";
     let files = [
         ("a/kit.plm", kit.as_str()),
         ("a/one.plm", tile.as_str()),

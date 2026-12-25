@@ -1012,8 +1012,10 @@ fn a_name_that_a_scene_set_aside_declares_with_a_computed_value_is_told() {
 #[test]
 fn a_name_that_a_scene_set_aside_declares_with_the_same_value_is_not_told() {
     let show = "import \"../a/kit.plm\"\nscene Show {\n  let INK = #123456\n  Tile()\n}\n";
-    let map = one_ink("ink-own-same", show).map();
+    let project = one_ink("ink-own-same", show);
+    let map = project.map();
     assert!(!step(&map).contains("the name twice"), "{map}");
+    assert!(!json_of(&project).contains("same_names"), "{map}");
 }
 
 #[test]

@@ -269,8 +269,7 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
         } else {
             format!("is in {first} already and moves to {second}{}", origin(from_second))
         };
-        // The first file is the scene itself when the other `let` is its own.
-        let told = if from_first.is_none() && one.scenes.contains(first) {
+        let told = if one.is_scene_own {
             format!(
                 "moves to {second}{}, and {first}, set aside, declares that name already: it would receive the moved one too",
                 origin(from_second)

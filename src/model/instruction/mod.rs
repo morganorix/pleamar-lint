@@ -64,6 +64,8 @@ pub struct SameName {
     /// For each of the two: the file of the `let` once the step is done, and the `let` it comes
     /// from when it moves. Only the first may be in place already.
     pub files: [(String, Option<String>); 2],
+    /// Whether the first `let` is the own one of a scene set aside, which is then the first file.
+    pub is_scene_own: bool,
     /// The scenes set aside that would get the name twice.
     pub scenes: Vec<String>,
 }

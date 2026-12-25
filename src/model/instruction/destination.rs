@@ -241,7 +241,7 @@ impl Placement<'_> {
                     return None;
                 }
                 let scenes = both(other, &first.destination);
-                (!scenes.is_empty()).then(|| (first.destination.clone(), first.moved_from.clone(), scenes))
+                (!scenes.is_empty()).then(|| (first.destination.clone(), first.moved_from.clone(), false, scenes))
             });
             let in_library = || {
                 self.files.by_path.iter().find_map(|(&path, file)| {
@@ -253,7 +253,7 @@ impl Placement<'_> {
                         return None;
                     }
                     let scenes = both(other, path);
-                    (!scenes.is_empty()).then(|| (path.to_owned(), None, scenes))
+                    (!scenes.is_empty()).then(|| (path.to_owned(), None, false, scenes))
                 })
             };
             // The engine puts imports before the scene, whose own `let` then replaces theirs
@@ -264,10 +264,11 @@ impl Placement<'_> {
                 aside.filter_map(|scene| self.path_of(scene.scene)).find_map(|scene| {
                     let own = self.files.by_path.get(scene)?.declared.get(&entry.name)?;
                     let is_changed = *own != value && gets(scene, &entry.destination);
-                    is_changed.then(|| (scene.to_owned(), None, vec![scene.to_owned()]))
+                    is_changed.then(|| (scene.to_owned(), None, true, vec![scene.to_owned()]))
                 })
             };
-            let Some((destination, moved_from, scenes)) = moved.or_else(in_library).or_else(in_scene) else {
+            let Some((destination, moved_from, is_scene_own, scenes)) = moved.or_else(in_library).or_else(in_scene)
+            else {
                 kept.push(entry);
                 continue;
             };
@@ -275,6 +276,7 @@ impl Placement<'_> {
                 name: entry.name.clone(),
                 other_name: self.unused_name(&entry.name, group, taken),
                 files: [(destination, moved_from), (entry.destination.clone(), entry.moved_from.clone())],
+                is_scene_own,
                 scenes,
             });
         }

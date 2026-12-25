@@ -610,6 +610,52 @@ fn a_layer_never_told_is_not_lost_under_a_repeat() {
     assert!(second.contains("box 40, 40, corner 8: told under scene One; 2 new places"), "{map}");
 }
 
+/// Two boxes, one over the other, that scene One sees apart and scene Two sees piled.
+fn apart_then_piled(name: &str, inner_opacity_of_two: &str) -> String {
+    let plate = |at: usize| format!("  box {{ at: {at}, 0; size: 40, 40; corner: 8 }}\n");
+    let pile = |at: usize, opacity: &str| {
+        plate(at) + &format!("  box {{ at: {at}, 0; size: 20, 20; corner: 4; opacity: {opacity} }}\n")
+    };
+    let shared = format!("part S {{\n{}{}{}}}\n", pile(0, "0.5"), pile(100, "0.5"), pile(200, "0.5"));
+    let one = format!("scene One {{\n  include \"shared.plm\"\n{}}}\n", plate(600));
+    let two = format!("scene Two {{\n  include \"shared.plm\"\n{}}}\n", pile(300, inner_opacity_of_two));
+    map_of(name, &[("one.plm", &one), ("two.plm", &two), ("shared.plm", &shared)])
+}
+
+/// The lines of the piece of the step whose title starts with `title`.
+fn piece<'map>(map: &'map str, title: &str) -> &'map str {
+    let found = step(map);
+    let start = found.find(&format!("\n  - {title}")).unwrap_or_else(|| panic!("{map}"));
+    let rest = found.get(start + 1..).unwrap_or_else(|| panic!("{map}"));
+    let end = rest.find("\n  - ").or_else(|| rest.find("\ndrawings of scene")).unwrap_or(rest.len());
+    rest.get(..end).unwrap_or_else(|| panic!("{map}"))
+}
+
+#[test]
+fn each_drawing_of_a_pile_receives_only_its_own_layers() {
+    let map = apart_then_piled("apart-then-piled", "0.5");
+    let plate = piece(&map, "box 40, 40, corner 8: 4 places");
+    let inner = piece(&map, "box 20, 20, corner 4: 3 places");
+    assert!(plate.contains("fixed: corner: 8; size: 40, 40\n"), "{map}");
+    assert!(inner.contains("fixed: corner: 4; opacity: 0.5; size: 20, 20\n"), "{map}");
+    assert!(plate.contains("| 200, 0 | 300, 0 (in the order"), "{map}");
+    assert!(inner.contains("| 200, 0 | 300, 0 (in the order"), "{map}");
+    let (_, second) = step(&map).split_once("drawings of scene Two").unwrap_or_else(|| panic!("{map}"));
+    for drawing in ["box 40, 40, corner 8", "box 20, 20, corner 4"] {
+        let told = format!("- {drawing}: told under scene One; 1 new place, of the same component");
+        assert!(second.contains(&told), "{map}");
+    }
+}
+
+#[test]
+fn a_value_of_a_piled_layer_is_a_parameter_of_its_own_drawing_only() {
+    let map = apart_then_piled("piled-value", "0.7");
+    let plate = piece(&map, "box 40, 40, corner 8: 4 places");
+    let inner = piece(&map, "box 20, 20, corner 4: 3 places");
+    assert!(inner.contains("parameter for opacity: 0.5 | 0.5 | 0.5 | 0.7 ("), "{map}");
+    assert!(!plate.contains("opacity"), "{map}");
+}
+
 #[test]
 fn every_component_that_could_be_moved_is_cited() {
     let both = component("Card", CARD) + &twice("Card") + &component("Tile", CARD) + &twice("Tile");

@@ -527,22 +527,36 @@ impl Placement<'_> {
                     let places = places_of(&unsaid);
                     fresh.push((unsaid, places));
                 }
-                let spots = || above.iter().flat_map(|layer| layer.places.iter().map(move |spot| (*layer, spot)));
-                let earlier = spots().find_map(|(layer, spot)| told.get(&(layer.shape.as_str(), spot)).copied());
-                let (Some(first), Some(earlier)) = (above.first(), earlier) else { continue };
-                // What a scene above told is told by its new places only.
-                let shape = first.shape.as_str();
-                let new: Vec<Vec<(&Spot, &Site)>> = places_of(&above)
-                    .into_iter()
-                    .filter(|one| one.first().is_some_and(|(spot, _)| !told.contains_key(&(shape, *spot))))
-                    .collect();
-                if let Some(draft) = drafts.get_mut(earlier).filter(|_| !new.is_empty()) {
-                    draft.files.extend(spots().map(|(_, spot)| spot.path.as_str()));
-                    told.extend(spots().map(|(layer, spot)| ((layer.shape.as_str(), spot), earlier)));
-                    let shapes: Vec<&str> = above.iter().map(|layer| layer.shape.as_str()).collect();
-                    let scene = scenes.get(draft.scene).map(|one| one.name.clone()).unwrap_or_default();
-                    repeats.push(Repeat { shape: shapes.join(" + "), scene, places: spots_of(&new) });
-                    draft.written.extend(new);
+                // Each layer goes to the draft that told it: two drawings piled here may be two components.
+                let mut by_draft: Vec<(usize, Vec<&Drawing>)> = Vec::new();
+                for layer in above {
+                    let shape = layer.shape.as_str();
+                    let Some(earlier) = layer.places.iter().find_map(|spot| told.get(&(shape, spot)).copied()) else {
+                        continue;
+                    };
+                    match by_draft.iter_mut().find(|(draft, _)| *draft == earlier) {
+                        Some((_, layers)) => layers.push(layer),
+                        None => by_draft.push((earlier, vec![layer])),
+                    }
+                }
+                for (earlier, above) in by_draft {
+                    let Some(first) = above.first() else { continue };
+                    // What a scene above told is told by its new places only.
+                    let shape = first.shape.as_str();
+                    let new: Vec<Vec<(&Spot, &Site)>> = places_of(&above)
+                        .into_iter()
+                        .filter(|one| one.first().is_some_and(|(spot, _)| !told.contains_key(&(shape, *spot))))
+                        .collect();
+                    if let Some(draft) = drafts.get_mut(earlier).filter(|_| !new.is_empty()) {
+                        let spots =
+                            || above.iter().flat_map(|layer| layer.places.iter().map(move |spot| (*layer, spot)));
+                        draft.files.extend(spots().map(|(_, spot)| spot.path.as_str()));
+                        told.extend(spots().map(|(layer, spot)| ((layer.shape.as_str(), spot), earlier)));
+                        let shapes: Vec<&str> = above.iter().map(|layer| layer.shape.as_str()).collect();
+                        let scene = scenes.get(draft.scene).map(|one| one.name.clone()).unwrap_or_default();
+                        repeats.push(Repeat { shape: shapes.join(" + "), scene, places: spots_of(&new) });
+                        draft.written.extend(new);
+                    }
                 }
             }
             let more = fresh.len().saturating_sub(CITED_PIECES);

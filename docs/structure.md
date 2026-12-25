@@ -217,10 +217,13 @@ when the command targets such a scene, it is judged as the others, as for the va
   | no generic component, several files | a new library |
 
   Among the libraries of that folder, one that sees the names of every fixed value of the drawing comes first: for
-  each value, all the names of one of its writings, declared or imported. When none does, the destination stays the
-  same and the step tells each name it does not see, where it is declared and what to do with it. A value written
-  without a name is always seen; a name that the linter does not resolve (nothing declares it outside components,
-  or a component declares it for itself) is never said unseen.
+  each layer of a place, all the names of one of its writings at some place, meaning the same `let` there as at the
+  places. Layers one above the other each need their own value. The line then names the libraries ranked before it
+  that lack some of those names. When none sees them, the destination stays the same and the step tells each name it
+  does not see, where it is declared and what to do with it; when the name is already another `let` there, it says
+  where, as the value has to be renamed or become a parameter. A value written without a name is always seen. The
+  names are those that the drawing reads and that no block around it declares (a parameter, a turn variable, a
+  local `let` are not), and a name that nothing resolves is never said unseen.
 
   Generic components count for their folder whether or not they are in a library. The folder is one the scene
   reaches and that has a library the places can import without a circle; the line says why that library, and names
@@ -244,8 +247,9 @@ renamed or changes meaning), `version`, `answer`, `sorts` (answer, names and com
 `common_value`), `unnameable`, `component_instruction` (`null` unless the second step is given: `scenes`, each with
 `name`, `path`, `pieces` of `shape`, `places`, `fixed` (`property`, `values`: each writing), `parameters`
 (`property`, `values`: for each place, its writings), `state`, `destination` (`kind`: `call`, `generic folder`,
-`same file` or `library`, `candidates`, `passed_over`, `without_library`), `moved` (`component`, `unseen_by`,
-`others`), `refused`, `unseen` (`name`, `path`, `line`) and `importers`, `again` (`shape`,
+`same file` or `library`, `candidates`, `passed_over`, `without_library`, and `without_values` when a library lacks names that the values read), `moved` (`component`, `unseen_by`,
+`others`), `refused`, `unseen` (`name`, `path`, `line`, and `taken` (`path`, `line`) when the name is another `let`
+there) and `importers`, `again` (`shape`,
 `scene`, `places`) and `more`; then `check`, `filmed`, `known_names`,
 `unchecked`, `left_aside`), `instruction` (`null` when there is no first step; its values carry `provisional`,
 and it has `duplicates`, `known_names`, `unchecked`, the files that a scene to check reads, and `left_aside`, the

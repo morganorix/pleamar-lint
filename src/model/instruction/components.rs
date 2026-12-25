@@ -53,6 +53,8 @@ pub enum Home {
         generics: usize,
         /// The libraries ranked before it, which would be imported in a circle.
         passed_over: Vec<String>,
+        /// The libraries of that folder ranked before it that do not see the fixed values.
+        without_values: Vec<String>,
         /// The folders ranked before it that hold generic components but no library to edit.
         without_library: Vec<String>,
         /// Whether no folder holds more generic components than its own.
@@ -236,6 +238,24 @@ fn spots_of(places: &[Vec<(&Spot, &Site)>]) -> Vec<Vec<Spot>> {
     places.iter().map(|one| one.iter().map(|(spot, _)| (*spot).clone()).collect()).collect()
 }
 
+/// The names each writing of one layer reads, one writing for each place: any of them will do.
+pub(super) type Need<'drawn> = Vec<&'drawn [String]>;
+
+/// What each layer has to be able to write for the fixed values: one need by property and layer.
+fn needs<'drawn>(places: &[Vec<(&Spot, &'drawn Site)>], fixed: &[(String, Vec<String>)]) -> Vec<Need<'drawn>> {
+    let mut found: BTreeMap<(&str, usize, usize), Need<'drawn>> = BTreeMap::new();
+    for layers in places {
+        for (drawing, (_, site)) in layers.iter().enumerate() {
+            for (name, _) in fixed {
+                for one in site.written.get(name).into_iter().flatten() {
+                    found.entry((name, drawing, one.layer)).or_default().push(&one.reads);
+                }
+            }
+        }
+    }
+    found.into_values().collect()
+}
+
 /// What the layers write at each place, as fixed values and parameters.
 fn written(places: &[Vec<(&Spot, &Site)>]) -> (Vec<(String, Vec<String>)>, Vec<Parameter>) {
     let merged: Vec<BTreeMap<&str, Vec<String>>> = places
@@ -243,8 +263,8 @@ fn written(places: &[Vec<(&Spot, &Site)>]) -> (Vec<(String, Vec<String>)>, Vec<P
         .map(|layers| {
             let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
             for (name, values) in layers.iter().flat_map(|(_, site)| &site.written) {
-                for value in values {
-                    let value = value.replace(" , ", ", ").replace(" . ", ".");
+                for writing in values {
+                    let value = writing.text.replace(" , ", ", ").replace(" . ", ".");
                     push_new(found.entry(name).or_default(), &value);
                 }
             }
@@ -274,6 +294,7 @@ struct GenericLibrary {
     path: String,
     generics: usize,
     passed_over: Vec<String>,
+    without_values: Vec<String>,
     without_library: Vec<String>,
     is_top: bool,
 }
@@ -362,6 +383,7 @@ impl Placement<'_> {
                 without_library.push(if folder.is_empty() { "./".to_owned() } else { folder.to_owned() });
             }
             let mut chosen = None;
+            let mut unseeing = Vec::new();
             for (Reverse(generics), path) in libraries {
                 if self.circle(path, places.iter().copied()) {
                     passed_over.push(path.to_owned());
@@ -369,13 +391,19 @@ impl Placement<'_> {
                     chosen = Some((generics, path));
                     break;
                 } else {
+                    unseeing.push(path.to_owned());
                     chosen.get_or_insert((generics, path));
                 }
             }
             if let Some((generics, path)) = chosen {
                 let path = path.to_owned();
                 let is_top = most == Some(count);
-                return Some(GenericLibrary { path, generics, passed_over, without_library, is_top });
+                // None sees them: the first one is kept and nothing was preferred to the others.
+                if unseeing.contains(&path) {
+                    unseeing.clear();
+                }
+                let without_values = unseeing;
+                return Some(GenericLibrary { path, generics, passed_over, without_values, without_library, is_top });
             }
         }
         None
@@ -398,7 +426,7 @@ impl Placement<'_> {
         scene: &str,
         layers: &[&Drawing],
         places: &BTreeSet<&'path str>,
-        fixed: &[(String, Vec<String>)],
+        needs: &[Need<'_>],
     ) -> Decided<'path> {
         let candidates: BTreeSet<&Candidate> = layers.iter().flat_map(|layer| &layer.candidates).collect();
         let (mut callable, mut movable, mut refused) = (Vec::new(), Vec::new(), Vec::new());
@@ -445,11 +473,12 @@ impl Placement<'_> {
             files.extend(self.caller_files(&moved.called.component));
         }
         // A component that moves holds its values already.
-        let sees_values = |library: &str| moved.is_some() || self.unseen(library, fixed, places).is_empty();
+        let sees_values = |library: &str| moved.is_some() || self.unseen(library, needs, places).is_empty();
         let home = self.generic_library(scene, &files, sees_values).map(|one| Home::Folder {
             path: one.path,
             generics: one.generics,
             passed_over: one.passed_over,
+            without_values: one.without_values,
             without_library: one.without_library,
             is_top: one.is_top,
         });
@@ -613,9 +642,10 @@ impl Placement<'_> {
         for draft in drafts {
             let Some(scene) = scenes.get_mut(draft.scene) else { continue };
             let (fixed, parameters) = written(&draft.written);
-            let Decided { home, moved, refused, files } = self.decide(&scene.path, &draft.layers, &draft.files, &fixed);
+            let needs = needs(&draft.written, &fixed);
+            let Decided { home, moved, refused, files } = self.decide(&scene.path, &draft.layers, &draft.files, &needs);
             let unseen = match &home {
-                Some(Home::Folder { path, .. }) if moved.is_none() => self.unseen(path, &fixed, &draft.files),
+                Some(Home::Folder { path, .. }) if moved.is_none() => self.unseen(path, &needs, &draft.files),
                 _ => Vec::new(),
             };
             let rank = scene.pieces.len();

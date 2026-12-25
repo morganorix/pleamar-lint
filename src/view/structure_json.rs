@@ -158,8 +158,15 @@ fn home(home: &Home) -> String {
         Home::Folder { without_library, .. } => strings(without_library),
         _ => list([]),
     };
+    // Told only when a library was preferred for the values it sees.
+    let without_values = match home {
+        Home::Folder { without_values, .. } if !without_values.is_empty() => {
+            format!(",\"without_values\":{}", strings(without_values))
+        }
+        _ => String::new(),
+    };
     format!(
-        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over},\"without_library\":{without_library}}}",
+        "{{\"kind\":{},\"path\":{},\"name\":{},\"new\":{is_new},\"candidates\":{candidates},\"passed_over\":{passed_over},\"without_library\":{without_library}{without_values}}}",
         quoted(kind),
         quoted(path),
         optional(name),
@@ -226,10 +233,12 @@ fn piece(piece: &Piece) -> String {
     });
     let importers =
         piece.importers.iter().map(|(file, path)| format!("{{\"file\":{},\"import\":{}}}", quoted(file), quoted(path)));
-    let unseen = piece
-        .unseen
-        .iter()
-        .map(|one| format!("{{\"name\":{},\"path\":{},\"line\":{}}}", quoted(&one.name), quoted(&one.path), one.line));
+    let unseen = piece.unseen.iter().map(|one| {
+        let taken = one.taken.as_ref().map_or_else(String::new, |other| {
+            format!(",\"taken\":{{\"path\":{},\"line\":{}}}", quoted(&other.path), other.line)
+        });
+        format!("{{\"name\":{},\"path\":{},\"line\":{}{taken}}}", quoted(&one.name), quoted(&one.path), one.line)
+    });
     format!(
         "{{\"shape\":{},\"places\":{},\"fixed\":{},\"parameters\":{},\"state\":{},\"destination\":{},\"moved\":{},\"refused\":{},\"unseen\":{},\"importers\":{}}}",
         quoted(&piece.shape),

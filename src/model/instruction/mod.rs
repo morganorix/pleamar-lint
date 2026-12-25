@@ -204,8 +204,7 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
-    let locals = measures::locals(sources);
-    let project = Placement { files, map, judgement: &judgement, locals };
+    let project = Placement { files, map, judgement: &judgement };
     let step = project.instruction();
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);

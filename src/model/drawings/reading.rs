@@ -1,6 +1,7 @@
 //! The shapes and animations one `.plm` file writes. The statements are given: the file is cut once.
 
 use super::measure::{Atom, atoms};
+use super::push_new;
 use crate::core::plm::{Kind, Token, is_mark, name_of};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,6 +49,8 @@ pub(super) struct Element {
     pub written: BTreeMap<String, String>,
     /// The names it reads that nothing around it declares.
     pub reads: BTreeSet<String>,
+    /// For each property, the names of values that nothing around it declares.
+    pub reads_of: BTreeMap<String, Vec<String>>,
 }
 
 /// One word of an animation, before it is compared from one place to another.
@@ -168,6 +171,20 @@ impl Walk {
         names.filter(|name| is_free(name)).map(str::to_owned).collect()
     }
 
+    /// The names of values that `tokens` read and no block declares, in the order they are written: neither
+    /// a function nor a dotted name.
+    fn free_values(&self, tokens: &[Token]) -> Vec<String> {
+        let mut found = Vec::new();
+        for word in self.words(tokens) {
+            if let Word::Name(name) = word
+                && !name.contains('.')
+            {
+                push_new(&mut found, &name);
+            }
+        }
+        found
+    }
+
     /// The words of `tokens`: a dotted name is one, a function stays written.
     fn words(&self, tokens: &[Token]) -> Vec<Word> {
         let mut found = Vec::new();
@@ -217,6 +234,7 @@ impl Walk {
 
     fn property(&mut self, name: &str, value: &[Token]) {
         let reads = self.reads(value);
+        let values = self.free_values(value);
         let measures: Vec<Vec<Atom>> =
             parts(value).into_iter().map(|part| atoms(part, |one| self.atoms_of(one))).collect();
         let Some(element) = self.blocks.last_mut().and_then(|block| block.element.as_mut()) else { return };
@@ -236,6 +254,7 @@ impl Walk {
             _ => {}
         }
         element.written.insert(name.to_owned(), written);
+        element.reads_of.insert(name.to_owned(), values);
     }
 
     /// `prop name = value ~spring`, `follow name = expr`, `name: value ~0ms` in a rule.
@@ -309,6 +328,7 @@ impl Walk {
                 extent: BTreeMap::new(),
                 written: BTreeMap::new(),
                 reads: BTreeSet::new(),
+                reads_of: BTreeMap::new(),
             });
         }
         self.blocks.push(block);

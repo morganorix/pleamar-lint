@@ -38,9 +38,22 @@ fn refused_line(one: &Refused) -> String {
 
 /// What the destination does not see, and what to do then.
 fn unseen_line(path: &str, unseen: &[Unseen]) -> String {
-    let each: Vec<String> = unseen.iter().map(|one| format!("`{}` ({}:{})", one.name, one.path, one.line)).collect();
+    let each: Vec<String> = unseen
+        .iter()
+        .map(|one| {
+            let taken = one.taken.as_ref().map_or_else(String::new, |other| {
+                format!("; `{}` there is already another `let`, {}:{}", one.name, other.path, other.line)
+            });
+            format!("`{}` ({}:{}{taken})", one.name, one.path, one.line)
+        })
+        .collect();
+    let renamed = if unseen.iter().any(|one| one.taken.is_some()) {
+        ". A name that is already another `let` there cannot move as it is: rename it or make it a parameter"
+    } else {
+        ""
+    };
     format!(
-        "    {path} does not see {}. Default: for each, move that `let` into {path} when the file that declares it already imports {path} or can import it without a circle (add that import), else make it a parameter of the component",
+        "    {path} does not see {}. Default: for each, move that `let` into {path} when the file that declares it already imports {path} or can import it without a circle (add that import), else make it a parameter of the component{renamed}",
         each.join(", ")
     )
 }
@@ -82,7 +95,7 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             }
             lines.push(format!("    destination: call {} in place of each drawing that is not in it", said(first)));
         }
-        Home::Folder { path, generics, passed_over, without_library, is_top } => {
+        Home::Folder { path, generics, passed_over, without_values, without_library, is_top } => {
             let mut reasons = Vec::new();
             if !without_library.is_empty() {
                 let verb = if without_library.len() == 1 { "holds" } else { "hold" };
@@ -93,6 +106,10 @@ fn home_lines(piece: &Piece, lines: &mut Vec<String>) {
             }
             if !passed_over.is_empty() {
                 reasons.push(format!("{} would be imported in a circle", passed_over.join(", ")));
+            }
+            if !without_values.is_empty() {
+                let verb = if without_values.len() == 1 { "lacks" } else { "lack" };
+                reasons.push(format!("{} {verb} names that its fixed values read", without_values.join(", ")));
             }
             let folder = if *is_top { "the folder with the most generic components" } else { "the next folder" };
             let why = if reasons.is_empty() {

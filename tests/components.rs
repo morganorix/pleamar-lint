@@ -762,3 +762,76 @@ fn a_name_that_is_not_resolved_keeps_the_choice() {
     assert!(found.contains("fixed: color: TONE"), "{map}");
     assert!(!found.contains("does not see"), "{map}");
 }
+
+const DOTS: &str = "library Kit {\n  let SEEN = #112233\n  component Dot() {\n    size: 4, 4\n    ellipse { at: 2, 2; radius: 2 }\n  }\n}\n";
+const DOT_CALLS: &str = "  component One() { Dot() }\n  component Two() { Dot() }\n  One()\n  Two()\n";
+
+/// The map of a scene that imports the library of dots, with `top` written before its cards.
+fn dotted(name: &str, top: &str, shapes: &str) -> String {
+    let app = format!("import \"parts/kit.plm\"\n{}", scene(&format!("{top}{DOT_CALLS}{shapes}")));
+    map_of(name, &[("app.plm", &app), ("parts/kit.plm", DOTS)])
+}
+
+#[test]
+fn each_piled_layer_needs_its_own_value() {
+    let mut shapes = String::new();
+    for at in 0..3 {
+        for tone in ["HIDDEN", "SEEN"] {
+            writeln!(shapes, "  box {{ at: {at}, {}; size: 456, 64; corner: 16; color: {tone} }}", at * 90).unwrap();
+        }
+    }
+    let map = dotted("piled-layers", "  let HIDDEN = #445566\n", &shapes);
+    assert!(step(&map).contains("parts/kit.plm does not see `HIDDEN` (app.plm:3)."), "{map}");
+}
+
+#[test]
+fn a_name_of_an_unrelated_component_does_not_hide_a_let_of_the_scene() {
+    let top = "  let WIDE = 456\n  component Other(WIDE: number) {\n    size: 4, 4\n    ellipse { at: 2, 2; radius: WIDE }\n  }\n  Other(WIDE: 2)\n";
+    let map = dotted("unrelated-component", top, &cards(3, "WIDE, 64"));
+    assert!(step(&map).contains("parts/kit.plm does not see `WIDE` (app.plm:3)."), "{map}");
+}
+
+#[test]
+fn a_turn_variable_is_not_the_let_of_the_same_name() {
+    let mut shapes = "  repeat TONE in 1 {\n".to_owned();
+    for at in 0..3 {
+        writeln!(shapes, "    box {{ at: {at}, {}; size: 456, 64; corner: 16; color: TONE }}", at * 90).unwrap();
+    }
+    shapes.push_str("  }\n");
+    let map = dotted("turn-variable", "  let TONE = #445566\n", &shapes);
+    assert!(step(&map).contains("fixed: color: TONE"), "{map}");
+    assert!(!step(&map).contains("does not see"), "{map}");
+}
+
+#[test]
+fn another_let_of_the_same_name_is_not_the_measure_of_the_drawing() {
+    let kit = format!("import \"far.plm\"\n{DOTS}");
+    let app = format!(
+        "import \"parts/kit.plm\"\n{}",
+        scene(&format!("  let WIDE = 456\n{DOT_CALLS}{}", cards(3, "WIDE, 64")))
+    );
+    let far = "library Far {\n  let WIDE = 10\n}\n";
+    let files = [("app.plm", app.as_str()), ("parts/kit.plm", &kit), ("parts/far.plm", far)];
+    let map = map_of("same-name", &files);
+    let found = step(&map);
+    assert!(
+        found.contains("does not see `WIDE` (app.plm:3; `WIDE` there is already another `let`, parts/far.plm:2)"),
+        "{map}"
+    );
+    assert!(found.contains("rename it or make it a parameter"), "{map}");
+    let json = Project::new("same-name-json", &files).told(&["--structure", "--format", "json"]);
+    assert!(
+        json.contains(
+            "{\"name\":\"WIDE\",\"path\":\"app.plm\",\"line\":3,\"taken\":{\"path\":\"parts/far.plm\",\"line\":2}}"
+        ),
+        "{json}"
+    );
+}
+
+#[test]
+fn the_reason_says_that_a_library_is_preferred_for_the_values_it_sees() {
+    let map = measured("sees-reason", "", "WIDE, 64", "  let WIDE = 456\n");
+    let reason =
+        "new component in parts/measures.plm: parts/kit.plm lacks names that its fixed values read; a library of";
+    assert!(step(&map).contains(reason), "{map}");
+}

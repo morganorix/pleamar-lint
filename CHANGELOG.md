@@ -9,7 +9,8 @@ All notable changes to this project are written here. The format follows
 ### Added
 
 - `--structure`, step 2: the library proposed for a new component is one that sees the names of its fixed values
-  when its folder has one; else each name it does not see is told, with its declaration and what to do.
+  when its folder has one; else each name it does not see is told, with its declaration and what to do. Each layer
+  needs its own value, a name that is already another `let` there is said, and so is why a library was preferred.
 - `--structure`: the map of a project, its components, parts and scene roots, who calls them and which are generic
   (docs/structure.md).
 - `--structure` tells whether the common values of a project (colours, durations, text sizes) have names, for each

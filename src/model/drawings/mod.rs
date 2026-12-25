@@ -43,6 +43,17 @@ pub(in crate::model) fn push_new(found: &mut Vec<String>, value: &str) {
     }
 }
 
+/// One writing of a property by one layer of a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Writing {
+    /// As written.
+    pub text: String,
+    /// The rank of the layer among those of the place, in the order they are painted.
+    pub layer: usize,
+    /// The names of values it reads that nothing around it declares.
+    pub reads: Vec<String>,
+}
+
 /// What is written at one place of a drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
@@ -50,8 +61,8 @@ pub struct Site {
     pub block: usize,
     /// `at:` or `from:`, as written.
     pub position: Option<String>,
-    /// Each property of its shapes and zones, as written: each writing once.
-    pub written: BTreeMap<String, Vec<String>>,
+    /// Each property of its shapes and zones, layer by layer.
+    pub written: BTreeMap<String, Vec<Writing>>,
 }
 
 /// One drawing written at three places or more.
@@ -121,6 +132,24 @@ pub struct Drawings {
 /// A value with the depth it needs, or the depth that was not enough to find one.
 type Worth = Result<(i64, usize), usize>;
 
+impl Files<'_> {
+    /// The first file of `seen` that declares a `let` called `name`, with what it holds.
+    fn let_among<'of>(&'of self, name: &str, seen: &[&'of str]) -> Option<(&'of str, &'of Vec<Atom>)> {
+        seen.iter()
+            .find_map(|file| self.drawn.get(*file).and_then(|drawn| drawn.lets.get(name)).map(|atoms| (*file, atoms)))
+    }
+
+    /// The file of the `let` that `name` means in `path`, in the scene that reaches `scene_files`.
+    pub(in crate::model) fn let_file<'of>(
+        &'of self,
+        path: &str,
+        name: &str,
+        scene_files: &'of [String],
+    ) -> Option<&'of str> {
+        self.let_among(name, &self.sees(path, scene_files)).map(|(file, _)| file)
+    }
+}
+
 /// The values of the `let`s as one scene sees them, each looked up once.
 struct Lets<'scene, 'files> {
     files: &'files Files<'files>,
@@ -136,11 +165,8 @@ impl<'scene, 'files: 'scene> Lets<'scene, 'files> {
     /// The file and the atoms of the `let` that `name` means in `path`.
     fn declaration(&mut self, path: &'scene str, name: &str) -> Option<(&'scene str, &'scene Vec<Atom>)> {
         let (files, scene) = (self.files, self.scene);
-        self.seen
-            .entry(path)
-            .or_insert_with(|| files.sees(path, &scene.files))
-            .iter()
-            .find_map(|file| files.drawn.get(*file).and_then(|drawn| drawn.lets.get(name)).map(|atoms| (*file, atoms)))
+        let seen = self.seen.entry(path).or_insert_with(|| files.sees(path, &scene.files));
+        files.let_among(name, seen)
     }
 
     /// The value of the `let` that `name` means in `path`.
@@ -266,9 +292,12 @@ fn copies_of<'drawn>(
             })
             .collect();
         let spot = Spot { path: path.to_owned(), line: first.line };
-        let mut written: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (name, value) in stack.elements.iter().flat_map(|element| &element.written) {
-            push_new(written.entry(name.clone()).or_default(), value);
+        let mut written: BTreeMap<String, Vec<Writing>> = BTreeMap::new();
+        for (layer, element) in stack.elements.iter().enumerate() {
+            for (name, text) in &element.written {
+                let reads = element.reads_of.get(name).cloned().unwrap_or_default();
+                written.entry(name.clone()).or_default().push(Writing { text: text.clone(), layer, reads });
+            }
         }
         let position = (!position.is_empty()).then(|| position.to_owned());
         let there = Site { block, position, written };

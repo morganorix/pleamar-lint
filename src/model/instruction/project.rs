@@ -1,6 +1,5 @@
 //! What both steps need to know of the project: folders, who sees what and who has to import it.
 
-use super::measures::Locals;
 use crate::model::structure::{Construction, is_aside};
 use crate::model::values::{Files, Judgement, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +19,6 @@ pub(super) struct Placement<'files> {
     pub files: Files<'files>,
     pub map: &'files Construction,
     pub judgement: &'files Judgement,
-    pub locals: Locals,
 }
 
 /// The folder of `path`, with its last `/`; empty at the root.

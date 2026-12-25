@@ -112,8 +112,9 @@ language that matter, the questions of meaning each with its default answer, and
   several groups counts once among the ten and has one destination for each group: the scene if it alone reads it,
   else a library of the group, inside the folder that all the files of the group are in. An existing library is only
   completed for the group that reaches it already; two groups that would create the same file get `theme.plm` and
-  `theme_2.plm`. One line says that sharing the value between them is a choice of the project (scenes always shipped
-  together), with its default answer: keep them apart. In JSON, the value has one entry for each group, one after the
+  `theme_2.plm`. A scene set aside that reads two groups receives each proposed name once: the second group gets another
+  one. One line says that sharing the value between them is a choice of the project (scenes always shipped together),
+  with its default answer: keep them apart. In JSON, the value has one entry for each group, one after the
   other, and `instruction.apart` lists those values.
 - **A sort does not scatter.** Once a value of a sort goes to a library for a scene, the other values of that sort that
   the scene reads go there too. This is decided over all the values, before the list is cut to ten.
@@ -248,8 +249,9 @@ when the command targets such a scene, it is judged as the others, as for the va
   aside included, or they would no longer compile. A new
   library goes in a folder named `components` (the whole name) that the concerned scenes reach, else in the folder
   of the places; `components/` is created only when two libraries are needed. Scenes that share no file follow the rule of the
-  values: their libraries stay inside the folder of their group (`a/components.plm` and `b/components.plm`); only groups
-  whose folder is the root of the project use `components/` there.
+  values: their libraries stay inside the folder of their group (`a/components.plm` and `b/components.plm`), and a group
+  whose folder is the root of the project follows the same rule, unless another such group needs a library too: both
+  then go to `components/`.
 
 - **With it:** the imports to add, the gestures in order (one set to call a component, one to make one), the rules
   of the language that the step needs (checked with `pleamar --check`,

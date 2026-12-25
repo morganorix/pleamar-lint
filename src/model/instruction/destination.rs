@@ -7,8 +7,14 @@ use crate::model::values::{Name, Sort, Value, name_rank, shown};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The names proposed, by group of scenes.
-pub(super) type Taken = BTreeMap<Option<usize>, BTreeSet<String>>;
+/// What the values placed so far keep for their group of scenes.
+#[derive(Default)]
+pub(super) struct Taken {
+    /// The names proposed.
+    names: BTreeMap<Option<usize>, BTreeSet<String>>,
+    /// The new libraries of values.
+    libraries: BTreeMap<String, usize>,
+}
 
 /// The word a proposed name starts with, by the role of the place.
 fn word_of(sort: Sort, role: &str) -> &'static str {
@@ -116,14 +122,14 @@ impl Placement<'_> {
     }
 
     /// Whether the new library `path` is free for `group`.
-    fn is_free(&self, path: &str, group: Option<usize>) -> bool {
-        self.is_new(path) && self.claimed.borrow().get(path).is_none_or(|one| Some(*one) == group)
+    fn is_free(&self, path: &str, group: Option<usize>, taken: &Taken) -> bool {
+        self.is_new(path) && taken.libraries.get(path).is_none_or(|one| Some(*one) == group)
     }
 
     /// Keeps the new library `path` for `group`.
-    fn claim(&self, path: &str, group: Option<usize>) {
+    fn claim(&self, path: &str, group: Option<usize>, taken: &mut Taken) {
         if let Some(group) = group.filter(|_| self.is_new(path)) {
-            self.claimed.borrow_mut().insert(path.to_owned(), group);
+            taken.libraries.insert(path.to_owned(), group);
         }
     }
 
@@ -140,7 +146,7 @@ impl Placement<'_> {
     }
 
     /// The file of values to create, or the one of that name, for `group`.
-    fn theme(&self, group: Option<usize>) -> String {
+    fn theme(&self, group: Option<usize>, taken: &Taken) -> String {
         let paths =
             || self.files.by_path.keys().copied().filter(move |path| !is_aside(path) && self.is_of_group(path, group));
         let file_name = format!("{}.plm", default_name::THEME);
@@ -173,21 +179,22 @@ impl Placement<'_> {
         // Scenes that share no file with the others keep their values in the folder of their group.
         let common = if self.is_split() { Some(self.folder_of_group(group)) } else { common };
         let theme = format!("{}{name}.plm", beside.or(inside).or(common).unwrap_or_default());
-        if self.is_split() { Self::numbered(theme, |path| self.is_free(path, group)) } else { theme }
+        if self.is_split() { Self::numbered(theme, |path| self.is_free(path, group, taken)) } else { theme }
     }
 
     /// A name that no file declares and no other value got.
     fn free_name(&self, value: &Value, taken: &mut Taken) -> String {
         let group = self.group_of_value(value);
-        let taken = taken.entry(group).or_default();
         let text = value.text.trim_start_matches('#').replace('.', "_");
         let base = format!("{}_{text}", word_of(value.sort, main_role(value)));
         let base = base.strip_suffix("ms").map_or_else(|| base.clone(), |number| format!("{number}ms"));
+        // A name of a group that nothing reads together with this one does not clash with it.
+        let clashes = |other: Option<usize>| self.is_read_together(group, other);
         let is_taken = |name: &str| {
-            // A name of a group that shares no file with this one does not clash with it.
-            let is_apart = |path: &str| self.group_of(path).is_some_and(|one| Some(one) != group);
+            let mut proposed = taken.names.iter().filter(|(of, _)| clashes(**of));
+            let is_apart = |path: &str| self.group_of(path).is_some_and(|one| !clashes(Some(one)));
             let mut files = self.files.by_path.iter().filter(|(path, _)| !is_apart(path));
-            taken.contains(name) || files.any(|(_, file)| file.declared.contains_key(name))
+            proposed.any(|(_, names)| names.contains(name)) || files.any(|(_, file)| file.declared.contains_key(name))
         };
         let mut name = base.clone();
         let mut number = 1;
@@ -195,24 +202,24 @@ impl Placement<'_> {
             number += 1;
             name = format!("{base}_{number}");
         }
-        taken.insert(name.clone());
+        taken.names.entry(group).or_default().insert(name.clone());
         name
     }
 
     /// The library that a value goes to: one that names such values, else the theme, else a new
     /// file that imports nothing. Never one that imports a file that would then have to import it.
-    fn library_for(&self, value: &Value) -> String {
+    fn library_for(&self, value: &Value, taken: &mut Taken) -> String {
         if let Some(path) = self.naming_libraries(value).into_iter().find(|path| !self.is_a_circle(path, value)) {
             return path.to_owned();
         }
         let group = self.group_of_value(value);
-        let theme = self.theme(group);
+        let theme = self.theme(group, taken);
         let path = if self.is_a_circle(&theme, value) {
-            Self::numbered(theme, |path| self.is_free(path, group) && !self.is_a_circle(path, value))
+            Self::numbered(theme, |path| self.is_free(path, group, taken) && !self.is_a_circle(path, value))
         } else {
             theme
         };
-        self.claim(&path, group);
+        self.claim(&path, group, taken);
         path
     }
 
@@ -241,10 +248,10 @@ impl Placement<'_> {
             }
             Some(named) => {
                 let origin = format!("{}:{}", named.path, named.line);
-                let home = if needs_library { self.library_for(&value) } else { self.home_of(&value) };
+                let home = if needs_library { self.library_for(&value, taken) } else { self.home_of(&value) };
                 (home, Some(origin), false)
             }
-            None if needs_library => (self.library_for(&value), None, false),
+            None if needs_library => (self.library_for(&value, taken), None, false),
             None => (self.home_of(&value), None, false),
         };
         let is_provisional = value.named.is_none();

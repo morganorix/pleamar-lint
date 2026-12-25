@@ -1199,3 +1199,26 @@ fn a_place_already_told_still_gives_the_states_a_later_scene_reads() {
     let map = map_of("states-of-a-told-place", &files);
     assert!(step(&map).contains("state read by the places: on ("), "{map}");
 }
+
+#[test]
+fn a_component_of_scenes_that_share_no_file_stays_in_their_folder() {
+    let part = "part Side {\n  box { size: 8, 8; corner: 2 }\n}\n";
+    let scene =
+        "scene App {\n  include \"side.plm\"\n  box { size: 8, 8; corner: 2 }\n  box { size: 8, 8; corner: 2 }\n}\n";
+    let files = [("a/a.plm", scene), ("a/side.plm", part), ("b/b.plm", scene), ("b/side.plm", part)];
+    let map = Project::new("pieces", &files).map();
+    assert!(map.contains("instruction, step 2"), "{map}");
+    assert!(map.contains("a/components.plm") && map.contains("b/components.plm"), "{map}");
+    assert!(!map.to_lowercase().contains(" components/components"), "{map}");
+}
+
+#[test]
+fn a_group_at_the_root_that_needs_one_library_gets_no_folder() {
+    let part = "part Side {\n  box { size: 8, 8; corner: 2 }\n}\n";
+    let scene =
+        "scene App {\n  include \"side.plm\"\n  box { size: 8, 8; corner: 2 }\n  box { size: 8, 8; corner: 2 }\n}\n";
+    let files = [("a.plm", scene), ("side.plm", part), ("b/b.plm", scene), ("b/side.plm", part)];
+    let map = map_of("root-group", &files);
+    assert!(map.contains(" components.plm") && map.contains("b/components.plm"), "{map}");
+    assert!(!map.contains("components/components"), "{map}");
+}

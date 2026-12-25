@@ -817,17 +817,90 @@ fn an_existing_library_serves_only_the_group_that_reaches_it() {
     let step = step(&map);
     let told = files_of_step(step);
     assert!(told.iter().any(|line| line.starts_with("- create b/theme.plm:")), "{map}");
+    assert!(told.iter().any(|line| line.starts_with("- complete a/theme.plm:")), "{map}");
     assert!(!told.iter().any(|line| line.contains("a/theme.plm") && line.contains("b/")), "{map}");
 }
 
 #[test]
-fn a_component_of_scenes_that_share_no_file_stays_in_their_folder() {
-    let part = "part Side {\n  box { size: 8, 8; corner: 2 }\n}\n";
-    let scene =
-        "scene App {\n  include \"side.plm\"\n  box { size: 8, 8; corner: 2 }\n  box { size: 8, 8; corner: 2 }\n}\n";
-    let files = [("a/a.plm", scene), ("a/side.plm", part), ("b/b.plm", scene), ("b/side.plm", part)];
-    let map = Project::new("pieces", &files).map();
-    assert!(map.contains("instruction, step 2"), "{map}");
-    assert!(map.contains("a/components.plm") && map.contains("b/components.plm"), "{map}");
-    assert!(!map.to_lowercase().contains(" components/components"), "{map}");
+fn a_value_written_once_in_a_group_gives_it_nothing() {
+    let often = boxes(3, "#123456");
+    let once = boxes(1, "#123456");
+    let map = Project::new("single", &[("a/a.plm", often.as_str()), ("b/b.plm", once.as_str())]).map();
+    let step = step(&map);
+    assert_eq!(files_of_step(step).len(), 1, "{map}");
+    let instruction = step.split("\nthis step is done").next().unwrap();
+    assert!(!instruction.contains("b/") && !instruction.contains("share no file"), "{map}");
+}
+
+/// A library with a component that writes the colour three times.
+fn painted(name: &str, component: &str) -> String {
+    let one = "    box { size: 4, 4; color: #123456 }\n";
+    format!("library {name} {{\n  component {component}() {{\n    size: 4, 4\n{}  }}\n}}\n", one.repeat(3))
+}
+
+#[test]
+fn a_scene_set_aside_that_reads_two_groups_gets_each_name_once() {
+    let (first, second) = (painted("KitA", "Tile"), painted("KitB", "Chip"));
+    let uses = |component: &str| format!("import \"kit.plm\"\nscene App {{\n  {component}()\n}}\n");
+    let (tile, chip) = (uses("Tile"), uses("Chip"));
+    let show = "import \"../a/kit.plm\"\nimport \"../b/kit.plm\"\nscene Show {\n  Tile()\n  Chip()\n}\n";
+    let files = [
+        ("a/kit.plm", first.as_str()),
+        ("a/one.plm", tile.as_str()),
+        ("a/two.plm", tile.as_str()),
+        ("b/kit.plm", second.as_str()),
+        ("b/one.plm", chip.as_str()),
+        ("b/two.plm", chip.as_str()),
+        ("examples/show.plm", show),
+    ];
+    let map = Project::new("aside-reads-two", &files).map();
+    let step = step(&map);
+    assert!(step.contains("`let tint_123456 = #123456`"), "{map}");
+    assert!(step.contains("`let tint_123456_2 = #123456`"), "{map}");
+}
+
+#[test]
+fn a_question_that_two_groups_share_is_asked_once() {
+    let theme = "library Theme {\n  let INK = #123456\n}\n";
+    let scene = scene_with("import \"theme.plm\"\n", 3, "#123456");
+    let files =
+        [("a/theme.plm", theme), ("a/a.plm", scene.as_str()), ("b/theme.plm", theme), ("b/b.plm", scene.as_str())];
+    let map = Project::new("question", &files).map();
+    assert_eq!(step(&map).matches("`INK` exists: does it mean").count(), 1, "{map}");
+}
+
+#[test]
+fn two_groups_of_one_folder_get_two_files_of_values() {
+    let kit = "library Kit {\n  let gap = 4\n}\n";
+    let box_library = "library Box {\n  let side = 4\n}\n";
+    let first = scene_with("import \"one.plm\"\n", 3, "#123456");
+    let second = scene_with("import \"two.plm\"\n", 3, "#123456");
+    let files = [
+        ("m/one.plm", kit),
+        ("m/two.plm", box_library),
+        ("m/a.plm", first.as_str()),
+        ("m/b.plm", first.as_str()),
+        ("m/c.plm", second.as_str()),
+        ("m/d.plm", second.as_str()),
+    ];
+    let map = Project::new("one-folder", &files).map();
+    let told = files_of_step(step(&map));
+    assert_eq!(told.len(), 2, "{map}");
+    assert!(told[0].starts_with("- create m/theme.plm:"), "{map}");
+    assert!(told[1].starts_with("- create m/theme_2.plm:"), "{map}");
+}
+
+#[test]
+fn a_value_of_several_groups_counts_once_among_the_cited_ones() {
+    let colours: String =
+        (10..22).map(|one| format!("  box {{ size: 4, 4; color: #1234{one} }}\n").repeat(3)).collect();
+    let scene = format!("scene App {{\n{colours}}}\n");
+    let project = Project::new("cited", &[("a/a.plm", scene.as_str()), ("b/b.plm", scene.as_str())]);
+    let map = project.map();
+    let step = step(&map);
+    assert!(step.contains("and 2 more:"), "{map}");
+    assert_eq!(step.matches("`let tint_").count(), 20, "{map}");
+    let json = json_of(&project);
+    let apart: Vec<String> = (10..20).map(|one| format!("\"#1234{one}\"")).collect();
+    assert!(json.contains(&format!("\"apart\":[{}]", apart.join(","))), "{json}");
 }

@@ -263,10 +263,14 @@ fn question_lines(step: &Instruction, lines: &mut Vec<String>) {
     }
     for entry in &step.entries {
         if entry.value.named.is_some() {
-            lines.push(format!(
+            let question = format!(
                 "- `{}` exists: does it mean what each place of {} means? Default: yes where the role is the same, else another name for that role",
                 entry.name, entry.value.text
-            ));
+            );
+            // Two groups may have the same name for the same value.
+            if !lines.contains(&question) {
+                lines.push(question);
+            }
         }
     }
 }

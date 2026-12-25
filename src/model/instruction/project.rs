@@ -2,7 +2,6 @@
 
 use crate::model::structure::{Construction, is_aside};
 use crate::model::values::{Files, Judgement, Value};
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The names of folders and files used when the project has none. Nothing else writes them.
@@ -22,8 +21,6 @@ pub(super) struct Placement<'files> {
     pub judgement: &'files Judgement,
     /// The files of each group of scenes (`Construction::groups`).
     pub groups: Vec<BTreeSet<&'files str>>,
-    /// The new libraries of values, with the group each is for.
-    pub claimed: RefCell<BTreeMap<String, usize>>,
 }
 
 /// The folder of `path`, with its last `/`; empty at the root.
@@ -79,6 +76,13 @@ impl Placement<'_> {
     /// The group whose scenes reach `path`.
     pub(super) fn group_of(&self, path: &str) -> Option<usize> {
         self.groups.iter().position(|files| files.contains(path))
+    }
+
+    /// Whether some file reads names of both groups: they are one, or a scene set aside reaches both.
+    pub(super) fn is_read_together(&self, one: Option<usize>, other: Option<usize>) -> bool {
+        let reaches = |files: &[String], group: Option<usize>| files.iter().any(|file| self.group_of(file) == group);
+        let mut aside = self.map.scenes.iter().filter(|scene| scene.aside);
+        one == other || aside.any(|scene| reaches(&scene.files, one) && reaches(&scene.files, other))
     }
 
     /// Whether a step may complete `path` for `group`: when the project has several groups, only a

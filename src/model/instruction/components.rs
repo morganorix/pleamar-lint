@@ -618,20 +618,23 @@ impl Placement<'_> {
 
     /// The libraries for the groups of places that have none: one for the scenes that share a
     /// piece; a folder for them only when there are two.
-    fn libraries(&self, groups: &[(BTreeSet<&str>, BTreeSet<&str>)]) -> Vec<(String, bool)> {
+    fn libraries(&self, clusters: &[(BTreeSet<&str>, BTreeSet<&str>)]) -> Vec<(String, bool)> {
         let name = self.cased(default_name::COMPONENTS);
         let mut found: Vec<(String, bool)> = Vec::new();
         // The places say where it goes; every file that imports it says where it cannot.
         let group_of = |files: &BTreeSet<&str>| files.iter().find_map(|file| self.group_of(file));
-        for (files, importing) in groups {
-            // Scenes that share no file with these keep their libraries in their own folder.
+        for (files, importing) in clusters {
             let group = group_of(files);
             let own = if self.is_split() { self.folder_of_group(group) } else { "" };
-            let is_alone =
-                !own.is_empty() && groups.iter().filter(|(others, _)| group_of(others) == group).count() == 1;
+            // Two groups at the root that both need a library still share a `components/` folder there.
+            let is_alone = self.is_split()
+                && clusters.iter().filter(|(others, _)| group_of(others) == group).count() == 1
+                && (!own.is_empty()
+                    || clusters.iter().filter(|(others, _)| self.folder_of_group(group_of(others)).is_empty()).count()
+                        == 1);
             let folder = match self.components_folder(files) {
                 Some(folder) => folder.to_owned(),
-                None if groups.len() == 1 || is_alone => {
+                None if clusters.len() == 1 || is_alone => {
                     common_folder(files.iter().copied()).unwrap_or_default().to_owned()
                 }
                 None => format!("{own}{name}/"),

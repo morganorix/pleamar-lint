@@ -16,7 +16,6 @@ pub use components::{
     Called, ComponentStep, Home, Moved, NoLibrary, Parameter, Piece, Refused, Repeat, SceneStep, Skipped, Why,
 };
 pub use measures::{Taken, Unseen};
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many values an instruction cites.
@@ -161,7 +160,7 @@ impl Placement<'_> {
             return None;
         }
         let more = values.len().saturating_sub(CITED);
-        let mut taken = destination::Taken::new();
+        let mut taken = destination::Taken::default();
         let parts = values.into_iter().flat_map(|value| self.by_group(value));
         let mut entries: Vec<Entry> = parts.map(|value| self.entry(value, &mut taken)).collect();
         // Every destination is decided before the list is cut: a sort is not scattered by a value
@@ -236,7 +235,7 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let files = Files::new(sources, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
-    let project = Placement { files, map, judgement: &judgement, groups: map.groups(), claimed: RefCell::default() };
+    let project = Placement { files, map, judgement: &judgement, groups: map.groups() };
     let step = project.instruction();
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);

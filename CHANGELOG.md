@@ -11,7 +11,9 @@ All notable changes to this project are written here. The format follows
 - `--structure`: scenes that share no file are never linked. No step proposes an import between two such groups: a value
   repeated in several of them has one destination for each, libraries stay in the folder of their group, and one line
   says that sharing them is a choice of the project. JSON gains `instruction.apart`, and a value may have several
-  entries, one for each group.
+  entries, one for each group. A scene set aside that reads two groups receives each proposed name once, a question
+  that two groups share is asked once, and a single group at the root of the project no longer gets a
+  `components/` folder for a single library.
 
 ### Added
 

@@ -1,4 +1,4 @@
-//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format FORMAT] [ROOT]`,
+//! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format FORMAT] [--each] [ROOT]`,
 //! `--help`, `--version`, `--init`, `--rename MAP [--dry-run]`,
 //! `--fix [--dry-run] [FILE]...`, `--structure`,
 //! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
@@ -117,6 +117,8 @@ pub struct Request {
     pub action: Option<Action>,
     /// Form of the output of a check (`--format`).
     pub format: Format,
+    /// One line per finding, without grouping (`--each`).
+    pub each: bool,
     /// Correct before checking (`--fix`).
     pub fix: Option<Fix>,
 }
@@ -150,6 +152,7 @@ impl Request {
 ///
 /// [`Error::Usage`] for an unknown option, a missing `--config` value, an unknown `--format`, options
 /// that exclude each other or a second root.
+#[allow(clippy::too_many_lines, reason = "one flat reading of the options, then what excludes what")]
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Error> {
     let mut configuration: Option<PathBuf> = None;
     let mut reach = Reach::Changed;
@@ -159,6 +162,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let mut dry_run = false;
     let mut format = Format::Text;
     let mut fix = false;
+    let mut each = false;
     let mut positionals: Vec<String> = Vec::new();
     let mut actions: Vec<Action> = Vec::new();
     let mut arguments = arguments.into_iter();
@@ -166,6 +170,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         match argument.as_str() {
             "--all" => reach = Reach::All,
             "--fix" => fix = true,
+            "--each" => each = true,
             "--scope" => list_only = true,
             "--write-baseline" => write_baseline = true,
             "--plan" => plan = true,
@@ -208,6 +213,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
                 .to_owned(),
         ));
     }
+    let other_output = format != Format::Text || (fix && dry_run) || list_only || write_baseline || plan;
+    each_in_text(each, other_output || !actions.is_empty())?;
     if list_only && write_baseline {
         return Err(Error::Usage("`--scope` and `--write-baseline` exclude each other".to_owned()));
     }
@@ -248,8 +255,21 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         plan,
         action,
         format,
+        each,
         fix: fix.then_some(Fix { dry_run, files }),
     })
+}
+
+/// Refuses `--each`, a form of the text output of a check, when `other_output` is asked for: what
+/// refuses `--format` refuses it.
+fn each_in_text(each: bool, other_output: bool) -> Result<(), Error> {
+    if each && other_output {
+        return Err(Error::Usage(
+            "`--each` only goes with a check in text: not with `--format json`, `--format github`, `--structure`, `--init`, `--rename`, `--same-*`, `--scope`, `--plan`, `--write-baseline` or `--fix --dry-run`"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses `--structure` with another action, or with `others`: an option of a check.

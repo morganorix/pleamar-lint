@@ -1,12 +1,14 @@
 //! Lines printed for a report or an error.
 
 use crate::core::alignment::{Stretch, align};
+use crate::model::arrangement::{Arrangement, Detail, Entry, arrange};
 use crate::model::finding::{Finding, Report};
-use crate::model::level::{Level, Levels};
+use crate::model::level::Levels;
 use crate::model::plan::PlanEntry;
 use crate::model::proof::{Deviation, Proof};
 use crate::model::rename::Renaming;
 use crate::model::scope::Summary;
+use crate::view::groups::group_lines;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::path::Path;
@@ -87,11 +89,13 @@ pub fn report_lines(report: &Report) -> Vec<String> {
 
 /// Lines of `report`: `pleamar-lint: ok (N files, M rules)` when clean; otherwise, for each level
 /// present, the most serious first, a `critical:` title then one `path:line: rule: message` line
-/// per finding, and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come after
-/// the findings, the most serious first, as `to verify (critical): path:line: rule: message`; the
-/// last line counts them (`M rules, 3 to verify`).
+/// per finding or group of alike findings ([`arrangement`](crate::model::arrangement); no group
+/// with `--each`), and last `pleamar-lint: N findings (2 critical, 1 low; M rules)`. Doubts come
+/// after the findings, the most serious first, as `to verify (critical): path:line: rule: message`;
+/// the last line counts them (`M rules, 3 to verify`) and the repeats written once.
 #[must_use]
 pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
+    let arranged = arranged(report, levels);
     let mut rules = counted(report.rule_count, "rule");
     if report.baselined > 0 {
         rules = format!("{rules}, {} baselined", report.baselined);
@@ -99,45 +103,72 @@ pub fn levelled_lines(report: &Report, levels: &Levels) -> Vec<String> {
     if !report.doubts.is_empty() {
         rules = format!("{rules}, {} to verify", report.doubts.len());
     }
+    if arranged.repeated > 0 {
+        rules = format!("{rules}, {} repeated written once", arranged.repeated);
+    }
     let mut lines: Vec<String> = Vec::new();
+    let mut counts = Vec::new();
+    for section in &arranged.faults {
+        counts.push(format!("{} {}", section.count, section.level.name()));
+        lines.push(format!("{}:", section.level.name()));
+        lines.extend(section.entries.iter().flat_map(|entry| entry_lines(entry, "")));
+    }
+    lines.extend(asked_lines(&arranged));
     if report.is_clean() {
-        lines.extend(doubt_lines(report, levels));
         lines.push(format!("pleamar-lint: ok ({}, {rules})", counted(report.file_count, "file")));
     } else {
-        let mut by_level: BTreeMap<Level, Vec<&Finding>> = BTreeMap::new();
-        for finding in &report.findings {
-            by_level.entry(levels.of(finding.rule)).or_default().push(finding);
-        }
-        let mut counts = Vec::new();
-        for (level, findings) in by_level {
-            counts.push(format!("{} {}", findings.len(), level.name()));
-            lines.push(format!("{}:", level.name()));
-            lines.extend(
-                findings
-                    .iter()
-                    .map(|finding| format!("{}:{}: {}: {}", finding.path, finding.line, finding.rule, finding.message)),
-            );
-        }
-        lines.extend(doubt_lines(report, levels));
         let total = counted(report.findings.len(), "finding");
         lines.push(format!("pleamar-lint: {total} ({}; {rules})", counts.join(", ")));
     }
     lines.extend(reported_line(report));
+    lines.extend(hidden_line(&arranged));
     lines
 }
 
-/// One line per doubt of `report`, the most serious level first, then by file and line.
+/// The doubts of `report`, the most serious level first, then by file and line, grouped like the
+/// findings.
 #[must_use]
 pub fn doubt_lines(report: &Report, levels: &Levels) -> Vec<String> {
-    let mut doubts: Vec<&Finding> = report.doubts.iter().collect();
-    doubts.sort_by_key(|doubt| levels.of(doubt.rule));
-    doubts
-        .into_iter()
-        .map(|doubt| {
-            let level = levels.of(doubt.rule).name();
-            format!("to verify ({level}): {}:{}: {}: {}", doubt.path, doubt.line, doubt.rule, doubt.message)
+    let arranged = arranged(report, levels);
+    let mut lines = asked_lines(&arranged);
+    lines.extend(hidden_line(&arranged).filter(|_| report.is_clean()));
+    lines
+}
+
+fn arranged<'report>(report: &'report Report, levels: &Levels) -> Arrangement<'report> {
+    let detail = if levels.each() { Detail::Each } else { Detail::Grouped };
+    arrange(report, levels, detail)
+}
+
+fn asked_lines(arranged: &Arrangement<'_>) -> Vec<String> {
+    arranged
+        .doubts
+        .iter()
+        .flat_map(|section| {
+            let before = format!("to verify ({}): ", section.level.name());
+            section.entries.iter().flat_map(move |entry| entry_lines(entry, &before))
         })
         .collect()
+}
+
+/// The lines of `entry`, the first one behind `before`.
+fn entry_lines(entry: &Entry<'_>, before: &str) -> Vec<String> {
+    let mut lines = match entry {
+        Entry::One(one) => vec![format!("{}:{}: {}: {}", one.path, one.line, one.rule, one.message)],
+        Entry::Group(group) => group_lines(group),
+    };
+    if let Some(first) = lines.first_mut() {
+        *first = format!("{before}{first}");
+    }
+    lines
+}
+
+/// Where to read the varying parts that the groups do not show, when there are some.
+fn hidden_line(arranged: &Arrangement<'_>) -> Option<String> {
+    let mut entries = arranged.faults.iter().chain(&arranged.doubts).flat_map(|section| &section.entries);
+    entries
+        .any(|entry| matches!(entry, Entry::Group(group) if group.hidden))
+        .then(|| "pleamar-lint: other varying parts not shown: --each".to_owned())
 }
 
 /// The one line for every rule in report mode: `pleamar-lint: 42 in report (naming 30, abbreviation 12): --plan`;
@@ -305,7 +336,10 @@ pub fn check_lines(report: &Report, levels: &Levels, summary: &Summary, complete
 /// The [`check_lines`] that sum the check up, without one line per finding.
 #[must_use]
 pub fn summary_lines(report: &Report, levels: &Levels, summary: &Summary, complete: bool) -> Vec<String> {
-    let mut lines = check_lines(report, levels, summary, complete);
+    // Nothing is grouped here: these lines say nothing of the groups.
+    let mut each = levels.clone();
+    each.keep_each();
+    let mut lines = check_lines(report, &each, summary, complete);
     lines.retain(|line| line.starts_with("pleamar-lint: "));
     lines
 }

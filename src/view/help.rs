@@ -12,6 +12,7 @@ Options:
   --config FILE            configuration file (default: ROOT/.pleamar-lint/config.toml)
   --all                    check every file
   --format text|json|github  form of the output of a check (default: text)
+  --each                   one line per finding in the text output, without grouping
   --scope                  only list the files of the scope
   --write-baseline         note the faults already there, from the whole project
   --plan                   write the plan of the rules in report mode

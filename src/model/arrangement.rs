@@ -1,0 +1,310 @@
+//! How the findings of a report are arranged before they are written: sorted by level, file and
+//! line, exact repeats dropped, and alike findings gathered in a group. Data only: each form of
+//! output writes it its own way.
+
+use crate::model::finding::{Finding, Report};
+use crate::model::level::{Level, Levels};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The smallest number of findings a group gathers.
+const SMALLEST_GROUP: usize = 3;
+
+/// How much the arrangement keeps apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// Repeats dropped, alike findings grouped.
+    Grouped,
+    /// One entry per finding (`--each`).
+    Each,
+}
+
+/// The arranged findings of a report.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Arrangement<'report> {
+    /// The faults, the most serious level first.
+    pub faults: Vec<Section<'report>>,
+    /// The doubts, the most serious level first.
+    pub doubts: Vec<Section<'report>>,
+    /// Number of findings dropped because an equal one is written.
+    pub repeated: usize,
+}
+
+/// The findings of one level.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Section<'report> {
+    /// Their level.
+    pub level: Level,
+    /// Number of findings of the report at this level, repeats included.
+    pub count: usize,
+    /// In the order of the first finding of each.
+    pub entries: Vec<Entry<'report>>,
+}
+
+/// One thing to write.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Entry<'report> {
+    /// A finding on its own.
+    One(&'report Finding),
+    /// Alike findings.
+    Group(Group<'report>),
+}
+
+/// Findings of one rule whose messages only differ by some parts.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Group<'report> {
+    /// Its first finding, by file then line.
+    pub first: &'report Finding,
+    /// The message the findings share, around the parts that vary.
+    pub message: Vec<Piece<'report>>,
+    /// Number of findings.
+    pub count: usize,
+    /// Where they are, file by file.
+    pub files: Vec<FilePlaces<'report>>,
+    /// Whether another part than the one of [`Place::parts`] varies.
+    pub hidden: bool,
+}
+
+/// A stretch of the message of a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece<'report> {
+    /// The same in every finding.
+    Shared(&'report str),
+    /// Not the same.
+    Varying,
+}
+
+/// The places of a group in one file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FilePlaces<'report> {
+    /// The file.
+    pub path: &'report str,
+    /// Its lines, in order.
+    pub places: Vec<Place<'report>>,
+}
+
+/// One line of a file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Place<'report> {
+    /// Line number, from 1.
+    pub line: usize,
+    /// The findings of this line.
+    pub findings: Vec<&'report Finding>,
+    /// The values of the first varying part on this line; none when the messages are equal.
+    pub parts: Vec<&'report str>,
+}
+
+/// Arranges the faults and the doubts of `report`.
+#[must_use]
+pub fn arrange<'report>(report: &'report Report, levels: &Levels, detail: Detail) -> Arrangement<'report> {
+    let mut repeated = 0;
+    let faults = sections(&report.findings, levels, detail, &mut repeated);
+    let doubts = sections(&report.doubts, levels, detail, &mut repeated);
+    Arrangement { faults, doubts, repeated }
+}
+
+fn sections<'report>(
+    findings: &'report [Finding],
+    levels: &Levels,
+    detail: Detail,
+    repeated: &mut usize,
+) -> Vec<Section<'report>> {
+    let mut by_level: BTreeMap<Level, Vec<&Finding>> = BTreeMap::new();
+    for finding in findings {
+        by_level.entry(levels.of(finding.rule)).or_default().push(finding);
+    }
+    by_level
+        .into_iter()
+        .map(|(level, mut found)| {
+            let count = found.len();
+            found.sort_by_key(|finding| (&finding.path, finding.line));
+            let entries = match detail {
+                Detail::Each => found.into_iter().map(Entry::One).collect(),
+                Detail::Grouped => {
+                    let mut seen = BTreeSet::new();
+                    found.retain(|one| seen.insert((&one.path, one.line, one.rule, &one.message)));
+                    *repeated += count - found.len();
+                    grouped(&found)
+                }
+            };
+            Section { level, count, entries }
+        })
+        .collect()
+}
+
+/// A rule and the [`group_key`] of a message.
+type Key<'report> = (&'report str, Vec<&'report str>);
+
+/// The entries of the sorted findings of one level.
+fn grouped<'report>(found: &[&'report Finding]) -> Vec<Entry<'report>> {
+    let mut alike: BTreeMap<Key<'report>, Vec<(usize, &Finding)>> = BTreeMap::new();
+    for (position, &finding) in found.iter().enumerate() {
+        alike.entry((finding.rule, group_key(&finding.message))).or_default().push((position, finding));
+    }
+    let mut entries: Vec<(usize, Entry<'report>)> = Vec::new();
+    for members in alike.into_values() {
+        match group(&members) {
+            Some(made) => entries.extend(members.first().map(|&(position, _)| (position, Entry::Group(made)))),
+            None => entries.extend(members.into_iter().map(|(position, one)| (position, Entry::One(one)))),
+        }
+    }
+    entries.sort_by_key(|&(position, _)| position);
+    entries.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// What findings of one rule must share to be in one group: the code that starts the message
+/// (`SC2154`), or else the message without its quoted parts and numbers.
+fn group_key(message: &str) -> Vec<&str> {
+    match code(message) {
+        Some(code) => vec![code],
+        None => tokens(message).into_iter().step_by(2).collect(),
+    }
+}
+
+/// The first word of `message` when it is capital letters then digits.
+fn code(message: &str) -> Option<&str> {
+    let word = message.split(' ').next()?;
+    let digits = word.trim_start_matches(|character: char| character.is_ascii_uppercase());
+    let is_code =
+        digits.len() < word.len() && !digits.is_empty() && digits.chars().all(|character| character.is_ascii_digit());
+    is_code.then_some(word)
+}
+
+/// `message` cut in turns into fixed text and parts that may vary (quoted with backticks, or a
+/// number): fixed text at the even places, parts at the odd ones.
+fn tokens(message: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut fixed_from = 0;
+    let mut previous = ' ';
+    let mut characters = message.char_indices().peekable();
+    while let Some((start, character)) = characters.next() {
+        let end = if character == '`' {
+            message.get(start + 1..).and_then(|rest| rest.find('`')).map(|length| start + length + 2)
+        } else if character.is_ascii_digit() && !previous.is_alphanumeric() && previous != '_' {
+            let rest = message.get(start..).unwrap_or_default();
+            let length = rest.find(|one: char| !one.is_ascii_digit() && one != '.').unwrap_or(rest.len());
+            Some(start + rest.get(..length).unwrap_or_default().trim_end_matches('.').len())
+        } else {
+            None
+        };
+        previous = character;
+        let Some(end) = end else { continue };
+        found.extend([message.get(fixed_from..start), message.get(start..end)].map(Option::unwrap_or_default));
+        fixed_from = end;
+        while let Some((_, skipped)) = characters.next_if(|&(position, _)| position < end) {
+            previous = skipped;
+        }
+    }
+    found.push(message.get(fixed_from..).unwrap_or_default());
+    found
+}
+
+/// The messages of a group, cut into as many tokens each, so that they compare place by place.
+/// Messages gathered by their code may differ in any word: they are compared word by word, and
+/// those that have not as many words keep their common start and end around one part.
+fn comparable<'report>(messages: &[&'report str]) -> Vec<Vec<&'report str>> {
+    if messages.first().copied().and_then(code).is_none() {
+        return messages.iter().map(|message| tokens(message)).collect();
+    }
+    let words: Vec<Vec<&str>> =
+        messages.iter().map(|message| message.split_inclusive(' ').flat_map(split_space).collect()).collect();
+    let Some(first) = words.first() else { return words };
+    if words.iter().all(|other| other.len() == first.len()) {
+        return words;
+    }
+    let shortest = words.iter().map(Vec::len).min().unwrap_or_default();
+    let start = words.iter().map(|other| shared(first.iter(), other.iter())).min().unwrap_or_default();
+    let backwards = |words: &[&'report str]| {
+        let mut reversed = words.to_vec();
+        reversed.reverse();
+        reversed
+    };
+    let last = backwards(first);
+    let end = words.iter().map(|other| shared(last.iter(), backwards(other).iter())).min().unwrap_or_default();
+    let end = end.min(shortest - start);
+    messages
+        .iter()
+        .zip(&words)
+        .map(|(&message, own)| {
+            let from: usize = own.iter().take(start).map(|word| word.len()).sum();
+            let to = message.len() - own.iter().skip(own.len() - end).map(|word| word.len()).sum::<usize>();
+            let mut cut: Vec<&str> = own.iter().take(start).copied().collect();
+            cut.push(message.get(from..to).unwrap_or_default());
+            cut.extend(own.iter().skip(own.len() - end));
+            cut
+        })
+        .collect()
+}
+
+/// A word and the space after it, apart: the last word of a message has none.
+fn split_space(word: &str) -> impl Iterator<Item = &str> {
+    let bare = word.strip_suffix(' ').unwrap_or(word);
+    [Some(bare), word.get(bare.len()..).filter(|space| !space.is_empty())].into_iter().flatten()
+}
+
+/// How many items two sequences start with in common.
+fn shared<'a>(first: impl Iterator<Item = &'a &'a str>, second: impl Iterator<Item = &'a &'a str>) -> usize {
+    first.zip(second).take_while(|(one, other)| one == other).count()
+}
+
+/// The group of the findings of one key, when it is shorter than one line each.
+fn group<'report>(members: &[(usize, &'report Finding)]) -> Option<Group<'report>> {
+    let (_, first) = *members.first()?;
+    let files =
+        1 + members.windows(2).filter(|pair| matches!(pair, [(_, one), (_, next)] if one.path != next.path)).count();
+    // A first line, then one per file.
+    if members.len() < SMALLEST_GROUP || 1 + files >= members.len() {
+        return None;
+    }
+    let messages: Vec<&str> = members.iter().map(|&(_, one)| one.message.as_str()).collect();
+    let cut = comparable(&messages);
+    let template = cut.first()?;
+    let varying: Vec<usize> = template
+        .iter()
+        .enumerate()
+        .filter(|&(at, token)| cut.iter().any(|other| other.get(at) != Some(token)))
+        .map(|(at, _)| at)
+        .collect();
+    let message = template
+        .iter()
+        .enumerate()
+        .map(|(at, &token)| if varying.contains(&at) { Piece::Varying } else { Piece::Shared(token) })
+        .collect();
+    let mut placed: Vec<FilePlaces<'report>> = Vec::new();
+    for (&(_, finding), own) in members.iter().zip(&cut) {
+        let part = varying.first().and_then(|&at| own.get(at)).copied();
+        if placed.last().is_none_or(|file| file.path != finding.path) {
+            placed.push(FilePlaces { path: &finding.path, places: Vec::new() });
+        }
+        let Some(file) = placed.last_mut() else { continue };
+        if file.places.last().is_none_or(|place| place.line != finding.line) {
+            file.places.push(Place { line: finding.line, findings: Vec::new(), parts: Vec::new() });
+        }
+        let Some(place) = file.places.last_mut() else { continue };
+        place.findings.push(finding);
+        place.parts.extend(part.filter(|part| !place.parts.contains(part)));
+    }
+    Some(Group { first, message, count: members.len(), files: placed, hidden: varying.len() > 1 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_parts_and_numbers_are_cut_out() {
+        assert_eq!(tokens("12 lines in `a b`, v2 of 1.5."), ["", "12", " lines in ", "`a b`", ", v2 of ", "1.5", "."]);
+        assert_eq!(group_key("name `x`"), group_key("name `y`"));
+        assert_eq!(group_key("SC2086 Double quote."), ["SC2086"]);
+        assert_eq!(tokens("a ` alone"), ["a ` alone"]);
+    }
+
+    #[test]
+    fn coded_messages_of_different_lengths_keep_their_common_ends() {
+        let cut = comparable(&["SC1 a is unused.", "SC1 b c is unused."]);
+        assert_eq!(
+            cut.iter().map(|tokens| tokens.concat()).collect::<Vec<_>>(),
+            ["SC1 a is unused.", "SC1 b c is unused."]
+        );
+        assert_eq!(cut.first().map(Vec::len), cut.last().map(Vec::len));
+    }
+}

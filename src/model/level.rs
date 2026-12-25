@@ -30,20 +30,35 @@ impl Level {
     }
 }
 
-/// The level of each configured rule, by name.
+/// How the findings of a run are ranked and shown: the level of each configured rule, by name,
+/// and whether `--each` asked for one line per finding (it goes from the runner to the output with them).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Levels(BTreeMap<&'static str, Level>);
+pub struct Levels {
+    ranks: BTreeMap<&'static str, Level>,
+    each: bool,
+}
 
 impl Levels {
     /// Notes the level of the rule `name`.
     pub(crate) fn set(&mut self, name: &'static str, level: Level) {
-        self.0.insert(name, level);
+        self.ranks.insert(name, level);
     }
 
     /// The level of the rule `name`; [`Level::Medium`] for a name that is not a configured rule
     /// (the findings of the linter itself: `exception`, `baseline`).
     #[must_use]
     pub fn of(&self, name: &str) -> Level {
-        self.0.get(name).copied().unwrap_or(Level::Medium)
+        self.ranks.get(name).copied().unwrap_or(Level::Medium)
+    }
+
+    /// Asks for one line per finding (`--each`).
+    pub(crate) fn keep_each(&mut self) {
+        self.each = true;
+    }
+
+    /// Whether every finding takes its own line.
+    #[must_use]
+    pub fn each(&self) -> bool {
+        self.each
     }
 }

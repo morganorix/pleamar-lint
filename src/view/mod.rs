@@ -6,6 +6,7 @@ pub mod common;
 pub mod components;
 pub mod drawings;
 pub mod github;
+mod groups;
 pub mod help;
 pub mod json;
 pub mod later;

@@ -31,7 +31,7 @@ fn same_code(before: &str, after: &str, path: &str) -> (i32, String) {
 fn the_witness_project_gives_the_findings_written_by_hand() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/witness");
     let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
-        .arg("--all")
+        .args(["--all", "--each"])
         .arg(&root)
         .env("LINT_CACHE", "0")
         .output()

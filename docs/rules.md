@@ -808,8 +808,7 @@ the arguments or the default values, a few calls followed). Else the corner is u
 reaches is compared, whatever its role (one caller is enough). A fill and a border one above the other are one
 finding; a ring (`stroke`) and a filled shape are not the same shape. An `ellipse` of radius `r`, shape or zone,
 covers `2r, 2r` with a corner of `r`: a `34, 34` box with `corner: 17` and an ellipse of radius 17 are one shape.
-An ellipse with a `scale:` is not compared, unless it is written as the number `1` or `1.0` (a `let` worth 1 does not
-count).
+An ellipse with a `scale:` is not compared, unless it is written as numbers worth 1 (a `let` worth 1 does not count).
 An `image` is never compared and gives no corner nor fill to a face: what it holds makes it, not its size.
 Each scene is judged by itself; a place that several scenes reach is told once, a fault before a doubt.
 
@@ -878,7 +877,7 @@ most calls go.
 - A clear pair: each call against it is a **fault**, with both counts. A shared pair: **one doubt**, on the first call of
   the rarer direction (at equal counts, the first in the order of the paths).
 - A circle of three stages or more, each pair being clear: one **doubt** on the first call of its weakest step, which
-  cites the circle. Among the circles that share their weakest step, for each folder that is on one, the shortest
+  cites the circle. Among the circles that share their weakest step, for each folder that is on one, a short one
   through it is told (a shortest way to it, then from it back), each circle once; a circle that a shorter call cuts
   across is said by the shorter one. Where folders are many and intertwined, a folder whose only circle goes a longer
   way round may not be named.

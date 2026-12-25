@@ -166,6 +166,24 @@ fn two_loops_that_share_their_weakest_link_are_both_told() {
 }
 
 #[test]
+fn a_loop_that_a_shorter_call_cuts_across_is_not_told_apart() {
+    let findings = found(&[
+        ("v/l/l1.plm", "L", &["B", "C"]),
+        ("v/l/l2.plm", "L2", &["B", "C"]),
+        ("v/b/b1.plm", "B", &["C"]),
+        ("v/b/b2.plm", "B2", &["C"]),
+        ("v/c/c1.plm", "C", &["T"]),
+        ("v/c/c2.plm", "C2", &["T"]),
+        ("v/u/t.plm", "T", &[]),
+        ("v/u/u.plm", "U", &["L"]),
+    ]);
+    let messages: Vec<&str> =
+        findings.iter().filter(|one| one.path == "v/u/u.plm").map(|one| one.message.as_str()).collect();
+    assert_eq!(messages.len(), 1, "{findings:?}");
+    assert!(messages[0].contains("`v/u` → `v/l` → `v/c` → `v/u`"), "{messages:?}");
+}
+
+#[test]
 fn a_call_by_mount_does_not_count() {
     let mut mounted = files(&downward(&[("v/high/g.plm", "G", &[])]));
     mounted.push((

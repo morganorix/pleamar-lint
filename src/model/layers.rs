@@ -194,11 +194,8 @@ fn shortest<'pairs>(
     None
 }
 
-/// The ways from `start` to `end`, both included: for each stage, a shortest way to it, then from it
-/// a shortest way to `end` that neither comes back nor makes a shortcut (a stage does not call one
-/// that comes two steps or more after it, or the shorter way says the circle). The shortest first,
-/// each one once, at a cost that stays polynomial. Only one way to a stage is tried: finding every
-/// stage that some way without shortcut goes through is NP-hard.
+/// The ways from `start` to `end` without shortcut, both included, the shortest first, each once.
+/// Only one way to a stage is tried: a stage that only another way goes through may be missed.
 fn ways<'pairs>(below: &Below<'pairs>, start: &'pairs str, end: &'pairs str) -> Vec<Vec<&'pairs str>> {
     if shortest(below, start, end, &BTreeSet::new()).is_none() {
         return Vec::new();

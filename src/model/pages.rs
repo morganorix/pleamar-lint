@@ -10,7 +10,7 @@ use crate::core::plm::{is_mark, name_of};
 use crate::model::ReadFile;
 use crate::model::answer::{Answer, Unread};
 use crate::model::drawings::written_of;
-use crate::model::facts::outline::{Step, code_lines, outline, words_of};
+use crate::model::facts::outline::{Step, count_code_lines, outline, words_of};
 use crate::model::files::Files;
 use crate::model::structure::{Construction, SceneMap, UnitKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,7 +92,7 @@ fn condition(tree: &Tree<'_>, range: Range<usize>) -> Option<(String, String)> {
 }
 
 fn read(tree: &Tree<'_>) -> Read {
-    let mut found = Read { code_lines: code_lines(tree), ..Read::default() };
+    let mut found = Read { code_lines: count_code_lines(tree), ..Read::default() };
     let mut shown: Vec<(String, String, Block)> = Vec::new();
     let mut blocks: Vec<Open> = Vec::new();
     for step in outline(tree) {

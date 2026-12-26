@@ -164,6 +164,8 @@ impl<'text> Tree<'text> {
         let mut parentheses = 0_usize;
         for (word, span) in words.into_iter().zip(spans) {
             match word.kind {
+                // The byte order mark, which the engine refuses: what it precedes is read all the same.
+                Kind::Other('\u{feff}') if span.start == 0 => continue,
                 Kind::Line if parentheses > 0 => continue,
                 Kind::Mark("(") => parentheses += 1,
                 Kind::Mark(")") => parentheses = parentheses.saturating_sub(1),
@@ -300,6 +302,14 @@ mod tests {
             outline("box card { width: 0.50; fill: #FFF\n  ~ 320ms\n}"),
             ["0 box card {}", "1 width = 0.50", "1 fill = #FFF", "1 ~ 320ms"]
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_hides_nothing() {
+        let tree = Tree::read("\u{feff}component X(a: number) {\n}");
+        let [Entry { shape: Shape::Element { head, .. }, .. }] = tree.entries.as_slice() else { panic!("one element") };
+        assert_eq!(tree.arguments(head.start + 1..head.end).each.len(), 1);
+        assert_eq!(outline("\u{feff}width: 12"), ["0 width = 12"]);
     }
 
     #[test]

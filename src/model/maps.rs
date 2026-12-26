@@ -4,7 +4,7 @@
 use crate::model::ReadFile;
 use crate::model::files::Files;
 use crate::model::source::Source;
-use crate::model::structure::{Construction, construction_of};
+use crate::model::structure::{Construction, construction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -65,11 +65,11 @@ impl<'files> Maps<'files> {
 impl<'files> Mapped<'files> {
     /// The map of the files.
     pub(in crate::model) fn map(&self) -> &Construction {
-        self.map.get_or_init(|| construction_of(&self.sources, &self.reads, &self.libraries))
+        self.map.get_or_init(|| construction(&self.reads, &self.libraries))
     }
 
     /// What each of the files writes.
     pub(in crate::model) fn files(&self) -> &Files<'files> {
-        self.files.get_or_init(|| Files::new(&self.sources, self.map()))
+        self.files.get_or_init(|| Files::new(&self.reads, self.map()))
     }
 }

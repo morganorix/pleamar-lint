@@ -7,7 +7,6 @@ use crate::model::drawings::{Drawings, SceneDrawings, Spot};
 use crate::model::files::Files;
 use crate::model::pages::{ScenePages, pages};
 use crate::model::sequence::Sequence;
-use crate::model::source::Source;
 use crate::model::structure::Construction;
 use crate::model::triage::LeftOnPurpose;
 use std::collections::BTreeSet;
@@ -78,13 +77,12 @@ fn project_answer(map: &Construction, answers: &[Answer]) -> Answer {
 
 /// The three stages of the project.
 pub(in crate::model) fn stages(
-    sources: &[Source<'_>],
     reads: &[Arc<ReadFile<'_>>],
     files: &Files<'_>,
     map: &Construction,
     drawn: &Drawings,
 ) -> Stages {
-    let assembled = assemblies(sources, reads, files, map);
+    let assembled = assemblies(reads, files, map);
     let pages = pages(reads, files, map);
     let of_assemblies: Vec<Answer> = assembled.scenes.iter().filter(|one| !one.aside).map(|one| one.answer).collect();
     let of_pages: Vec<Answer> = pages.iter().filter(|one| !one.aside).map(|one| one.answer).collect();

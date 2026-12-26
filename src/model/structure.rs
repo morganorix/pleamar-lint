@@ -696,21 +696,12 @@ impl<'files> Project<'files> {
     }
 }
 
-/// The map of the project whose scene files are `sources`; `libraries` are the folders that hold a
+/// The map of the project whose scene files are `reads`; `libraries` are the folders that hold a
 /// `pleamar-lib` manifest, from the root of the project.
 #[must_use]
-pub fn construction(sources: &[Source<'_>], libraries: &BTreeSet<String>) -> Construction {
-    let reads: Vec<_> = sources.iter().map(|source| Arc::new(ReadFile::new(source.path, source.text))).collect();
-    construction_of(sources, &reads, libraries)
-}
-
-/// [`construction`] with the files of `sources` already read.
-pub(in crate::model) fn construction_of(
-    sources: &[Source<'_>],
-    reads: &[Arc<ReadFile<'_>>],
-    libraries: &BTreeSet<String>,
-) -> Construction {
-    let mut project = Project::new(sources, reads);
+pub fn construction(reads: &[Arc<ReadFile<'_>>], libraries: &BTreeSet<String>) -> Construction {
+    let sources: Vec<Source<'_>> = reads.iter().map(|read| read.source()).collect();
+    let mut project = Project::new(&sources, reads);
     let roots: Vec<usize> = (0..project.units.len())
         .filter(|unit| project.units.get(*unit).is_some_and(|unit| unit.kind == UnitKind::Scene))
         .collect();

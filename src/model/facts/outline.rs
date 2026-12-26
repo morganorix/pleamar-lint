@@ -40,7 +40,7 @@ pub(in crate::model) fn words_of(tree: &Tree<'_>, range: Range<usize>) -> Vec<To
 }
 
 /// How many lines of `tree` hold a word: neither blank nor only a comment.
-pub(in crate::model) fn code_lines(tree: &Tree<'_>) -> usize {
+pub(in crate::model) fn count_code_lines(tree: &Tree<'_>) -> usize {
     let words = tree.words.iter().filter(|word| !matches!(word.kind, Kind::Line | Kind::Other(_)));
     words.map(|word| word.line).collect::<BTreeSet<_>>().len()
 }
@@ -86,4 +86,50 @@ pub(in crate::model) fn outline(tree: &Tree<'_>) -> Vec<Step> {
         close(tree, last, &mut found);
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One line per step: the first line of what is written, then its words; the line of a `}`.
+    fn steps(text: &str) -> Vec<String> {
+        let tree = Tree::read(text);
+        let shown = |step: &Step| match step {
+            Step::Closed(line) => format!("{line} }}"),
+            Step::Written(sentence) => {
+                let spans = tree.spans.get(sentence.range.clone()).unwrap();
+                let words: Vec<&str> = spans.iter().map(|span| tree.text.get(span.clone()).unwrap()).collect();
+                let opens = if sentence.opens { " {" } else { "" };
+                format!("{} {}{opens}", sentence.line, words.join(" "))
+            }
+        };
+        outline(&tree).iter().map(shown).collect()
+    }
+
+    #[test]
+    fn blocks_close_from_the_inside_and_before_what_follows() {
+        assert_eq!(steps("a {\n b {\n  c: 1 }\n}\nd"), ["1 a {", "2 b {", "3 c : 1", "3 }", "4 }", "5 d"]);
+        assert_eq!(steps("a { }\nb { }"), ["1 a {", "1 }", "2 b {", "2 }"]);
+    }
+
+    #[test]
+    fn what_follows_the_block_of_a_mount_comes_after_it() {
+        assert_eq!(
+            steps("mount m.piece of {\n A\n} Piece(room: w)\nb"),
+            ["1 mount m.piece of {", "2 A", "3 }", "3 Piece ( room : w )", "4 b"]
+        );
+    }
+
+    #[test]
+    fn a_block_left_open_is_never_closed() {
+        assert_eq!(steps("a {\n b { }\n c"), ["1 a {", "2 b {", "2 }", "3 c"]);
+        assert_eq!(steps("}\na"), ["2 a"]);
+    }
+
+    #[test]
+    fn lines_of_code_are_neither_blank_nor_comments() {
+        assert_eq!(count_code_lines(&Tree::read("\u{feff}a {\n\n // why\n b: 1 // how\n}\n")), 3);
+        assert_eq!(count_code_lines(&Tree::read("\u{feff}// why\n")), 0);
+    }
 }

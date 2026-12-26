@@ -3,18 +3,19 @@
 use crate::controller::reading::{read_each, read_into};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
+use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Ignored;
 use crate::model::error::Error;
 use crate::model::instruction::{Advice, advice};
 use crate::model::review::{Facts, Review, leave_out, review};
-use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::configuration::written_at;
 use crate::service::cores::spare_a_core;
 use crate::service::files::{listed_files, listed_readable_files, read_text_if_present};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The manifest of an installed library.
 const MANIFEST: &str = "pleamar-lib";
@@ -46,7 +47,8 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     let mut texts = BTreeMap::new();
     let scenes = files.iter().map(String::as_str).filter(|path| extension(path) == Some("plm"));
     read_into(root, scenes, &mut texts)?;
-    let sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source { path, text }).collect();
+    let texts: Vec<(&str, &str)> = texts.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    let reads = map_all(&texts, read_scene);
 
     // What was listed without the ignored folders was read: what cannot be read is in one of them.
     let (all_files, mut unread) =
@@ -66,20 +68,21 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     review_start.notes.extend(notes);
 
     // The map of what is judged, and that of everything: neither needs the other.
-    let mut wanted = vec![(sources.clone(), libraries_of(&files))];
+    let mut wanted = vec![(reads.clone(), libraries_of(&files))];
     if !extra.is_empty() {
-        let mut every: Vec<Source<'_>> = sources.clone();
-        every.extend(extra.iter().map(|(path, text)| Source { path, text }));
-        every.sort_by_key(|source| source.path);
+        let extra: Vec<(&str, &str)> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
+        let mut every = reads.clone();
+        every.extend(map_all(&extra, read_scene));
+        every.sort_by_key(|read| read.source().path);
         wanted.push((every, libraries_of(&all_files)));
     }
-    let mut built = map_all(&wanted, |(sources, libraries)| construction(sources, libraries)).into_iter();
+    let mut built = map_all(&wanted, |(reads, libraries)| construction(reads, libraries)).into_iter();
     let mut map = built.next().unwrap_or_default();
     if let Some(full) = built.next() {
         leave_out(&mut review_start, &mut map, &full, &left_out);
     }
 
-    let advice = advice(&sources, &map);
+    let advice = advice(&reads, &map);
     let noted_faults = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
     let mut baseline = Vec::new();
     if let Some(text) = noted_faults {
@@ -98,6 +101,13 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     };
     let review = review(review_start, &facts);
     Ok(Report { map, advice, review })
+}
+
+/// The scene `path`, already cut: every step reads it.
+fn read_scene<'text>(&(path, text): &(&'text str, &'text str)) -> Arc<ReadFile<'text>> {
+    let read = ReadFile::new(path, text);
+    read.scene();
+    Arc::new(read)
 }
 
 /// The folders that hold a manifest.

@@ -1,14 +1,14 @@
 //! What each file of a project writes, read once: what the steps that judge the values, the
 //! drawings and the instruction share.
 
-use crate::core::plm::split_tokens;
+use crate::model::ReadFile;
 use crate::model::drawings::{Drawn, drawn_by};
 use crate::model::facts::links::Links;
-use crate::model::facts::statements::statements;
 use crate::model::source::Source;
 use crate::model::structure::{Construction, UnitKind};
 use crate::model::values::{Written, written_by};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// What the files of a project write, under their paths.
 pub(in crate::model) struct Files<'files> {
@@ -21,7 +21,7 @@ pub(in crate::model) struct Files<'files> {
 }
 
 impl<'files> Files<'files> {
-    pub(in crate::model) fn new(sources: &[Source<'files>], map: &Construction) -> Self {
+    pub(in crate::model) fn new(reads: &[Arc<ReadFile<'files>>], map: &Construction) -> Self {
         let components: BTreeSet<&str> = map
             .units
             .iter()
@@ -29,11 +29,12 @@ impl<'files> Files<'files> {
             .map(|unit| unit.name.as_str())
             .collect();
         let (mut by_path, mut drawn) = (BTreeMap::new(), BTreeMap::new());
-        for source in sources {
-            let cut = statements(&split_tokens(source.text));
-            by_path.insert(source.path, written_by(source.text, &cut, &components));
-            drawn.insert(source.path, drawn_by(&cut));
+        for read in reads {
+            let source = read.source();
+            by_path.insert(source.path, written_by(source.text, read.statements(), &components));
+            drawn.insert(source.path, drawn_by(read.statements()));
         }
-        Self { by_path, drawn, links: Links::new(sources), mounted: map.mounted.clone() }
+        let sources: Vec<Source<'files>> = reads.iter().map(|read| read.source()).collect();
+        Self { by_path, drawn, links: Links::new(&sources), mounted: map.mounted.clone() }
     }
 }

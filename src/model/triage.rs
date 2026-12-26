@@ -8,7 +8,6 @@ use crate::model::blocks::{Reader, Sites, Written, walk};
 use crate::model::drawings::Spot;
 use crate::model::exception::{Exceptions, REPEATED_SEQUENCE};
 use crate::model::sequence::Sequence;
-use crate::model::source::Source;
 use crate::model::structure::Construction;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -66,8 +65,9 @@ pub(in crate::model) fn order(first: &Sequence, second: &Sequence) -> std::cmp::
 }
 
 /// The comments of each file that may leave a sequence.
-pub(in crate::model) fn markers_of<'source>(sources: &[Source<'source>]) -> BTreeMap<&'source str, Exceptions> {
-    sources.iter().map(|source| (source.path, Exceptions::scan(source.text, "//", &[]).0)).collect()
+pub(in crate::model) fn markers_of<'source>(reads: &[Arc<ReadFile<'source>>]) -> BTreeMap<&'source str, Exceptions> {
+    let sources = reads.iter().map(|read| read.source());
+    sources.map(|source| (source.path, Exceptions::scan(source.text, "//", &[]).0)).collect()
 }
 
 /// The comments that left no sequence.

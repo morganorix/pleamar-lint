@@ -11,7 +11,6 @@ use crate::model::facts::outline::words_of;
 use crate::model::facts::scenes::{names_in, root_of};
 use crate::model::files::Files;
 use crate::model::sequence::{Near, Sequence};
-use crate::model::source::Source;
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
 use crate::model::triage::{Found, LeftOnPurpose, Position, Sorted, markers_of, order, sorted, stroke_units, unused};
 use std::collections::{BTreeMap, BTreeSet};
@@ -533,12 +532,7 @@ fn has_composite(map: &Construction, scene: &SceneMap) -> bool {
 }
 
 /// The sequences of each scene, and those of the project.
-pub(in crate::model) fn assemblies(
-    sources: &[Source<'_>],
-    reads: &[Arc<ReadFile<'_>>],
-    files: &Files<'_>,
-    map: &Construction,
-) -> Assemblies {
+pub(in crate::model) fn assemblies(reads: &[Arc<ReadFile<'_>>], files: &Files<'_>, map: &Construction) -> Assemblies {
     let sites: Sites<'_> = map
         .calls
         .iter()
@@ -567,7 +561,7 @@ pub(in crate::model) fn assemblies(
         .collect();
 
     let strokes = stroke_units(reads, map, &sites);
-    let markers = markers_of(sources);
+    let markers = markers_of(reads);
     let sort = |found: Vec<Candidate>| -> Sorted {
         sorted(found.into_iter().map(|one| described(&runs, map, &strokes, one)).collect(), &markers)
     };

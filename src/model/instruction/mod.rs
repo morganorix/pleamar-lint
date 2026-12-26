@@ -11,7 +11,6 @@ use crate::model::ReadFile;
 use crate::model::answer::Answer;
 use crate::model::drawings::{Drawings, drawings};
 use crate::model::files::Files;
-use crate::model::source::Source;
 use crate::model::stages::{Stages, stages};
 use crate::model::structure::Construction;
 use crate::model::values::{Judgement, Local, Place, Sort, Value, judgement};
@@ -245,9 +244,8 @@ fn left_of(drawn: &Drawings) -> Vec<later::Drawn> {
 
 /// The judgement of the project and, when something is to be done, the first step: one at a time.
 #[must_use]
-pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
-    let files = Files::new(sources, map);
-    let reads: Vec<_> = sources.iter().map(|source| Arc::new(ReadFile::new(source.path, source.text))).collect();
+pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction) -> Advice {
+    let files = Files::new(reads, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
     let project = Placement { files, map, judgement: &judgement, groups: map.groups() };
@@ -255,7 +253,7 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
     let is_settled = matches!(judgement.answer, Answer::Present | Answer::NotNeeded);
     let is_wanted = matches!(drawn.answer, Answer::Absent | Answer::Bypassed);
     let components = (step.is_none() && is_settled && is_wanted).then(|| project.components(&drawn));
-    let found = stages(sources, &reads, &project.files, map, &drawn);
+    let found = stages(reads, &project.files, map, &drawn);
     let is_open = step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded);
     let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
     let to_check_first = if step.is_none() && judgement.answer == Answer::ToCheck {
@@ -280,7 +278,7 @@ pub fn advice(sources: &[Source<'_>], map: &Construction) -> Advice {
             let scenes = found.scenes.iter().map(|scene| scene.answer);
             std::iter::once(found.answer).chain(scenes).collect::<Vec<_>>()
         };
-        let plain = Files::new(sources, &naive);
+        let plain = Files::new(reads, &naive);
         answers(&self::judgement(&plain, &naive)) != answers(project.judgement)
             || drawn_answers(&self::drawings(&plain, &naive)) != drawn_answers(&drawn)
     };

@@ -14,6 +14,13 @@ pub(in crate::model) struct Place {
     pub to: usize,
 }
 
+impl Place {
+    /// What is before the mark and the last word at `last`: `self` of `self.name`.
+    pub const fn before(self, last: usize) -> Self {
+        Self { to: if last > self.from { last - 1 } else { self.from }, ..self }
+    }
+}
+
 /// A value of a table, and its key.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::model) struct Entry<'text> {
@@ -105,6 +112,11 @@ impl<'code, 'text> Project<'code, 'text> {
         let count = self.codes.get(file).map_or(0, |code| code.count());
         let openings = (0..count).filter(|&index| self.text(file, index) == "{");
         openings.filter_map(|open| Some((open, self.read_entries(file, open)?))).collect()
+    }
+
+    /// Each file of the logic, with its number.
+    pub(in crate::model) fn files(&self) -> impl Iterator<Item = (usize, &LuauCode<'text>)> {
+        self.codes.iter().copied().enumerate()
     }
 
     /// The items that the bracket at `open` holds, and the position of the one that closes it.

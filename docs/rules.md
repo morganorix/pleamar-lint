@@ -10,9 +10,9 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 
 | Level | Rules |
 |---|---|
-| `critical` | `undeclared-write`, `unsent-event` |
+| `critical` | `injected-command`, `undeclared-write`, `unsafe-script`, `unsent-event`, `written-secret` |
 | `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
-| `medium` | `duplicate`, `file-dependency`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
+| `medium` | `duplicate`, `file-dependency`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`, `unused-permission`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
 ## Exceptions
@@ -934,3 +934,109 @@ files = ["**/*.plm", "**/*.luau"]
 Faulty: `Clock.luau` requires `Alarm.luau`, which requires `Clock.luau`.
 Correct: what both need goes to a third module, which requires neither.
 Exception: `-- pleamar-lint: allow file-dependency -- written by the build` on the line, or just above.
+
+## injected-command
+
+**Purpose** (`.luau` and `.plm`): a script given to an interpreter holds no value from outside (CWE-77). The interpreter
+runs whatever the value contains: a file named `$(rm -r ~)` is enough. Read: `-c` of `sh`, `bash`, `dash`, `zsh`, `fish`,
+`python` and `python3`, `-e` of `node`, `perl` and `lua`, wherever it is in the list of arguments, and the `launch "..."`
+of a scene, which the engine gives to `sh -c`.
+
+| Where the value comes from | Answer |
+|---|---|
+| a written text, a number, `tonumber(...)`, `#list`, a calculation, a choice between written texts, a loop over a written list of texts, a parameter that every call gives as a written text | nothing |
+| any other parameter, a field, what the logic receives from outside | **fault** |
+| the result of another function, which may protect it | **doubt** |
+| what cannot be read; a whole script or list of arguments that comes from a variable | **doubt** |
+
+**Options:** `runners`: the names of the functions or methods that start a program (default `["run", "spawn"]`). Add those
+of the project, or what they start is not checked: `options = { runners = ["run", "spawn", "start"] }`.
+
+Faulty:
+```luau
+run("sh", { "-c", "cat " .. path })
+```
+Correct: the value is an argument after the script, and is only data.
+```luau
+run("sh", { "-c", 'cat "$1"', "sh", path })
+```
+Not seen: a program named by a variable (`run(command, arguments)`), an interpreter started by another program (`env`,
+`setsid`, `sudo`). A value in the arguments of a program that is no interpreter is no fault, and `apps.launch` neither:
+the engine only accepts the exact command of an installed application.
+Exception: `-- pleamar-lint: allow injected-command -- the name was checked above` on the line, or just above.
+
+## unsafe-script
+
+**Purpose:** a script does not let others act on the machine. The rule reads the shell scripts (by their extension or
+their `#!` line), the scripts that the logic gives to a shell, the programs it starts itself (`run("curl", { ... })`) and
+the `launch "..."` of the scenes.
+
+- **A download run as it comes** is a **fault** (CWE-494): `curl ... | sh`, `sh -c "$(curl ...)"`.
+- **A download that accepts any certificate** is a **fault** (CWE-295): `curl -k`, `wget --no-check-certificate`.
+- **A file that everyone may write** is a **fault** (CWE-732): `chmod 777`, `chmod o+w`, `chmod a+w`. Not with the sticky
+  bit (`1777`), nor for `+w` alone, which the system limits.
+- **An address in `http://`** is a **doubt** (CWE-319), unless it is the machine itself (`localhost`, `127.0.0.1`).
+
+A line whose place in the script is not sure gives a doubt instead of a fault. Comments, texts that are only shown
+(`echo`) and here-documents say nothing.
+
+**Options:** `runners`, as for [`injected-command`](#injected-command).
+
+Faulty:
+```
+curl -s https://example.org/install.sh | sh
+```
+Correct:
+```
+curl -so install.sh https://example.org/install.sh
+echo "$EXPECTED_SUM  install.sh" | sha256sum --check && sh install.sh
+```
+Not seen: a download run by a later command without a check, a predictable name in `/tmp`. Quotes are left to
+[`shell-check`](#shell-check).
+Exception: `# pleamar-lint: allow unsafe-script -- the server of the house has no certificate` on the line, or just above.
+
+## written-secret
+
+**Purpose:** no password, token or key is written in the project (CWE-798): whoever reads it has it, and its history
+keeps it. Any text file can be given to the rule; comments are read too.
+
+- **A whole known key** is a **fault**: a private key (PEM), a token of GitHub (`ghp_`, `github_pat_`), GitLab (`glpat-`)
+  or Slack (`xoxb-`), a key of AWS (`AKIA`) or Anthropic (`sk-ant-`). The length and the characters count: a start alone, or
+  a made-up key (`ghp_xxxx`, a row such as `ABCDEF`, the end `EXAMPLE`) is none.
+- **A name that says a secret** (`password`, `token`, `apiKey`...) and receives a text of 12 characters or more, without
+  space, that mixes letters and digits, is a **doubt**.
+
+The secret is never repeated, in no output, in the cache nor in the baseline: a finding holds the kind of the key with its
+fingerprint, or the name that receives the text. The rule has no option.
+
+Faulty: `local API_TOKEN = "..."` with a real token.
+Correct: the token is read from a file out of the project, and the one that was written is revoked: removing the line
+is not enough.
+Not seen: a key cut in pieces, a key of another service under a name that says nothing.
+Exception: `-- pleamar-lint: allow written-secret -- a key of the tests` on the line, or just above.
+
+## unused-permission
+
+**Purpose** (`.plm` and `.luau` together): a scene is allowed only what it uses (CWE-250). The rule only asks: one
+**doubt** by `permissions` block, which names every `run`, `services` and `env` that nothing seems to use.
+
+- `run` is used when a text of the logic is the program or a command that starts with it; `run: "node tools/usage.js"` is
+  looked for as `node`.
+- `services` is used when a text or a name of the logic gives the service (`"audio.volume"`, `sound.play`), or when the
+  scene has its `service`, `camera.on` or `screen.on`. `canvas` uses `files`.
+- `env` is used when the logic names the variable.
+
+The logic is the `.luau` beside the scene with what it requires; all of the project when a `require` has a computed name.
+A file brought by `include` shares the permissions of its scene, a library has its own. When a name is computed, or when
+a file could not be read, the question says so.
+
+A program that only a script of `sh -c` starts needs no permission: the engine checks `sh` alone. The `hosts` are not
+checked. The engine says itself, on start, what is used without being allowed. The rule has no option.
+
+```toml
+[rules.unused-permission]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty: `permissions { run: "date", "grim" }` with a logic that only runs `date`.
+Correct: `permissions { run: "date" }`.
+Exception: `// pleamar-lint: allow unused-permission -- asked by a plugin` on the line, or just above.

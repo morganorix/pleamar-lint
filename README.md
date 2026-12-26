@@ -60,6 +60,8 @@ The norms and good practices behind it, and what checks each one today: [docs/pr
 - Calls that go up the folders, against the order that most calls follow ([docs/rules.md](docs/rules.md#layer-call)).
 - A `require` that finds no file, Luau files or folders in a circle, an import that serves no scene
   ([docs/rules.md](docs/rules.md#file-dependency)).
+- Security, for what a text shows: a value from outside in a command, a secret written in the project, a download run as
+  it comes, a permission that nothing uses ([docs/rules.md](docs/rules.md#injected-command)).
 - The map of a project, its pieces and who calls them, and whether its common values (colours, durations, text
   sizes) have names, which drawings and animations are written several times, and the step to take, names first,
   then a component for each copied drawing, assembled pieces, long files holding several pages:

@@ -124,6 +124,17 @@ impl Trail<'_, '_> {
 }
 
 impl<'text> Project<'_, 'text> {
+    /// Whether every value of the expression at `place` is written in the code, and whether they are its
+    /// own for certain; nothing when one is not.
+    pub(in crate::model) fn is_followed(&self, place: Place) -> Option<bool> {
+        Some(self.follow(place, Trail { choices: &[], steps: STEPS })?.is_sure)
+    }
+
+    /// The tables that the expression at `place` may be, never changed after they are written.
+    pub(in crate::model) fn known_tables(&self, place: Place) -> Option<Vec<Table>> {
+        Some(self.tables_of(place, Trail { choices: &[], steps: STEPS })?.0)
+    }
+
     /// The names that the expression at `place` may give, or nothing when one of them is unknown.
     pub(in crate::model) fn names(&self, place: Place) -> Option<Origins> {
         let found = self.follow(place, Trail { choices: &[], steps: STEPS })?;
@@ -288,7 +299,7 @@ impl<'text> Project<'_, 'text> {
     }
 
     /// The value of `Class.NAME`, unless `owner` is something that changes.
-    fn class_value(&self, owner: Place, name: &str) -> Option<Place> {
+    pub(in crate::model) fn class_value(&self, owner: Place, name: &str) -> Option<Place> {
         let code = self.code(owner.file)?;
         let origin = self.blocks(owner.file)?.origin(code, owner.from);
         let is_class = owner.to == owner.from + 1 && matches!(origin, None | Some(Origin::Value(_)));

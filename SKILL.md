@@ -112,6 +112,9 @@ quality: `similar-code` (blocks copied, names changed) and `comment-language` (a
 `layer-call` reports a call that goes up the folders, against the order deduced from the calls.
 `file-dependency` reports a `require` that finds no file, files or folders in a circle, and an import that serves
 no scene.
+Security: `injected-command` (a value from outside in the script of an interpreter), `written-secret`, `unsafe-script` and
+`unused-permission` (questions only). `runners` names the functions of the project that start a program. A secret that was
+found is to be revoked, not only removed; never copy it in an answer.
 Two kinds run an external tool: `shell-check` (ShellCheck) and `luau-types` (luau-lsp, with the `pleamar`
 definitions; `PLEAMAR` names the program, else `PATH`). Install the tools once with `vendor/install.sh`;
 without them the rule fails with a line that says so (exit code 2). Rules of the project

@@ -37,6 +37,21 @@ files = ["**/*.plm", "**/*.luau"]
 exclude = ["tests/**"]
 # options = { setters = ["setFact", "setText"] }   # your functions whose first argument is the written name
 
+# Security. `unused-permission` only asks questions, which never fail a run.
+[rules.injected-command]
+files = ["**/*.plm", "**/*.luau"]
+# options = { runners = ["run", "spawn", "start"] }   # your functions that start a program
+
+[rules.unsafe-script]
+files = ["**/*.plm", "**/*.luau", "**/*.sh"]   # add the scripts without the extension, such as "bin/*"
+# options = { runners = ["run", "spawn", "start"] }
+
+[rules.written-secret]
+files = ["**/*.plm", "**/*.luau", "**/*.sh"]   # and any other file that is written by hand
+
+[rules.unused-permission]
+files = ["**/*.plm", "**/*.luau"]
+
 # A `let`, `fact`, `component` or `event` that nothing cites. Tests are read too: a test may be the only
 # one that cites a name, so leaving them out would accuse it wrongly.
 [rules.unused-name]

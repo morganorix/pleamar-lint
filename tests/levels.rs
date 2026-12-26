@@ -37,6 +37,8 @@ files = ["*"]
 [rules.header-comment]
 files = ["*"]
 options = { declaration = 'a', comment = "//", message = "m" }
+[rules.injected-command]
+files = ["*"]
 [rules.literal-outside-let]
 files = ["*"]
 [rules.luau-global]
@@ -60,9 +62,15 @@ files = ["*"]
 files = ["*"]
 [rules.unused-name]
 files = ["*"]
+[rules.unused-permission]
+files = ["*"]
+[rules.unsafe-script]
+files = ["*"]
 [rules.unsent-event]
 files = ["*"]
 [rules.whitespace]
+files = ["*"]
+[rules.written-secret]
 files = ["*"]
 "#;
 
@@ -89,7 +97,7 @@ fn a_rule_without_its_own_level_is_medium() {
 fn each_kind_of_the_program_has_its_default_level() {
     let configuration = Configuration::parse(EVERY_KIND).unwrap();
     let expected: [(Level, &[&str]); 4] = [
-        (Level::Critical, &["undeclared-write", "unsent-event"]),
+        (Level::Critical, &["injected-command", "undeclared-write", "unsafe-script", "unsent-event", "written-secret"]),
         (
             Level::High,
             &["body-shape-property", "captured-name", "declared-names", "luau-global", "luau-types", "shell-check"],
@@ -105,6 +113,7 @@ fn each_kind_of_the_program_has_its_default_level() {
                 "same-value",
                 "similar-code",
                 "unused-name",
+                "unused-permission",
             ],
         ),
         (Level::Low, &["abbreviation", "comment-language", "header-comment", "name-style", "whitespace"]),

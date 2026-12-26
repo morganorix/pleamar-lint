@@ -25,9 +25,23 @@ pub(in crate::model) enum Origin {
 #[derive(Debug)]
 struct Binding<'text> {
     name: &'text str,
+    /// The position of the name where it is bound.
+    word: usize,
     from: usize,
     to: usize,
     origin: Origin,
+}
+
+/// Everything that gives a value to a name.
+#[derive(Debug)]
+pub(in crate::model) struct Bound {
+    /// The word from which the name is bound.
+    pub from: usize,
+    pub origin: Origin,
+    /// Whether it is a `local` without a value.
+    pub is_empty: bool,
+    /// The positions where the name is written again.
+    pub writes: Vec<usize>,
 }
 
 /// A function of a file.
@@ -96,8 +110,9 @@ impl<'text> Blocks<'text> {
             };
             let Some(from) = code.word_at(bound.from) else { continue };
             let to = code.words_before(bound.to);
-            let Some(name) = code.word_at(bound.name).map(|word| code.text(word)) else { continue };
-            blocks.bindings.push(Binding { name, from, to, origin: origin.unwrap_or(Origin::Other) });
+            let Some(word) = code.word_at(bound.name) else { continue };
+            let origin = origin.unwrap_or(Origin::Other);
+            blocks.bindings.push(Binding { name: code.text(word), word, from, to, origin });
         }
         let words = |places: &[usize]| places.iter().filter_map(|&at| code.word_at(at)).collect();
         blocks.loop_words = words(&outline.loop_words);
@@ -157,12 +172,46 @@ impl<'text> Blocks<'text> {
         is_kept.then_some(binding.origin)
     }
 
+    /// All that gives a value to `name`, read in the word at `index`.
+    pub(in crate::model) fn bound(&self, code: &LuauCode<'text>, name: &str, index: usize) -> Option<Bound> {
+        let binding = self.binding_of(name, index)?;
+        let is_again = |&at: &usize| at != binding.word && !code.is_key(at) && code.is_written(at, at + 1);
+        let writes = self.uses(code, binding).filter(is_again).collect();
+        let mut first = binding.word;
+        let mut rank = 0;
+        while code.before(first) == "," {
+            first = first.saturating_sub(2);
+            rank += 1;
+        }
+        let is_local = code.before(first) == "local";
+        let values = self.values.get(&first.saturating_sub(1)).filter(|_| is_local);
+        let origin = match (binding.origin, values) {
+            (Origin::Other, Some(&values)) => value_at(code, values, rank).map_or(Origin::Other, Origin::Value),
+            (origin, _) => origin,
+        };
+        Some(Bound { from: binding.from, origin, is_empty: is_local && values.is_none(), writes })
+    }
+
     /// The fields read from the name at `index` wherever it is the same one.
     pub(in crate::model) fn fields_read(&self, code: &LuauCode<'text>, index: usize) -> BTreeSet<&'text str> {
         let Some(binding) = self.binding(code, index) else { return BTreeSet::new() };
         let read = self.uses(code, binding).filter(|&index| code.text(index + 1) == "." && code.text(index + 3) != "(");
         read.map(|index| code.text(index + 2)).collect()
     }
+}
+
+/// Where the value number `rank`, from 0, of a declaration starts among the words of its `values`; nothing
+/// when a call gives it, or when a function holds commas of its own.
+fn value_at(code: &LuauCode<'_>, (first, after): Words, rank: usize) -> Option<usize> {
+    if (first..after).any(|index| code.text(index) == "function") {
+        return None;
+    }
+    let mut start = first;
+    for _ in 0..rank {
+        let comma = code.expression_end(start).filter(|&end| end < after && code.text(end) == ",")?;
+        start = comma + 1;
+    }
+    Some(start)
 }
 
 /// The function `read` in the tree, whose `function` is the word `index`, named as written.

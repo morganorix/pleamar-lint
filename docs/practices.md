@@ -9,7 +9,8 @@ alike. The words are ours: the sources are cited, not copied.
 - "Checked by" names what looks after a practice today, maybe only in part: a rule runs when the configuration turns it
   on, an answer of [`--structure`](structure.md) only tells. `no-cycle` is checked on folders; a circle of imports
   between files is refused by `pleamar --check`, not by the linter. `declared-imports` is only checked for what is not
-  found. `peers-apart` is only checked when two folders call each other: a call one way between peers is not seen.
+  found. The security practices are only checked for what a text shows: the linter is no audit tool.
+  `peers-apart` is only checked when two folders call each other: a call one way between peers is not seen.
 - Nothing checks these yet: `generic-to-specific`.
 
 ## Catalogue
@@ -127,3 +128,47 @@ Why: A name is then guessed rightly, and means one file on every file system.
 - common practice: [Google developer documentation style guide](https://developers.google.com/style/filenames), Filenames and file types. Meaning extended here: The guide advises lowercase and accepts consistency with what exists; we keep the regular writing of the project.
 
 Checked by: `--structure`: faults of the folders.
+
+### `no-injected-command`
+
+A script given to an interpreter holds no value that comes from outside.
+
+Why: The interpreter runs whatever the value contains.
+
+- international standard: [ISO/IEC 5055:2021](https://cwe.mitre.org/data/definitions/77.html), CWE-77.
+- public specification: [Common Weakness Enumeration](https://cwe.mitre.org/data/definitions/78.html), CWE-78.
+
+Checked by: rule `injected-command`.
+
+### `no-written-secret`
+
+No password, token or key is written in the project.
+
+Why: Whoever reads the project has it, and its history keeps it.
+
+- international standard: [ISO/IEC 5055:2021](https://cwe.mitre.org/data/definitions/798.html), CWE-798.
+
+Checked by: rule `written-secret`.
+
+### `safe-scripts`
+
+A script runs only what it has checked, talks to the right machine in private, and lets nobody else write its files.
+
+Why: Someone else could otherwise choose what the machine runs.
+
+- international standard: [ISO/IEC 5055:2021](https://cwe.mitre.org/data/definitions/732.html), CWE-732.
+- public specification: [Common Weakness Enumeration](https://cwe.mitre.org/data/definitions/494.html), CWE-494.
+- public specification: [Common Weakness Enumeration](https://cwe.mitre.org/data/definitions/295.html), CWE-295.
+- public specification: [Common Weakness Enumeration](https://cwe.mitre.org/data/definitions/319.html), CWE-319.
+
+Checked by: rule `unsafe-script`.
+
+### `least-privilege`
+
+A scene is allowed only what it uses.
+
+Why: What is allowed for nothing still serves whoever takes over the logic.
+
+- public specification: [Common Weakness Enumeration](https://cwe.mitre.org/data/definitions/250.html), CWE-250.
+
+Checked by: rule `unused-permission`.

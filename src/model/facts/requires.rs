@@ -37,6 +37,13 @@ fn asked<'text>(code: &LuauCode<'text>) -> Vec<Asked<'text>> {
     named.collect()
 }
 
+/// Whether `code` asks for a module whose name is not written in full: `require("page/" .. name)`,
+/// or `require` given to another function.
+fn asks_unread(code: &LuauCode<'_>) -> bool {
+    let count = (0..code.count()).filter(|&at| code.text(at) == "require" && !code.is_field(at)).count();
+    count > asked(code).len()
+}
+
 /// A `require` of the file `from` that means the file `to`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::model) struct Required {
@@ -67,6 +74,8 @@ pub(in crate::model) struct Requires<'files> {
     /// In the order of the files, then of the lines.
     pub links: BTreeSet<Required>,
     pub missing: Vec<Missing<'files>>,
+    /// The files with a `require` whose module cannot be read.
+    pub unread: BTreeSet<usize>,
 }
 
 impl<'files> Requires<'files> {
@@ -86,7 +95,8 @@ impl<'files> Requires<'files> {
             }
         }
         let every: BTreeSet<&str> = starts.iter().map(|&start| folder_of(start)).collect();
-        let mut requires = Self::default();
+        let unread = reads.iter().enumerate().filter(|(_, file)| file.is_logic() && asks_unread(file.code()));
+        let mut requires = Self { unread: unread.map(|(file, _)| file).collect(), ..Self::default() };
         for (from, one) in (0..asked.len()).flat_map(|file| of(file).map(move |one| (file, one))) {
             let known = folders.get(&from);
             let targets: BTreeSet<usize> =
@@ -119,5 +129,7 @@ mod tests {
         let file = ReadFile::new("a.luau", text);
         let found: Vec<_> = asked(file.code()).into_iter().map(|one| (one.line, one.module, one.is_tried)).collect();
         assert_eq!(found, [(1, "x/a", false), (2, "b", false), (7, "g", true)]);
+        assert!(asks_unread(file.code()));
+        assert!(!asks_unread(ReadFile::new("b.luau", "local a = require(\"x/a\")\n").code()));
     }
 }

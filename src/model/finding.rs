@@ -9,19 +9,32 @@ pub struct LineFinding {
     /// What is wrong, in a few words; for a doubt, what is known, then a question.
     pub message: String,
     is_doubt: bool,
+    /// What the baseline recognises it by, in place of the text of the line.
+    source: Option<String>,
 }
 
 impl LineFinding {
     /// A sure fault on `line` (from 1).
     #[must_use]
     pub fn new(line: usize, message: impl Into<String>) -> Self {
-        Self { line, message: message.into(), is_doubt: false }
+        Self { line, message: message.into(), is_doubt: false, source: None }
     }
 
     /// A question on `line` (from 1) about what the rule cannot know: it never fails a run.
     #[must_use]
     pub fn doubt(line: usize, message: impl Into<String>) -> Self {
-        Self { line, message: message.into(), is_doubt: true }
+        Self { line, message: message.into(), is_doubt: true, source: None }
+    }
+
+    /// The same finding, recognised by `source` and not by the text of its line, which must not be repeated.
+    #[must_use]
+    pub(crate) fn with_source(self, source: String) -> Self {
+        Self { source: Some(source), ..self }
+    }
+
+    /// What the baseline recognises it by, when it is not the text of its line.
+    pub(crate) fn take_source(&mut self) -> Option<String> {
+        self.source.take()
     }
 
     /// Whether this is a question, not a sure fault.

@@ -120,28 +120,47 @@ pub fn is_shell(text: &str, extension: &str) -> bool {
     is_script && language_of(text, extension) == Language::Shell
 }
 
+/// What is known of one line of a shell script.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ShellLine {
+    /// Where its comment starts.
+    pub comment: Option<usize>,
+    /// Its end is inside a text or a `${…}`.
+    pub ends_in_text: bool,
+    /// It belongs to a here-document, or closes it.
+    pub is_document: bool,
+    /// What it holds cannot be told.
+    pub in_doubt: bool,
+}
+
 /// For each line of the shell script `text`, where its comment starts and whether its end belongs
 /// to a text (string, here-document and its closing word) or cannot be told: it must be kept.
 #[must_use]
 pub fn shell_lines(text: &str) -> Vec<(Option<usize>, bool)> {
+    let keeps_end = |line: &ShellLine| line.ends_in_text || line.is_document || line.in_doubt;
+    shell_states(text).iter().map(|line| (line.comment, keeps_end(line))).collect()
+}
+
+/// What is known of each line of the shell script `text`.
+pub(crate) fn shell_states(text: &str) -> Vec<ShellLine> {
     let mut state = State::default();
     text.split('\n')
         .map(|whole| {
             let line = whole.strip_suffix('\r').unwrap_or(whole);
             if state.in_doubt {
-                return (None, true);
+                return ShellLine { in_doubt: true, ..ShellLine::default() };
             }
             if let Some(document) = state.documents.front() {
                 let closing = if document.indented { line.trim_start_matches('\t') } else { line };
                 if closing == document.end {
                     state.documents.pop_front();
                 }
-                return (None, true);
+                return ShellLine { is_document: true, ..ShellLine::default() };
             }
             let comment = read_line(line, Language::Shell, &mut state);
             let odd_backslashes = (line.len() - line.trim_end_matches('\\').len()) % 2 == 1;
             state.continued = comment.is_none() && odd_backslashes;
-            (comment, state.in_doubt || state.is_in_text())
+            ShellLine { comment, ends_in_text: state.is_in_text(), is_document: false, in_doubt: state.in_doubt }
         })
         .collect()
 }

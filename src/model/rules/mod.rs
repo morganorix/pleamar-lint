@@ -10,6 +10,7 @@ pub mod file_dependency;
 pub mod forbidden_pattern;
 pub mod function_length;
 pub mod header_comment;
+pub mod injected_command;
 pub mod layer_call;
 pub mod literal_outside_let;
 pub mod luau_global;
@@ -23,9 +24,12 @@ pub mod shell_check;
 pub mod similar_code;
 pub mod suspicious_code;
 pub mod undeclared_write;
+pub mod unsafe_script;
 pub mod unsent_event;
 pub mod unused_name;
+pub mod unused_permission;
 pub mod whitespace;
+pub mod written_secret;
 
 pub(in crate::model) mod common;
 mod identifier;
@@ -56,6 +60,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
     (function_length::NAME, ConfiguredRule::load_reading::<function_length::FunctionLength>),
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),
+    (injected_command::NAME, ConfiguredRule::load_reading::<injected_command::InjectedCommand>),
     (layer_call::NAME, ConfiguredRule::load_reading::<layer_call::LayerCall>),
     (literal_outside_let::NAME, ConfiguredRule::load_reading::<literal_outside_let::LiteralOutsideLet>),
     (luau_global::NAME, ConfiguredRule::load_reading::<luau_global::LuauGlobal>),
@@ -69,9 +74,12 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
     (suspicious_code::NAME, ConfiguredRule::load_reading::<suspicious_code::SuspiciousCode>),
     (undeclared_write::NAME, ConfiguredRule::load_reading::<undeclared_write::UndeclaredWrite>),
+    (unsafe_script::NAME, ConfiguredRule::load_reading::<unsafe_script::UnsafeScript>),
     (unsent_event::NAME, ConfiguredRule::load_reading::<unsent_event::UnsentEvent>),
     (unused_name::NAME, ConfiguredRule::load_reading::<unused_name::UnusedName>),
+    (unused_permission::NAME, ConfiguredRule::load_reading::<unused_permission::UnusedPermission>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
+    (written_secret::NAME, ConfiguredRule::load_reading::<written_secret::WrittenSecret>),
 ];
 
 /// The names of every kind of rule of the program.
@@ -236,14 +244,14 @@ fn source_of(lines: &[&str], line: usize) -> String {
     line.checked_sub(1).and_then(|index| lines.get(index)).copied().unwrap_or_default().to_owned()
 }
 
-/// A finding of the file `path`, whose trimmed `lines` are given.
+/// A finding of the file `path`, whose trimmed `lines` are given; the known keys it quotes are hidden.
 fn located<'file>(path: &'file str, lines: &'file [&str]) -> impl Fn(usize, &'static str, String) -> Finding + 'file {
     move |line, rule, message| Finding {
         path: path.to_owned(),
         line,
         rule,
-        message,
-        source: source_of(lines, line),
+        message: written_secret::hidden(message),
+        source: written_secret::hidden(source_of(lines, line)),
         doubt: false,
     }
 }
@@ -254,9 +262,11 @@ fn placed(
     name: &'static str,
     kept: Vec<LineFinding>,
 ) -> impl Iterator<Item = Finding> {
-    kept.into_iter().map(move |one| {
+    kept.into_iter().map(move |mut one| {
         let doubt = one.is_doubt();
-        Finding { doubt, ..finding(one.line, name, one.message) }
+        let own_source = one.take_source();
+        let found = finding(one.line, name, one.message);
+        Finding { doubt, source: own_source.unwrap_or(found.source), ..found }
     })
 }
 

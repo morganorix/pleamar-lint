@@ -80,6 +80,14 @@ pub(in crate::model) struct Rebound {
     pub last: usize,
 }
 
+/// What a `permissions` block allows: `run: "date"` allows the program `date`.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::model) struct Allowed {
+    pub kind: String,
+    pub name: String,
+    pub line: usize,
+}
+
 /// What a library may hold that does nothing until its name is used.
 const NAMING: &[&str] = &["let", "component", "spring", "figure", "shader"];
 
@@ -103,6 +111,10 @@ pub(in crate::model) struct Said {
     pub joins: Vec<Joined>,
     /// The `.plm` files of the `mount`s, each with its line.
     pub mounts: Vec<(String, usize)>,
+    /// What each `permissions` block allows.
+    pub permissions: Vec<Vec<Allowed>>,
+    /// The services of the engine that a `service` listens to.
+    pub services: BTreeSet<String>,
     pub last_library: Option<String>,
     /// Libraries and surnames, which may be written before a name.
     pub owners: BTreeSet<String>,
@@ -178,6 +190,23 @@ fn given(tree: &Tree<'_>) -> Option<Vec<String>> {
             word(start).filter(|kind| NAMING.contains(kind)).and_then(|_| word(start + 1)).map(str::to_owned)
         })
         .collect()
+}
+
+/// What a `permissions` block allows, `after` that word.
+fn allowed(after: &[Token]) -> Vec<Allowed> {
+    let mut found = Vec::new();
+    let mut kind = "";
+    for (position, token) in after.iter().enumerate() {
+        match &token.kind {
+            Kind::Mark("}") => break,
+            Kind::Name(name) if is_mark(after.get(position + 1), ":") => kind = name,
+            Kind::Text { written, .. } => {
+                found.push(Allowed { kind: kind.to_owned(), name: written.clone(), line: token.line });
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 impl Said {
@@ -274,6 +303,7 @@ impl Said {
                 let is_declared = is_mark(found.get(position + 2), "=") || (self.library.is_some() && depth == 1);
                 self.names.extend(next.filter(|_| is_declared).map(str::to_owned));
             }
+            "permissions" => self.permissions.push(allowed(found.get(position + 1..).unwrap_or_default())),
             _ if matches!(declaring(head), Some(Declaring::Written | Declaring::List)) => {
                 if let Some(name) = next {
                     self.names.push(name.to_owned());
@@ -283,8 +313,10 @@ impl Said {
                 }
             }
             _ if declaring(head) == Some(Declaring::Owner) => {
-                if head == "mount" {
-                    self.note_mounts(found.get(position + 1..).unwrap_or_default());
+                match head {
+                    "mount" => self.note_mounts(found.get(position + 1..).unwrap_or_default()),
+                    "service" => self.services.extend(next.map(str::to_owned)),
+                    _ => {}
                 }
                 let rest = found.iter().skip(position + 1).take_while(|next| next.kind != Kind::Line);
                 self.engine_owned

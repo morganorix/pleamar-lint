@@ -23,6 +23,12 @@ pub(crate) fn function_names(names: Vec<String>, name: &str) -> Result<BTreeSet<
     }
 }
 
+/// The option `runners`: the names of the functions that start a program, those of the engine without it.
+pub(crate) fn runner_names(given: Option<Vec<String>>) -> Result<BTreeSet<String>, String> {
+    let names = given.unwrap_or_else(|| vec!["run".to_owned(), "spawn".to_owned()]);
+    if names.is_empty() { Err("option `runners` is empty".to_owned()) } else { function_names(names, "runners") }
+}
+
 /// The `comment` option of a rule, refused when empty: an empty token would cut every line at
 /// its start and leave the rule silent.
 pub(crate) fn optional_comment(comment: Option<String>, option: &str) -> Result<Option<String>, String> {

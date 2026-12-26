@@ -12,4 +12,5 @@ pub mod pattern;
 pub mod plm;
 pub mod quote;
 pub mod script;
+pub(crate) mod shell;
 pub mod words;

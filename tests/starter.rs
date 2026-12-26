@@ -16,12 +16,16 @@ fn only_these_rules_of_the_starting_configuration_fail_a_run() {
         blocking,
         [
             "body-shape-property",
+            "injected-command",
             "shell-check",
             "suspicious-code",
             "undeclared-write",
+            "unsafe-script",
             "unsent-event",
             "unused-name",
+            "unused-permission",
             "whitespace",
+            "written-secret",
         ]
     );
 }

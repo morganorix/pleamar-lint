@@ -58,7 +58,9 @@ Its text is [starter.toml](../src/model/starter.toml). Remove the rules whose fi
 ### What fails a run, and what is only reported
 
 A run fails on the rules that find likely mistakes: `whitespace`, `body-shape-property`, `shell-check`,
-`unsent-event`, `undeclared-write`, `unused-name`, `suspicious-code` (and `luau-types` once turned on).
+`unsent-event`, `undeclared-write`, `unused-name`, `suspicious-code` (and `luau-types` once turned on), and on what lets
+others act on the machine: `injected-command`, `unsafe-script`, `written-secret`. `unused-permission` only asks questions,
+which never fail a run.
 
 The others are written with `report = true`: their faults never fail a run, `pleamar-lint --plan` lists them.
 They are matters of quality or of convention, which a project that starts has by the hundred:

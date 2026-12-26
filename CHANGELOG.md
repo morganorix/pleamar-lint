@@ -72,6 +72,10 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- Rules of security, in the starting configuration: `injected-command` (a value from outside in the script of an
+  interpreter), `written-secret` (a known key, or a text given to a name that says a secret; never repeated in any
+  output), `unsafe-script` (a download run as it comes, any certificate accepted, a file that everyone may write) and
+  `unused-permission` (questions only) ([rules](docs/rules.md#injected-command)).
 - Rule `file-dependency`: a `require` that finds no file, Luau files that require each other in a circle, an `import`
   that serves no scene; folders that depend on each other are a doubt ([rules](docs/rules.md#file-dependency)).
 - Rules `redrawn-shape` (a shape of the size and corner that a component declares to be, written again; an

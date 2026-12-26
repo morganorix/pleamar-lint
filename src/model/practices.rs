@@ -3,8 +3,8 @@
 //! alike) and the view writes its sentences from it.
 
 use crate::model::rules::{
-    duplicate, file_dependency, layer_call, literal_outside_let, redrawn_motion, redrawn_shape, same_value,
-    similar_code, unused_name,
+    duplicate, file_dependency, injected_command, layer_call, literal_outside_let, redrawn_motion, redrawn_shape,
+    same_value, similar_code, unsafe_script, unused_name, unused_permission, written_secret,
 };
 
 /// What sort of source a reference is.
@@ -92,6 +92,18 @@ const fn weakness(part: &'static str, address: &'static str, extension: Option<&
         nature: Nature::InternationalStandard,
         status: None,
         extension,
+    }
+}
+
+/// A weakness of the public list of MITRE that ISO/IEC 5055 does not hold, cited by its CWE number.
+const fn listed_weakness(part: &'static str, address: &'static str) -> Reference {
+    Reference {
+        name: "Common Weakness Enumeration",
+        part,
+        address,
+        nature: Nature::PublicSpecification,
+        status: None,
+        extension: None,
     }
 }
 
@@ -293,7 +305,51 @@ pub const SAME_CASE_NAMES: Practice = Practice {
     checks: &[Check::Structure(FOLDER_FAULTS)],
 };
 
-/// Every practice, from the values to the names.
+/// A command holds no value from outside.
+pub const NO_INJECTED_COMMAND: Practice = Practice {
+    id: "no-injected-command",
+    statement: "A script given to an interpreter holds no value that comes from outside.",
+    reason: "The interpreter runs whatever the value contains.",
+    references: &[
+        weakness("CWE-77", "https://cwe.mitre.org/data/definitions/77.html", None),
+        listed_weakness("CWE-78", "https://cwe.mitre.org/data/definitions/78.html"),
+    ],
+    checks: &[Check::Rule(injected_command::NAME)],
+};
+
+/// No secret in the code.
+pub const NO_WRITTEN_SECRET: Practice = Practice {
+    id: "no-written-secret",
+    statement: "No password, token or key is written in the project.",
+    reason: "Whoever reads the project has it, and its history keeps it.",
+    references: &[weakness("CWE-798", "https://cwe.mitre.org/data/definitions/798.html", None)],
+    checks: &[Check::Rule(written_secret::NAME)],
+};
+
+/// A script lets nobody else act on the machine.
+pub const SAFE_SCRIPTS: Practice = Practice {
+    id: "safe-scripts",
+    statement: "A script runs only what it has checked, talks to the right machine in private, and lets nobody else write its files.",
+    reason: "Someone else could otherwise choose what the machine runs.",
+    references: &[
+        weakness("CWE-732", "https://cwe.mitre.org/data/definitions/732.html", None),
+        listed_weakness("CWE-494", "https://cwe.mitre.org/data/definitions/494.html"),
+        listed_weakness("CWE-295", "https://cwe.mitre.org/data/definitions/295.html"),
+        listed_weakness("CWE-319", "https://cwe.mitre.org/data/definitions/319.html"),
+    ],
+    checks: &[Check::Rule(unsafe_script::NAME)],
+};
+
+/// Only what is used is allowed.
+pub const LEAST_PRIVILEGE: Practice = Practice {
+    id: "least-privilege",
+    statement: "A scene is allowed only what it uses.",
+    reason: "What is allowed for nothing still serves whoever takes over the logic.",
+    references: &[listed_weakness("CWE-250", "https://cwe.mitre.org/data/definitions/250.html")],
+    checks: &[Check::Rule(unused_permission::NAME)],
+};
+
+/// Every practice, from the values to the names, then the security.
 pub const PRACTICES: &[Practice] = &[
     WRITTEN_ONCE,
     NAMED_VALUES,
@@ -306,4 +362,8 @@ pub const PRACTICES: &[Practice] = &[
     NO_DEAD_PART,
     ONE_ROLE_PER_FOLDER,
     SAME_CASE_NAMES,
+    NO_INJECTED_COMMAND,
+    NO_WRITTEN_SECRET,
+    SAFE_SCRIPTS,
+    LEAST_PRIVILEGE,
 ];

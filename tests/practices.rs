@@ -19,7 +19,7 @@ fn identifiers_are_unique_and_written_in_one_way() {
             "{id}"
         );
     }
-    assert_eq!(seen.len(), 11);
+    assert_eq!(seen.len(), 15);
 }
 
 #[test]

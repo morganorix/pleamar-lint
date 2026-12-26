@@ -9,7 +9,7 @@ use pleamar_lint::model::finding::{Finding, Report};
 use pleamar_lint::model::format::Format;
 use pleamar_lint::model::level::Levels;
 use pleamar_lint::model::scope::Summary;
-use pleamar_lint::view::choice::check_output;
+use pleamar_lint::view::choice::output_of;
 use pleamar_lint::view::output::Check;
 use repository::Project;
 use std::path::Path;
@@ -142,7 +142,7 @@ fn printed(format: Format, report: &Report) -> Vec<String> {
         fixed: None,
         errors: &[],
     };
-    check_output(format, String::new()).printed(&check).output
+    output_of(format, String::new()).printed(&check).output
 }
 
 /// A light finding of `whitespace` at `line` of `path`.

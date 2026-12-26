@@ -11,7 +11,7 @@ use crate::model::format::Format;
 use crate::model::rules::Kind;
 use crate::service::files::folder_to;
 use crate::service::project_rules::{self, Built};
-use crate::view::choice::check_output;
+use crate::view::choice::output_of;
 use crate::view::help::{help_lines, version_line};
 use crate::view::output::{Check, Printed};
 use crate::view::report::{
@@ -117,7 +117,7 @@ fn perform(Request { root, configuration, format, cache, .. }: &Request, action:
         Action::Structure => {
             // Only the standard output is kept: `--structure` writes nothing on the error output.
             let render = |structure::Report { map, advice, review }: &structure::Report| {
-                check_output(*format, String::new()).structure(map, advice, review).output
+                output_of(*format, String::new()).structure(map, advice, review).output
             };
             structure::run(root, configuration, *format, *cache, render).map(|lines| (Printed::lines(lines), true))
         }
@@ -180,7 +180,7 @@ fn show(request: &Request, check: &Check<'_>, code: ExitCode) -> ExitCode {
         Format::Github => folder_to(&request.root),
         Format::Text | Format::Json => String::new(),
     };
-    emit(&check_output(request.format, folder).printed(check), code)
+    emit(&output_of(request.format, folder).printed(check), code)
 }
 
 /// Writes `printed` on both outputs and returns `code`, unless the standard output could not be

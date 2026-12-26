@@ -6,7 +6,7 @@ use crate::model::arrangement::{Entry, Group, Section, arrange};
 use crate::model::finding::Finding;
 use crate::view::common::counted;
 use crate::view::groups::{file_lines, group_heading};
-use crate::view::output::{Check, CheckOutput, Printed};
+use crate::view::output::{Check, Output, Printed};
 use crate::view::report::summary_lines;
 
 /// The longest message of an annotation, in UTF-16 units: the runner of GitHub Actions cuts the
@@ -40,7 +40,7 @@ impl GithubOutput {
     }
 }
 
-impl CheckOutput for GithubOutput {
+impl Output for GithubOutput {
     fn printed(&self, check: &Check<'_>) -> Printed {
         let report = check.report;
         let arranged = arrange(report, check.levels, check.detail);

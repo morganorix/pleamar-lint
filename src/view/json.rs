@@ -9,7 +9,7 @@ use crate::model::review::Review;
 use crate::model::scope::Summary;
 use crate::model::structure::Construction;
 use crate::view::common::{json_list, json_place};
-use crate::view::output::{Check, CheckOutput, Printed};
+use crate::view::output::{Check, Output, Printed};
 use crate::view::structure_json::structure_json;
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
@@ -19,7 +19,7 @@ const FORMAT_VERSION: u32 = 1;
 #[derive(Debug)]
 pub struct JsonOutput;
 
-impl CheckOutput for JsonOutput {
+impl Output for JsonOutput {
     fn printed(&self, check: &Check<'_>) -> Printed {
         let report = check.report;
         let errors = json_list(check.errors.iter().map(|error| quoted(&error.to_string())));

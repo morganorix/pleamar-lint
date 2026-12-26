@@ -33,10 +33,9 @@ fn place(place: &Place) -> String {
 
 fn local(local: &Local) -> String {
     format!(
-        "{{\"name\":{},\"path\":{},\"line\":{},\"spring\":{},\"value\":{},\"common_path\":{},\"common_line\":{},\"common_value\":{}}}",
+        "{{\"name\":{},{},\"spring\":{},\"value\":{},\"common_path\":{},\"common_line\":{},\"common_value\":{}}}",
         quoted(&local.name),
-        quoted(&local.path),
-        local.line,
+        json_place(&local.path, local.line),
         local.is_spring,
         quoted(&local.value),
         quoted(&local.common_path),
@@ -388,7 +387,7 @@ fn components(drawings: &Drawings) -> String {
                 "{{\"shape\":{},\"places\":{},\"varies\":{},\"state\":{},\"candidates\":{}}}",
                 quoted(&drawing.shape),
                 spots(&drawing.places),
-                json_list(drawing.varies.iter().map(|one| quoted(one))),
+                json_strings(&drawing.varies),
                 json_strings(&drawing.reads),
                 json_list(candidates),
             )

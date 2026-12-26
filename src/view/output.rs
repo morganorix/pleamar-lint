@@ -1,5 +1,5 @@
-//! What a check and `--structure` print, whatever the form: one implementation of [`CheckOutput`] per format, chosen
-//! in `choice.rs`.
+//! What a check and `--structure` print, whatever the form: one implementation of [`Output`] per
+//! format, chosen in `choice.rs`.
 
 use crate::model::arrangement::Detail;
 use crate::model::error::Error;
@@ -46,7 +46,7 @@ impl Printed {
 }
 
 /// One form of the output of the program.
-pub trait CheckOutput {
+pub trait Output {
     /// The lines to print for `check`.
     fn printed(&self, check: &Check<'_>) -> Printed;
 

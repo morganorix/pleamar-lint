@@ -70,8 +70,8 @@ pub(super) fn json_list(items: impl IntoIterator<Item = String>) -> String {
 }
 
 /// A JSON array of strings.
-pub(super) fn json_strings<'text>(items: impl IntoIterator<Item = &'text String>) -> String {
-    json_list(items.into_iter().map(|item| quoted(item)))
+pub(super) fn json_strings(items: impl IntoIterator<Item: AsRef<str>>) -> String {
+    json_list(items.into_iter().map(|item| quoted(item.as_ref())))
 }
 
 /// A JSON string, or `null`.

@@ -1,5 +1,5 @@
 //! What is remembered between runs, under git's data folder: results without a fault, with their
-//! doubts, and the last run.
+//! doubts, what `--structure` answered, and the last run.
 //! Every write goes through a temporary file then a rename, so that two runs cannot mix.
 //! The cache only saves time: a failed write is ignored.
 
@@ -16,6 +16,9 @@ const CLEAN_LIMIT: usize = 10_000;
 
 /// Files of definitions kept: each changed scene adds one.
 const DEFINITIONS_LIMIT: usize = 50;
+
+/// Answers of `--structure` kept: each changed project adds one for each form.
+const STRUCTURE_LIMIT: usize = 50;
 
 /// The doubts of a result without a fault, as they are written.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -126,6 +129,27 @@ impl Cache {
         let code = output.code.map_or_else(|| "none".to_owned(), |code| code.to_string());
         let body = format!("{code}\n{}\n{}{}", output.stdout.len(), output.stdout, output.stderr);
         write(&self.folder.join("output"), key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
+    }
+
+    /// What `--structure` printed for `key`, line by line; `None` when nothing was kept or what was kept
+    /// cannot be read back whole.
+    #[must_use]
+    pub fn structure(&self, key: &str) -> Option<Vec<String>> {
+        let text = fs::read_to_string(self.folder.join("structure").join(key)).ok()?;
+        let (checksum, body) = text.split_once('\n')?;
+        (checksum == fingerprint(body.as_bytes())).then(|| body.split_terminator('\n').map(str::to_owned).collect())
+    }
+
+    /// Keeps `lines` as what `--structure` printed for `key`. Forgets all once they pile up: it is
+    /// done here because a project that only asks for its structure never records a run.
+    pub fn remember_structure(&self, key: &str, lines: &[String]) {
+        let folder = self.folder.join("structure");
+        if fs::read_dir(&folder).is_ok_and(|entries| entries.count() >= STRUCTURE_LIMIT) {
+            // Only costs one complete answer.
+            let _ = fs::remove_dir_all(&folder);
+        }
+        let body: String = lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect();
+        write(&folder, key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
     }
 
     /// The fingerprint kept for the program whose state is `stamp`; `None` when it is not 64 hexadecimal characters.

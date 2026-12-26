@@ -55,6 +55,8 @@ A result with a fault is never remembered: a file whose faults are all noted by 
 is checked again each time, and neither the cache nor the baseline can hide the other (a stale entry is found even when
 its file is cached clean).
 
+The answer of `--structure` is kept there too, whole ([structure.md](structure.md)).
+
 ### Rules comparing several files
 
 Their result without a fault is remembered too, with its doubts, under a key made of the program, the configuration (so the options of the rule),

@@ -1,18 +1,23 @@
-//! `--structure`: reads the scene files of a project and asks the model for its map.
+//! `--structure`: reads the scene files of a project and asks the model for its map, or gives back
+//! what was answered for the same project.
 
 use crate::controller::reading::{read_each, read_into};
+use crate::core::fingerprint::{fingerprint, joined};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
-use crate::model::configuration::Ignored;
+use crate::model::configuration::{Ignored, Written};
 use crate::model::error::Error;
+use crate::model::format::Format;
 use crate::model::instruction::{Advice, advice};
 use crate::model::review::{Facts, Review, leave_out, review};
 use crate::model::structure::{Construction, construction};
-use crate::service::configuration::written_at;
+use crate::service::cache::Cache;
+use crate::service::configuration::written_in;
 use crate::service::cores::spare_a_core;
-use crate::service::files::{listed_files, listed_readable_files, read_text_if_present};
+use crate::service::files::{listed_files, listed_readable_files, read_text_if_present, running_program};
+use crate::service::git::Repository;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -31,46 +36,165 @@ pub struct Report {
     pub review: Review,
 }
 
-/// The map of the project in `root`, with what its `configuration` does to it when the file
-/// exists: `[project] ignore` is followed. Nothing is written.
+/// What `--structure` prints for the project in `root`, with what its `configuration` does to it
+/// when the file exists: `[project] ignore` is followed. `render` makes the lines of a report in
+/// `format`. With `cache`, the lines kept under git's folder for the same [`key`] are given back
+/// without reading the scenes again. Nothing is written in the project.
 ///
 /// # Errors
 ///
 /// [`Error::Read`] when a folder or a file cannot be read, [`Error::Configuration`] when the
 /// configuration is refused.
-pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
+pub fn run(
+    root: &Path,
+    configuration: &Path,
+    format: Format,
+    cache: bool,
+    render: impl FnOnce(&Report) -> Vec<String>,
+) -> Result<Vec<String>, Error> {
     spare_a_core();
-    let read = written_at(configuration)?;
+    let inputs = gather(root, configuration)?;
+    // Without the content of the program, a changed program could not be told: no cache then.
+    let repository = cache.then(|| Repository::open(root).ok()).flatten();
+    let kept = repository.and_then(|repository| {
+        let program = running_program()?;
+        Some((Cache::new(&repository.data_folder), key(&program, format, &inputs)))
+    });
+    if let Some(lines) = kept.as_ref().and_then(|(cache, key)| cache.structure(key)) {
+        return Ok(lines);
+    }
+    let lines = render(&answer(inputs));
+    if let Some((cache, key)) = kept {
+        cache.remember_structure(&key, &lines);
+    }
+    Ok(lines)
+}
+
+/// Everything read from the disk for one answer: [`answer`] takes nothing else.
+struct Inputs {
+    /// The configuration file as told.
+    shown: String,
+    /// The text of the configuration, when the file exists.
+    configuration: Option<String>,
+    written: Option<Written>,
+    /// The files of the project, without the ignored ones.
+    files: Vec<String>,
+    /// The text of each scene among `files`.
+    texts: BTreeMap<String, String>,
+    /// The ignored files too.
+    all_files: Vec<String>,
+    /// The text of each ignored scene that can be read.
+    ignored_texts: BTreeMap<String, String>,
+    /// What cannot be read among the ignored folders and scenes.
+    unread: Vec<String>,
+    /// The text of the baseline, when it counts.
+    baseline: Option<String>,
+}
+
+fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
+    let text = read_text_if_present(configuration)?;
+    let read = text.as_deref().map(|text| written_in(configuration, text)).transpose()?;
     let (ignored, written) =
         read.map_or_else(|| (Ignored::default(), None), |(ignored, written)| (ignored, Some(written)));
     let files = listed_files(root, &ignored)?;
     let mut texts = BTreeMap::new();
     let scenes = files.iter().map(String::as_str).filter(|path| extension(path) == Some("plm"));
     read_into(root, scenes, &mut texts)?;
-    let texts: Vec<(&str, &str)> = texts.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
-    let reads = map_all(&texts, read_scene);
 
     // What was listed without the ignored folders was read: what cannot be read is in one of them.
     let (all_files, mut unread) =
         if ignored == Ignored::default() { (files.clone(), Vec::new()) } else { listed_readable_files(root, &files) };
     let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
-    let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
-    let mut review_start = Review { path: shown(root, configuration), ignored: left_out.len(), ..Review::default() };
-    let mut extra: Vec<(&str, String)> = Vec::new();
-    let ignored_scenes: Vec<&str> = left_out.iter().copied().filter(|path| extension(path) == Some("plm")).collect();
+    let ignored_scenes: Vec<&str> = all_files
+        .iter()
+        .map(String::as_str)
+        .filter(|path| !kept.contains(path) && extension(path) == Some("plm"))
+        .collect();
+    let mut ignored_texts = BTreeMap::new();
     for (&path, text) in ignored_scenes.iter().zip(read_each(root, &ignored_scenes)) {
         match text {
-            Ok(text) => extra.push((path, text)),
+            Ok(text) => {
+                ignored_texts.insert(path.to_owned(), text);
+            }
             Err(_) => unread.push(path.to_owned()),
         }
     }
+    let noted_faults = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
+    Ok(Inputs {
+        shown: shown(root, configuration),
+        configuration: text,
+        written,
+        files,
+        texts,
+        all_files,
+        ignored_texts,
+        unread,
+        baseline: noted_faults,
+    })
+}
+
+/// The key of an answer. It covers all that can change it:
+///
+/// - the program (the fingerprint of the binary);
+/// - the form of the output, text or JSON;
+/// - the path of the configuration as told;
+/// - the text of the configuration, or that there is none: it holds `[project] ignore`;
+/// - each listed path, without the ignored ones and with them: what git ignores, a file added, removed
+///   or renamed, and the manifests that make a folder a library all change these lists;
+/// - the content of each scene read, the ignored ones included;
+/// - what could not be read;
+/// - the text of the baseline, or that it does not count.
+///
+/// The dates of the files are not part of it: only what is read is.
+fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
+    let Inputs { shown, configuration, written: _, files, texts, all_files, ignored_texts, unread, baseline } = inputs;
+    let form = if format == Format::Json { "json" } else { "text" };
+    let mut parts = vec![fingerprint(program), form.to_owned(), shown.clone()];
+    // Each list starts with its length, so that none can be taken for the next one.
+    for optional in [configuration, baseline] {
+        parts.push(usize::from(optional.is_some()).to_string());
+        parts.extend(optional.clone());
+    }
+    for list in [files, all_files, unread] {
+        parts.push(list.len().to_string());
+        parts.extend(list.iter().cloned());
+    }
+    for read in [texts, ignored_texts] {
+        parts.push(read.len().to_string());
+        let read: Vec<(&String, &String)> = read.iter().collect();
+        let contents = map_all(&read, |(_, text)| fingerprint(text.as_bytes()));
+        parts.extend(read.iter().zip(contents).flat_map(|((path, _), content)| [(*path).clone(), content]));
+    }
+    fingerprint(joined(&parts).as_bytes())
+}
+
+/// The report on what was read.
+fn answer(inputs: Inputs) -> Report {
+    let Inputs {
+        shown,
+        configuration: _,
+        written,
+        files,
+        texts,
+        all_files,
+        ignored_texts,
+        unread,
+        baseline: baseline_text,
+    } = inputs;
+    let texts: Vec<(&str, &str)> = texts.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    let reads = map_all(&texts, read_scene);
+
+    let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
+    let mut review_start = Review { path: shown, ignored: left_out.len(), ..Review::default() };
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);
 
     // The map of what is judged, and that of everything: neither needs the other.
     let mut wanted = vec![(reads.clone(), libraries_of(&files))];
-    if !extra.is_empty() {
-        let extra: Vec<(&str, &str)> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
+    if !ignored_texts.is_empty() {
+        let extra: Vec<(&str, &str)> =
+            ignored_texts.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
         let mut every = reads.clone();
         every.extend(map_all(&extra, read_scene));
         every.sort_by_key(|read| read.source().path);
@@ -83,9 +207,8 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     }
 
     let advice = advice(&reads, &map);
-    let noted_faults = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
     let mut baseline = Vec::new();
-    if let Some(text) = noted_faults {
+    if let Some(text) = baseline_text {
         if let Ok(found) = Baseline::parse(&text) {
             baseline = found.entries();
         } else {
@@ -100,7 +223,7 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
         judgement: &advice.judgement,
     };
     let review = review(review_start, &facts);
-    Ok(Report { map, advice, review })
+    Report { map, advice, review }
 }
 
 /// The scene `path`, already read: every step takes it.

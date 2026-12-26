@@ -2,7 +2,7 @@
 //! the program, making the Luau definitions, running it on many files at once, and keeping what it
 //! said, faults included, so that a file that did not change does not run it again.
 
-use crate::core::fingerprint::fingerprint;
+use crate::core::fingerprint::{fingerprint, joined};
 use crate::core::parallel::map_all;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
@@ -10,7 +10,6 @@ use crate::model::source::Source;
 use crate::model::tool::{SettingsFile, ToolOutput, ToolRule};
 use crate::service::cache::Cache;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -228,14 +227,6 @@ impl Reader<'_> {
         self.texts.insert(path.to_owned(), text.clone());
         text
     }
-}
-
-/// The parts of a key, each written with its length: no two lists of parts make the same text.
-fn joined(parts: &[String]) -> String {
-    parts.iter().fold(String::new(), |mut text, part| {
-        let _ = writeln!(text, "{}:{part}", part.len());
-        text
-    })
 }
 
 /// The definitions of `scene`: the file and the fingerprint of its content. Made again only when a

@@ -111,11 +111,12 @@ fn informed() -> Option<ExitCode> {
 }
 
 /// Starts a configuration, shows the structure, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
-fn perform(Request { root, configuration, format, .. }: &Request, action: &Action) -> ExitCode {
+fn perform(Request { root, configuration, format, cache, .. }: &Request, action: &Action) -> ExitCode {
     let done = match action {
         Action::Start => starter::run(configuration).map(|()| (vec![started_line(configuration)], true)),
         Action::Structure => {
-            structure::run(root, configuration).map(|report| (structure_output(&report, *format), true))
+            let render = |report: &structure::Report| structure_output(report, *format);
+            structure::run(root, configuration, *format, *cache, render).map(|lines| (lines, true))
         }
         Action::Rename { map, dry_run } => rename::run(root, configuration, map, *dry_run)
             .map(|renaming| (rename_lines(&renaming, *dry_run), renaming.refusals.is_empty())),

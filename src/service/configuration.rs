@@ -15,16 +15,16 @@ pub fn ignored_by(path: &Path) -> Result<Ignored, Error> {
     Ignored::parse(&text).map_err(|error| refused(path, error))
 }
 
-/// The same, with the configuration as written; `None` when there is no such file.
+/// The same, with the configuration as written, from the `text` of the file at `path`: the caller
+/// that needs the text too reads it once.
 ///
 /// # Errors
 ///
 /// Those of [`ignored_by`].
-pub fn written_at(path: &Path) -> Result<Option<(Ignored, Written)>, Error> {
-    let Some(text) = read_text_if_present(path)? else { return Ok(None) };
-    let ignored = Ignored::parse(&text).map_err(|error| refused(path, error))?;
-    let written = Written::parse(&text).map_err(|error| refused(path, error))?;
-    Ok(Some((ignored, written)))
+pub fn written_in(path: &Path, text: &str) -> Result<(Ignored, Written), Error> {
+    let ignored = Ignored::parse(text).map_err(|error| refused(path, error))?;
+    let written = Written::parse(text).map_err(|error| refused(path, error))?;
+    Ok((ignored, written))
 }
 
 fn refused(path: &Path, error: ParseError) -> Error {

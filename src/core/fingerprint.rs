@@ -3,6 +3,16 @@
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
+/// The parts of a key, each written with its length: no two lists of parts make the same text.
+#[must_use]
+pub fn joined(parts: &[String]) -> String {
+    parts.iter().fold(String::new(), |mut text, part| {
+        // Writing to a `String` cannot fail.
+        let _ = writeln!(text, "{}:{part}", part.len());
+        text
+    })
+}
+
 /// Lower-case hexadecimal SHA-256 of `content`.
 #[must_use]
 pub fn fingerprint(content: &[u8]) -> String {

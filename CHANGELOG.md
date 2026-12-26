@@ -8,6 +8,8 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `--structure` keeps its answer under git's folder and gives it back at once while nothing that can change it has
+  changed. `LINT_CACHE=0` turns it off.
 - A run reads each file once and cuts it once, whatever the number of rules; `layer-call`, `redrawn-shape` and
   `redrawn-motion` share one map when they judge the same files. `--structure` reads on several cores. No output
   changes.

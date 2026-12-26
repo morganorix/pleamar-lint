@@ -11,6 +11,12 @@ pieces the project has, who calls them and which are generic. It is not a
 check: it adds no rule and writes nothing in the project. Exit code 0 whatever the answers, 2 for a wrong command
 line or a file that cannot be read.
 
+In a git repository the answer is kept under `$(git rev-parse --git-dir)/pleamar-lint/structure/`, one for each form
+(text, JSON), and given back while nothing that can change it has changed: the program, the listed files and the
+content of those read, the configuration and its path, what cannot be read, the baseline. A date alone changes
+nothing. `LINT_CACHE=0` neither reads nor writes it, a run in error is not kept, and past 50 answers all are
+forgotten. Without a repository nothing is kept.
+
 It needs no `config.toml`. When there is one, `[project] ignore` is respected, and the file itself is judged ([The configuration](#the-configuration)). `--structure` goes with no other
 action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
 

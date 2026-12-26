@@ -2,10 +2,12 @@
 //! which files join them. Read by `captured-name` and by the map of `--structure`.
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, is_mark, name_of, split_tokens, written};
+use crate::core::plm::{Kind, Token, is_mark, name_of, written};
+use crate::model::ReadFile;
 use crate::model::facts::language::CURSORS;
-use crate::model::source::Source;
+use crate::model::facts::said::{Declaring, declaring};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The statements whose second word declares a name, which is therefore not a read.
 const NAMING: &[&str] = &[
@@ -44,45 +46,6 @@ const WORDED: &[&str] = &["agent", "align", "anchor", "fit", "mode", "role", "sh
 
 /// The shapes a `zone` or a `clip` takes, each with or without a name.
 const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
-
-/// What the name a statement declares is, as a state of the scene.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::model) enum Declaring {
-    /// A value the logic writes.
-    Written,
-    /// A list the logic writes, with its `count` and its rows (`rows.0.label`).
-    List,
-    /// A name that owns others the engine makes (`now.hour`, `win.0.title`): the word after `as`,
-    /// else the second one (not for a `mount`, whose second word is a path).
-    Owner,
-    /// A state the logic cannot write.
-    Scene,
-    /// A state only when the statement gives it a value with `=`.
-    Assigned,
-}
-
-/// The words that declare a state, besides `zone`, whose name follows its shape.
-const STATE_WORDS: &[(&str, Declaring)] = &[
-    ("event", Declaring::Scene),
-    ("fact", Declaring::Written),
-    ("gesture", Declaring::Scene),
-    ("hints", Declaring::List),
-    ("image", Declaring::Assigned),
-    ("measure", Declaring::Scene),
-    ("model", Declaring::List),
-    ("mount", Declaring::Owner),
-    ("pages", Declaring::Written),
-    ("pose", Declaring::Scene),
-    ("prop", Declaring::Scene),
-    ("service", Declaring::Owner),
-    ("text", Declaring::Assigned),
-    ("windows", Declaring::Owner),
-];
-
-/// What the statement that starts with `word` declares.
-pub(in crate::model) fn declaring(word: &str) -> Option<Declaring> {
-    STATE_WORDS.iter().find(|(known, _)| *known == word).map(|(_, declaring)| *declaring)
-}
 
 /// The words after `on` that are not the name of an event (`TRIGGERS` in the engine).
 const TRIGGERS: &[&str] = &[
@@ -385,41 +348,6 @@ pub(in crate::model) fn bracketed(list: &[Token]) -> &[Token] {
         depth == 0
     });
     list.get(1..closing.unwrap_or(list.len())).unwrap_or_default()
-}
-
-/// The statements of `all`, each with the mark that ends it: `{`, `}`, or nothing (`;`, a line).
-pub(in crate::model) fn statements(all: &[Token]) -> Vec<(Vec<Token>, Option<&'static str>)> {
-    let mut found = Vec::new();
-    let mut current: Vec<Token> = Vec::new();
-    let mut depth = 0_usize;
-    for (position, token) in all.iter().enumerate() {
-        match &token.kind {
-            Kind::Mark(mark @ ("{" | "}")) if depth == 0 => {
-                found.push((std::mem::take(&mut current), Some(*mark)));
-            }
-            Kind::Mark(";") if depth == 0 => found.push((std::mem::take(&mut current), None)),
-            Kind::Line => {
-                let next = all.iter().skip(position + 1).find(|later| later.kind != Kind::Line);
-                let goes_on = |mark: &Kind| matches!(mark, Kind::Mark(mark) if !matches!(*mark, ")" | "]" | "{" | "}" | ";" | "~"));
-                // `->` closes the declaration of an event: nothing follows it.
-                let open = current.last().is_some_and(|last| goes_on(&last.kind) && last.kind != Kind::Mark("->"))
-                    || next.is_some_and(|later| goes_on(&later.kind) || later.kind == Kind::Mark("{"));
-                if depth == 0 && !open {
-                    found.push((std::mem::take(&mut current), None));
-                }
-            }
-            kind => {
-                match kind {
-                    Kind::Mark("(" | "[") => depth += 1,
-                    Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
-                    _ => {}
-                }
-                current.push(token.clone());
-            }
-        }
-    }
-    found.push((current, None));
-    found
 }
 
 impl Reader<'_> {
@@ -914,21 +842,22 @@ fn default_of(statement: &[Token]) -> Option<&[Token]> {
 }
 
 /// What `files` declare, read and call.
-pub(in crate::model) fn read_scenes(files: &[Source<'_>]) -> Scenes {
+pub(in crate::model) fn read_scenes(files: &[Arc<ReadFile<'_>>]) -> Scenes {
     let mut scenes = Scenes::default();
-    let all: Vec<Vec<Token>> = files.iter().map(|source| split_tokens(source.text)).collect();
     // The names of the components first: a call may be written before its component.
-    for (number, file) in all.iter().enumerate() {
-        for pair in file.windows(2) {
-            if let [first, second] = pair
-                && name_of(Some(first)) == Some("component")
-                && let Some(name) = name_of(Some(second))
-            {
-                scenes.components.entry(name.to_owned()).or_default().entry(number).or_default();
+    for (number, file) in files.iter().enumerate() {
+        for pair in file.statements().iter().map(|(words, _)| words) {
+            for pair in pair.windows(2) {
+                if let [first, second] = pair
+                    && name_of(Some(first)) == Some("component")
+                    && let Some(name) = name_of(Some(second))
+                {
+                    scenes.components.entry(name.to_owned()).or_default().entry(number).or_default();
+                }
             }
         }
     }
-    for (file, found) in all.iter().enumerate() {
+    for (file, read) in files.iter().enumerate() {
         let mut reader = Reader {
             scenes: &mut scenes,
             file,
@@ -940,8 +869,8 @@ pub(in crate::model) fn read_scenes(files: &[Source<'_>]) -> Scenes {
             component: None,
             visible: Vec::new(),
         };
-        for (statement, ends) in statements(found) {
-            reader.statement(&statement, ends);
+        for (statement, ends) in read.statements() {
+            reader.statement(statement, *ends);
         }
     }
     scenes

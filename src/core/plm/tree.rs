@@ -5,7 +5,7 @@
 //! The entries are one list in the order of the text, each naming its parent: nothing here goes down a
 //! level by calling itself, so a block opened thousands of times cannot end the program.
 
-use super::{Cut, Kind, Token, is_mark, lex, name_of};
+use super::{Cut, Kind, Token, is_mark, lex, name_of, split_tokens};
 use std::ops::Range;
 
 /// What an entry is; the ranges are positions in [`Tree::words`].
@@ -100,6 +100,36 @@ impl<'text> Tree<'text> {
         let start = line.checked_sub(1).and_then(|index| self.line_starts.get(index)).copied().unwrap_or_default();
         let column = self.text.get(start..offset).map_or(0, |before| before.chars().count());
         (line, column + 1)
+    }
+
+    /// The words as [`split_tokens`] cuts them, from the words already read: only those the two
+    /// cuts see differently (`$`, `.7`, `].x`, holes, refused characters) are cut again.
+    #[must_use]
+    pub fn split_words(&self) -> Vec<Token> {
+        let mut found = Vec::with_capacity(self.words.len());
+        for (word, span) in self.words.iter().zip(&self.spans) {
+            let differs = match &word.kind {
+                Kind::Name(name) => name.starts_with('.') || name.contains('$'),
+                Kind::Number(number) => number.starts_with('.'),
+                Kind::Text { written, .. } => written.contains('{'),
+                Kind::Other(_) => true,
+                Kind::Colour(_) | Kind::Mark(_) | Kind::Line => false,
+            };
+            if !differs {
+                found.push(word.clone());
+                continue;
+            }
+            for mut token in split_tokens(self.text.get(span.clone()).unwrap_or_default()) {
+                token.line = word.line;
+                if let Kind::Text { holes, .. } = &mut token.kind {
+                    for hole in holes {
+                        hole.line = word.line;
+                    }
+                }
+                found.push(token);
+            }
+        }
+        found
     }
 
     /// As the engine does, drops the ends of line inside parentheses and those before a `{`.

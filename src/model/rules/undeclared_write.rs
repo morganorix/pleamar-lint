@@ -10,13 +10,14 @@
 //! Options: `setters` (functions or methods of the project whose first argument is the name
 //! written; none by default).
 
+use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::maps::Maps;
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::function_names;
 use crate::model::rules::luau_code::{Written, luau_codes};
 use crate::model::rules::luau_project::{Place, Project};
-use crate::model::rules::scene_names::{Declaration, SceneNames, UnreadNames};
 use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -104,7 +105,13 @@ impl Rule for UndeclaredWrite {
     }
 
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
-        let scene = SceneNames::read(files);
+        self.check_read_files(files, &Maps::default())
+    }
+}
+
+impl ReadingRule for UndeclaredWrite {
+    fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
+        let scene = SceneNames::read(&maps.read(files));
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
         let (indexes, codes): (Vec<usize>, Vec<_>) = luau_codes(files).unzip();

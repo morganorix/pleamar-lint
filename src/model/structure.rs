@@ -4,11 +4,13 @@
 //! A call is resolved as the engine would, never guessed: what no file declares, what two files
 //! declare and what a missing file may hold are doubts.
 
+use crate::model::ReadFile;
 use crate::model::facts::generated::says_generated;
 use crate::model::facts::links::{Links, engine_library};
 use crate::model::facts::scenes::{Body, Join, Scenes, Target, read_scenes};
 use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Why a component has no caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,8 +303,8 @@ fn reach_of_files(links: &Links<'_>, scenes: &Scenes) -> Vec<Reach> {
 
 impl<'files> Project<'files> {
     /// Reads the files and numbers their units, sorted by file then name.
-    fn new(sources: &'files [Source<'files>]) -> Self {
-        let scenes = read_scenes(sources);
+    fn new(sources: &'files [Source<'files>], reads: &[Arc<ReadFile<'_>>]) -> Self {
+        let scenes = read_scenes(reads);
         let path = |file: usize| sources.get(file).map_or("", |source| source.path).to_owned();
         let mut found: Vec<(usize, String, usize, UnitKind)> = Vec::new();
         for (name, declaring) in &scenes.components {
@@ -698,7 +700,17 @@ impl<'files> Project<'files> {
 /// `pleamar-lib` manifest, from the root of the project.
 #[must_use]
 pub fn construction(sources: &[Source<'_>], libraries: &BTreeSet<String>) -> Construction {
-    let mut project = Project::new(sources);
+    let reads: Vec<_> = sources.iter().map(|source| Arc::new(ReadFile::new(source.path, source.text))).collect();
+    construction_of(sources, &reads, libraries)
+}
+
+/// [`construction`] with the files of `sources` already read.
+pub(in crate::model) fn construction_of(
+    sources: &[Source<'_>],
+    reads: &[Arc<ReadFile<'_>>],
+    libraries: &BTreeSet<String>,
+) -> Construction {
+    let mut project = Project::new(sources, reads);
     let roots: Vec<usize> = (0..project.units.len())
         .filter(|unit| project.units.get(*unit).is_some_and(|unit| unit.kind == UnitKind::Scene))
         .collect();

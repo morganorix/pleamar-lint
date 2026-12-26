@@ -4,7 +4,7 @@
 use crate::core::plm::split_tokens;
 use crate::model::drawings::{Drawn, drawn_by};
 use crate::model::facts::links::Links;
-use crate::model::facts::scenes::statements;
+use crate::model::facts::statements::statements;
 use crate::model::source::Source;
 use crate::model::structure::{Construction, UnitKind};
 use crate::model::values::{Written, written_by};

@@ -359,3 +359,16 @@ fn detector_sees_loops_through_every_form_of_path() {
     ]));
     assert_eq!(loops(&handed_on), BTreeSet::from([vec!["a/mod.rs", "a/one.rs"]]));
 }
+
+/// The facts of a scene are read in one place: the rules that judge names only judge them.
+#[test]
+fn name_rules_do_not_cut_scenes() {
+    let rules = source().join("model/rules");
+    assert!(!rules.join("scene_names.rs").exists());
+    for name in ["captured_name", "unsent_event", "undeclared_write", "unused_name"] {
+        let text = fs::read_to_string(rules.join(format!("{name}.rs"))).unwrap();
+        for cut in ["split_tokens", "core::plm", "statements("] {
+            assert!(!text.contains(cut), "{name} cuts scenes with {cut}");
+        }
+    }
+}

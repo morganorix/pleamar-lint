@@ -24,7 +24,8 @@ use crate::model::facts::links::Links;
 use crate::model::facts::scenes::read_scenes;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::maps::Maps;
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -74,7 +75,13 @@ impl Rule for CapturedName {
     }
 
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
-        let scenes = read_scenes(files);
+        self.check_read_files(files, &Maps::default())
+    }
+}
+
+impl ReadingRule for CapturedName {
+    fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
+        let scenes = read_scenes(&maps.read(files));
         let mut seen = BTreeSet::new();
         let mut findings = Vec::new();
         for world in Links::new(files).worlds(&scenes) {

@@ -33,7 +33,6 @@ mod luau_code;
 mod luau_origins;
 mod luau_project;
 pub mod redrawn;
-mod scene_names;
 
 use crate::core::pattern::{Pattern, is_matched};
 use crate::model::ReadFile;
@@ -52,7 +51,7 @@ use std::sync::Arc;
 pub(crate) const TABLE: &[(&str, Load)] = &[
     (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
     (body_shape_property::NAME, ConfiguredRule::load_reading::<body_shape_property::BodyShapeProperty>),
-    (captured_name::NAME, ConfiguredRule::load::<captured_name::CapturedName>),
+    (captured_name::NAME, ConfiguredRule::load_reading::<captured_name::CapturedName>),
     (comment_language::NAME, ConfiguredRule::load::<comment_language::CommentLanguage>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
@@ -71,9 +70,9 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
     (suspicious_code::NAME, ConfiguredRule::load::<suspicious_code::SuspiciousCode>),
-    (undeclared_write::NAME, ConfiguredRule::load::<undeclared_write::UndeclaredWrite>),
-    (unsent_event::NAME, ConfiguredRule::load::<unsent_event::UnsentEvent>),
-    (unused_name::NAME, ConfiguredRule::load::<unused_name::UnusedName>),
+    (undeclared_write::NAME, ConfiguredRule::load_reading::<undeclared_write::UndeclaredWrite>),
+    (unsent_event::NAME, ConfiguredRule::load_reading::<unsent_event::UnsentEvent>),
+    (unused_name::NAME, ConfiguredRule::load_reading::<unused_name::UnusedName>),
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
 ];
 

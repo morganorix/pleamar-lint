@@ -8,7 +8,7 @@
 use crate::core::plm::{Kind, Token, is_mark, name_of, split_tokens};
 use crate::model::answer::{Answer, Unread};
 use crate::model::drawings::written_of;
-use crate::model::facts::scenes::statements;
+use crate::model::facts::statements::statements;
 use crate::model::files::Files;
 use crate::model::source::Source;
 use crate::model::structure::{Construction, SceneMap, UnitKind};

@@ -10,15 +10,16 @@
 //! Options: `kinds` (`let`, `fact`, `component` and `event` by default).
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, is_mark, name_of};
+use crate::model::ReadFile;
 use crate::model::exception::Exceptions;
+use crate::model::facts::engine::{is_engine_event, is_engine_fact};
+use crate::model::facts::names::{SceneNames, can_make};
+use crate::model::facts::said::{HOLE, KINDS};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::maps::Maps;
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::luau_code::luau_codes;
-use crate::model::rules::scene_names::{
-    HOLE, SceneNames, can_make, is_engine_event, is_engine_fact, scene_tokens, starts_statement,
-};
 use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,9 +27,6 @@ use std::ops::Bound;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "unused-name";
-
-/// The statements whose names are judged.
-const KINDS: &[&str] = &["let", "fact", "component", "event"];
 
 /// How many names a doubt about several of them lists.
 const LISTED: usize = 3;
@@ -43,10 +41,9 @@ struct Declaration {
 }
 
 /// One `.plm` file of the rule.
-struct Scene {
+struct Scene<'read, 'text> {
     number: usize,
-    tokens: Vec<Token>,
-    library: Option<String>,
+    file: &'read ReadFile<'text>,
 }
 
 /// What all the scene files declare.
@@ -63,98 +60,38 @@ struct Declared {
     own: BTreeMap<String, Vec<(usize, usize, usize)>>,
 }
 
-/// The position of the last token of the statement that holds the token at `from`.
-fn statement_end(found: &[Token], from: usize) -> usize {
-    let mut depth = 0_usize;
-    for (position, token) in found.iter().enumerate().skip(from) {
-        match token.kind {
-            Kind::Mark("{" | "(" | "[") => depth += 1,
-            Kind::Mark("}" | ")" | "]") if depth == 0 => return position.saturating_sub(1),
-            Kind::Mark("}" | ")" | "]") => depth -= 1,
-            Kind::Line | Kind::Mark(";") if depth == 0 => return position,
-            _ => {}
-        }
-    }
-    found.len()
-}
-
-/// The position of the `}` that closes the first block opened after `from`.
-fn block_end(found: &[Token], from: usize) -> usize {
-    let mut depth = 0_usize;
-    for (position, token) in found.iter().enumerate().skip(from) {
-        match token.kind {
-            Kind::Mark("{") => depth += 1,
-            Kind::Mark("}") if depth <= 1 => return position,
-            Kind::Mark("}") => depth -= 1,
-            _ => {}
-        }
-    }
-    found.len()
-}
-
 /// What every name made from `template` starts with: a cheap test before `can_make`.
 fn fixed_start(template: &str) -> &str {
     template.split_once(HOLE).map_or(template, |(start, _)| start)
 }
 
-fn previous(found: &[Token], position: usize) -> Option<&Token> {
-    position.checked_sub(1).and_then(|before| found.get(before))
-}
-
 impl Declared {
-    fn read(scenes: &mut [Scene]) -> Self {
+    fn read(scenes: &[Scene<'_, '_>]) -> Self {
         let mut declared = Self::default();
-        for scene in scenes.iter_mut() {
-            for position in 0..scene.tokens.len() {
-                declared.read_at(scene, position);
+        for scene in scenes {
+            let said = scene.file.said();
+            declared.owners.extend(said.owners.iter().cloned());
+            for one in &said.declarations {
+                if one.kind == "let" {
+                    declared.lets.insert(one.name.clone());
+                }
+                declared.names.insert(one.name.clone());
+                declared.own.entry(one.name.clone()).or_default().push((scene.number, one.first, one.last));
+                let declaration =
+                    Declaration { kind: one.kind, name: one.name.clone(), file: scene.number, line: one.line };
+                declared.declarations.push(declaration);
             }
         }
         // The elements and the links of a `let` made in a `repeat` are part of its declaration.
-        for scene in scenes.iter() {
-            for (position, token) in scene.tokens.iter().enumerate() {
-                let Some(name) = name_of(Some(token)).filter(|name| declared.lets.contains(*name)) else { continue };
-                let mark = |ahead: usize, mark: &str| is_mark(scene.tokens.get(position + ahead), mark);
-                let is_fold = ["+", "-", "*"].iter().any(|sign| mark(1, sign)) && mark(2, "=");
-                if starts_statement(previous(&scene.tokens, position)) && (mark(1, "[") || mark(1, "=") || is_fold) {
-                    let span = (scene.number, position, statement_end(&scene.tokens, position));
-                    declared.own.entry(name.to_owned()).or_default().push(span);
+        for scene in scenes {
+            for one in &scene.file.said().rebound {
+                if declared.lets.contains(&one.name) {
+                    declared.own.entry(one.name.clone()).or_default().push((scene.number, one.first, one.last));
                 }
             }
         }
         declared.holed = declared.names.iter().filter(|name| name.contains(HOLE)).cloned().collect();
         declared
-    }
-
-    fn read_at(&mut self, scene: &mut Scene, position: usize) {
-        let found = &scene.tokens;
-        let Some(head) = name_of(found.get(position)) else { return };
-        let next = name_of(found.get(position + 1));
-        if head == "as" {
-            self.owners.extend(next.map(str::to_owned));
-        }
-        if !starts_statement(previous(found, position)) {
-            return;
-        }
-        let Some(name) = next else { return };
-        if head == "library" {
-            self.owners.insert(name.to_owned());
-            scene.library = Some(name.to_owned());
-            return;
-        }
-        let Some(kind) = KINDS.iter().find(|kind| **kind == head) else { return };
-        let first = position + 1;
-        let last = match head {
-            "let" => statement_end(found, first),
-            "component" => block_end(found, first),
-            _ => first,
-        };
-        let Some(line) = found.get(first).map(|token| token.line) else { return };
-        if head == "let" {
-            self.lets.insert(name.to_owned());
-        }
-        self.names.insert(name.to_owned());
-        self.own.entry(name.to_owned()).or_default().push((scene.number, first, last));
-        self.declarations.push(Declaration { kind, name: name.to_owned(), file: scene.number, line });
     }
 
     /// The declared names that the word `written` may cite, wherever it is written.
@@ -203,32 +140,14 @@ impl Declared {
     }
 
     /// The declared names that the scene files cite.
-    fn cited<'scenes>(&'scenes self, scenes: &'scenes [Scene]) -> BTreeSet<String> {
+    fn cited(&self, scenes: &[Scene<'_, '_>]) -> BTreeSet<String> {
         let mut cited = BTreeSet::new();
         // A project writes the same words over and over: each is searched for only once.
         let mut searched: BTreeMap<&str, BTreeSet<&String>> = BTreeMap::new();
-        let mut note = |written, number, position| {
-            let matching = searched.entry(written).or_insert_with(|| self.matching(written));
-            self.cite(matching, number, position, &mut cited);
-        };
         for scene in scenes {
-            for (position, token) in scene.tokens.iter().enumerate() {
-                match &token.kind {
-                    Kind::Name(name) => {
-                        // `size: 4` names a property, not the `let size`.
-                        let is_key = is_mark(scene.tokens.get(position + 1), ":")
-                            && starts_statement(previous(&scene.tokens, position));
-                        if !is_key {
-                            note(name, scene.number, position);
-                        }
-                    }
-                    Kind::Text { holes, .. } => {
-                        for name in holes.iter().filter_map(|hole| name_of(Some(hole))) {
-                            note(name, scene.number, position);
-                        }
-                    }
-                    _ => {}
-                }
+            for (written, position) in &scene.file.said().cited {
+                let matching = searched.entry(written).or_insert_with(|| self.matching(written));
+                self.cite(matching, scene.number, *position, &mut cited);
             }
         }
         cited
@@ -243,7 +162,7 @@ fn distinct<'names>(unused: &[&'names Declaration]) -> Vec<&'names str> {
 
 /// The first of `names`, as a doubt shows them.
 fn listed(names: &[&str]) -> String {
-    let first: Vec<String> = names.iter().take(LISTED).map(|name| format!("`{}`", name.replace(HOLE, "$"))).collect();
+    let first: Vec<String> = names.iter().take(LISTED).map(|name| format!("`{name}`")).collect();
     let more = if names.len() > LISTED { "…" } else { "" };
     format!("{}{more}", first.join(", "))
 }
@@ -315,15 +234,22 @@ impl Rule for UnusedName {
     }
 
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
-        let mut scenes: Vec<Scene> = files
+        self.check_read_files(files, &Maps::default())
+    }
+}
+
+impl ReadingRule for UnusedName {
+    fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
+        let reads = maps.read(files);
+        let scenes: Vec<Scene<'_, '_>> = reads
             .iter()
             .enumerate()
-            .filter(|(_, source)| extension(source.path) == Some("plm"))
-            .map(|(number, source)| Scene { number, tokens: scene_tokens(source.text), library: None })
+            .filter(|(_, file)| extension(file.source().path) == Some("plm"))
+            .map(|(number, file)| Scene { number, file })
             .collect();
-        let declared = Declared::read(&mut scenes);
+        let declared = Declared::read(&scenes);
         let cited = declared.cited(&scenes);
-        let names = SceneNames::read(files);
+        let names = SceneNames::read(&reads);
         let logic: Vec<_> = luau_codes(files).map(|(_, code)| code).collect();
         let words: String = logic.iter().map(crate::model::rules::luau_code::LuauCode::cited_text).collect();
         let built: Vec<(&str, &str)> =
@@ -336,7 +262,7 @@ impl Rule for UnusedName {
         let libraries: BTreeMap<usize, &str> = scenes
             .iter()
             .filter(|scene| !names.is_imported(scene.number))
-            .filter_map(|scene| Some((scene.number, scene.library.as_deref()?)))
+            .filter_map(|scene| Some((scene.number, scene.file.said().last_library.as_deref()?)))
             .collect();
 
         let mut findings = Vec::new();
@@ -350,7 +276,7 @@ impl Rule for UnusedName {
             if !self.kinds.contains(*kind) || cited.contains(name) || is_engine || words.contains(known) {
                 continue;
             }
-            let shown = format!("`{kind} {}`", name.replace(HOLE, "$"));
+            let shown = format!("`{kind} {name}`");
             let may_build = |&&(start, end): &&(&str, &str)| {
                 name.len() >= start.len() + end.len() && name.starts_with(start) && name.ends_with(end)
             };

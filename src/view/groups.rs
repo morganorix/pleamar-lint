@@ -1,15 +1,33 @@
 //! The lines of an arranged group ([`arrangement`](crate::model::arrangement)).
 
 use crate::model::arrangement::{FilePlaces, Group, Piece, Place};
+use crate::model::finding::Finding;
 use crate::view::common::counted;
 
 /// `path:line: rule: message (N findings, M files)` at the first finding, then one indented line of
-/// line numbers per file.
+/// line numbers per file, and the ways out.
 pub(crate) fn group_lines(group: &Group<'_>) -> Vec<String> {
     let first = group.first;
     let mut lines = vec![format!("{}:{}: {}: {}", first.path, first.line, first.rule, group_heading(group))];
     lines.extend(file_lines(group, "", |_| true).0);
+    lines.extend(group_options(group));
     lines
+}
+
+/// The ways out of the findings of `group`, one indented line each: those of all when they are the same,
+/// else where to read them.
+pub(crate) fn group_options(group: &Group<'_>) -> Vec<String> {
+    let mut findings = group.files.iter().flat_map(|file| &file.places).flat_map(|place| &place.findings);
+    if findings.all(|finding| finding.options == group.first.options) {
+        option_lines(group.first)
+    } else {
+        vec!["  options: not the same for each: --each".to_owned()]
+    }
+}
+
+/// The ways out of `finding`, one indented line each.
+pub(crate) fn option_lines(finding: &Finding) -> Vec<String> {
+    finding.options.iter().map(|option| format!("  option: {option}")).collect()
 }
 
 /// `message (N findings, M files)`, `…` for each varying part.

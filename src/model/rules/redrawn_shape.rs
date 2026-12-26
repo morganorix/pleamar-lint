@@ -16,7 +16,7 @@ use crate::model::finding::LineFinding;
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::with_file_index;
-use crate::model::rules::redrawn::{named, one_by_place};
+use crate::model::rules::redrawn::{Layers, named, one_by_place};
 use crate::model::source::Source;
 use std::collections::BTreeMap;
 
@@ -127,9 +127,13 @@ impl ReadingRule for RedrawnShape {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let scenes: Vec<Source<'files>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
+        let layers = Layers::new(maps, &scenes);
         let judged_by_scene = shapes_by_scene(maps, &scenes, |scene| {
             let places = gather(scene).into_iter();
-            places.map(|(at, place)| (judged(at.0.line, &place), at)).collect::<Vec<_>>()
+            let judged = places.map(|(at, place)| {
+                (layers.with_ways_out(judged(at.0.line, &place), &at.0.path, place.originals.keys()), at)
+            });
+            judged.collect::<Vec<_>>()
         });
         with_file_index(files, one_by_place(judged_by_scene.into_iter().flatten()))
     }

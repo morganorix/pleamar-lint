@@ -1,6 +1,7 @@
 //! The third, fourth and fifth steps: what to do, in which file, data only.
 
-use super::project::{Placement, common_folder, first_free, folder_of, relative};
+use super::project::{Placement, common_folder, first_free};
+use crate::core::path::{folder_of, path_from};
 use crate::model::answer::Answer;
 use crate::model::drawings::Spot;
 use crate::model::folders::{default_name, is_folder_named};
@@ -299,7 +300,11 @@ impl Placement<'_> {
         let destination = first_free(&format!("{folder}{name}"), ".plm", |path| self.is_new(path));
         let mut notes = vec![
             format!("lines {} to {} of the file", block.line, block.end),
-            format!("in {}, where the block was, write: include \"{}\"", file.path, relative(&file.path, &destination)),
+            format!(
+                "in {}, where the block was, write: include \"{}\"",
+                file.path,
+                path_from(&file.path, &destination)
+            ),
             "the new file needs no `import`: a part reads what the scene and its other parts import".to_owned(),
         ];
         // The scene and its parts read what any of them imports, the surname too; a library and a

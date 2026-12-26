@@ -2,6 +2,7 @@
 //! as options, and read again with its lines. What the calls do against it is in `model::layers`.
 
 use crate::core::path::extension;
+use crate::model::finding::Finding;
 use crate::model::source::line_of;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -121,6 +122,24 @@ pub struct WrittenOrders {
     pub is_enabled: bool,
     /// Its orders, those that are refused left out.
     pub orders: Vec<WrittenOrder>,
+}
+
+impl WrittenOrders {
+    /// The line that names the stage `path`, given from the root of the project.
+    fn line_of(&self, path: &str) -> Option<usize> {
+        let mut stages = self.orders.iter().flat_map(|one| one.stages.iter().map(|stage| (&one.order, stage)));
+        stages.find(|(order, (name, _))| order.path_of(name) == path).map(|(_, (_, line))| *line)
+    }
+}
+
+/// The question `asked` of a rule about its settings, at the line that names its stage in the
+/// configuration `text`, told as `path`. `written` holds the orders of `text`.
+#[must_use]
+pub fn placed(asked: Finding, written: &[WrittenOrders], path: &str, text: &str) -> Finding {
+    let rule = written.iter().find(|rule| rule.name == asked.rule);
+    let line = rule.and_then(|rule| rule.line_of(&asked.source)).unwrap_or(1);
+    let source = text.lines().nth(line.saturating_sub(1)).unwrap_or_default().trim().to_owned();
+    Finding { path: path.to_owned(), line, source, ..asked }
 }
 
 type Value<'text> = toml::Spanned<DeValue<'text>>;

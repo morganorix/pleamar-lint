@@ -1,6 +1,7 @@
 //! Where each value goes, under which name, and who has to import it.
 
-use super::project::{Placement, common_folder, first_free, folder_of};
+use super::project::{Placement, common_folder, first_free};
+use crate::core::path::folder_of;
 use crate::model::folders::{default_name, is_folder_named};
 use crate::model::structure::{Role, UnitKind, is_aside};
 use crate::model::values::{Name, Sort, Value, name_rank, shown};

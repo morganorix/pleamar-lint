@@ -835,7 +835,8 @@ Faulty (`H` is a `let` of the file, `Chip` declares `size: 40, H` and draws a bo
 ```
 box { from: 5, 5; size: 40, H; corner: 4 }
 ```
-Correct: `Chip()`.
+Correct: `Chip()`. When `Chip` is in a folder above, a first `option:` line says to move it down before calling it; the
+last one is the exception to write.
 Exception: `// pleamar-lint: allow redrawn-shape -- a shadow of the chip` on the line, or just above.
 
 ## redrawn-motion
@@ -862,7 +863,7 @@ prop fade = 0 ~quick
 follow fade = if(isOn, 1, 0)
 on change isOn while not isOn { fade: 0 ~0ms }
 ```
-Correct: one shared component that does it, called by both.
+Correct: one shared component that does it, called by both. The `option:` lines are those of `redrawn-shape`.
 Exception: `// pleamar-lint: allow redrawn-motion -- two on purpose` on the line of the `prop`, or just above.
 
 ## layer-call
@@ -915,8 +916,24 @@ In that folder the written order replaces the deduction: no majority, no circle,
   there. They are told by every check, even of a few files; no exception and no baseline silences them.
 - When `files` also takes the `.luau` files, their `require` count like calls, between the folders of a written order
   only.
+- From **three** exceptions between the same two stages, whichever way their calls go, one question on the line of the
+  stage in the configuration, with each place and its reason: is the written order still the right one? It is asked by
+  `--all` and `--structure`, fails no run, and no exception hides it. The order is never changed by the linter. The option
+  `max_exceptions` (a whole number, 1 or more; default 3) sets from how many.
 - Refused, with exit code 2: fewer than two ranks, an empty rank, a stage named twice or holding a `/`, a planned stage
-  that is not in `stages`, two orders for one folder.
+  that is not in `stages`, two orders for one folder, a `max_exceptions` of 0.
+
+### The ways out of a call up
+
+Under a fault of this rule between two `.plm`, `option:` lines tell what can be done, from what the files show:
+
+- **move** the called component down to the file of its caller, with the `import` to add: only when all that it uses is
+  seen from there, no name is taken, and it writes no path;
+- **call** it where the caller is called, higher up, not in the caller: only when a stage high enough does call it. What
+  the text does not show (the place on screen, what the caller passes) is said as `not checked`;
+- **keep** it: the exception to write above the call, without its reason, which is yours to give. Always the last.
+
+A way that cannot be is not told. They change neither the message, nor the baseline, nor the exit code.
 
 ```toml
 [rules.layer-call]

@@ -14,7 +14,7 @@ use crate::model::exception;
 use crate::model::finding::{Finding, Report};
 use crate::model::level::Levels;
 use crate::model::maps::Maps;
-use crate::model::orders::{misplaced, written_orders};
+use crate::model::orders::{misplaced, placed, written_orders};
 use crate::model::plan::{Occurrences, PlanEntry, entries_of};
 use crate::model::rules::{
     ActiveRule, Context, Kind, active_rules, check_found, check_read_file, check_read_together, layer_call,
@@ -198,6 +198,9 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     };
     let Checking { mut report, mut judged, errors } =
         check(request, &project, &rules, &configuration, decision.scope.as_ref(), &remembered, &mut texts)?;
+    // Asked once, by a run that judges the whole project: a part of it has a part of the exceptions.
+    let is_whole = request.selection == Selection::All && decision.scope.is_none();
+    place_questions(&mut report, is_whole, request, &text);
     if request.plan && errors.is_empty() {
         return planned(request, &project, &rules, report.reported, &mut texts);
     }
@@ -237,6 +240,23 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary, levels }))
 }
 
+/// Gives the questions of `report` about the settings their line of the configuration `text`, or drops
+/// them when the run `is_whole` not.
+fn place_questions(report: &mut Report, is_whole: bool, request: &Request, text: &str) {
+    for findings in [&mut report.doubts, &mut report.reported] {
+        if !findings.iter().any(Finding::is_unplaced) {
+            continue;
+        }
+        findings.retain(|finding| is_whole || !finding.is_unplaced());
+        let written = written_orders(text, layer_call::NAME);
+        let path = shown(&request.root, &request.configuration);
+        for finding in findings.iter_mut().filter(|finding| finding.is_unplaced()) {
+            *finding = placed(finding.clone(), &written, &path, text);
+        }
+        findings.sort();
+    }
+}
+
 /// The folders and stages that a written order of `layer-call` names and that are not as it says,
 /// each a finding at its line of the configuration, with whether its rule is in report mode. Judged
 /// on the list of all the files, whatever the scope; no comment silences them.
@@ -258,7 +278,15 @@ fn misplaced_stages(
         let Some(rule) = rules.iter().find(|rule| rule.name() == one.name) else { continue };
         for (line, message) in one.orders.iter().flat_map(|order| misplaced(order, &files)) {
             let source = text.lines().nth(line.saturating_sub(1)).unwrap_or_default().trim().to_owned();
-            let finding = Finding { path: path.clone(), line, rule: rule.name(), message, source, doubt: false };
+            let finding = Finding {
+                path: path.clone(),
+                line,
+                rule: rule.name(),
+                message,
+                source,
+                doubt: false,
+                options: Vec::new(),
+            };
             found.push((rule.in_report(), finding));
         }
     }

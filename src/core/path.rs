@@ -23,6 +23,25 @@ pub fn parent_folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
+/// The folder of the relative path `path`, with its last `/`; empty at the root.
+#[must_use]
+pub fn folder_of(path: &str) -> &str {
+    path.rfind('/').and_then(|end| path.get(..=end)).unwrap_or_default()
+}
+
+/// What the file `from` writes to join the file `to`, both from the root of the project.
+#[must_use]
+pub fn path_from(from: &str, to: &str) -> String {
+    let mut here: Vec<&str> = folder_of(from).split_terminator('/').collect();
+    let mut there: Vec<&str> = to.split('/').collect();
+    while !here.is_empty() && there.len() > 1 && here.first() == there.first() {
+        here.remove(0);
+        there.remove(0);
+    }
+    let up = "../".repeat(here.len());
+    format!("{up}{}", there.join("/"))
+}
+
 /// Extension of a `/`-separated relative path (`src/a.plm` → `plm`), if any.
 #[must_use]
 pub fn extension(relative_path: &str) -> Option<&str> {
@@ -45,6 +64,15 @@ mod tests {
     fn folder_of_a_relative_path() {
         assert_eq!(parent_folder("src/View/a.plm"), "src/View");
         assert_eq!(parent_folder("a.plm"), "");
+        assert_eq!(folder_of("src/View/a.plm"), "src/View/");
+        assert_eq!(folder_of("a.plm"), "");
+    }
+
+    #[test]
+    fn path_written_from_another_file() {
+        assert_eq!(path_from("src/View/a.plm", "src/View/b.plm"), "b.plm");
+        assert_eq!(path_from("src/View/a.plm", "src/Theme/b.plm"), "../Theme/b.plm");
+        assert_eq!(path_from("a.plm", "src/b.plm"), "src/b.plm");
     }
 
     #[test]

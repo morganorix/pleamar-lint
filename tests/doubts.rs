@@ -42,7 +42,15 @@ fn places(found: &Found) -> Vec<(&str, usize)> {
 }
 
 fn finding(path: &str, line: usize, rule: &'static str, doubt: bool) -> Finding {
-    Finding { path: path.to_owned(), line, rule, message: "why?".to_owned(), source: String::new(), doubt }
+    Finding {
+        path: path.to_owned(),
+        line,
+        rule,
+        message: "why?".to_owned(),
+        source: String::new(),
+        doubt,
+        options: Vec::new(),
+    }
 }
 
 fn levels() -> Levels {

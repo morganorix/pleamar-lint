@@ -35,6 +35,13 @@ pub fn comment_token_of(relative_path: &str, text: &str) -> Option<&'static str>
     comment_token(relative_path).or_else(|| text.starts_with("#!").then_some("#"))
 }
 
+/// The comment that allows the rule `rule` on the next line, in a file commented with `comment`: its
+/// reason is left to write.
+#[must_use]
+pub fn comment_allowing(comment: &str, rule: &str) -> String {
+    format!("{comment} {MARKER} {rule} -- ")
+}
+
 /// Exceptions of one file: which rule each line allows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exceptions {

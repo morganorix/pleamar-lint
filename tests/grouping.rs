@@ -13,7 +13,15 @@ use pleamar_lint::view::report::{check_lines, levelled_lines};
 use repository::Project;
 
 fn finding(path: &str, line: usize, rule: &'static str, message: &str) -> Finding {
-    Finding { path: path.to_owned(), line, rule, message: message.to_owned(), source: String::new(), doubt: false }
+    Finding {
+        path: path.to_owned(),
+        line,
+        rule,
+        message: message.to_owned(),
+        source: String::new(),
+        doubt: false,
+        options: Vec::new(),
+    }
 }
 
 fn doubt(path: &str, line: usize, rule: &'static str, message: &str) -> Finding {

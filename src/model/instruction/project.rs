@@ -1,8 +1,8 @@
 //! What both steps need to know of the project: folders, who sees what and who has to import it.
 
-use crate::core::path::parent_folder;
+use crate::core::path::{folder_of, parent_folder, path_from};
 use crate::model::files::Files;
-use crate::model::structure::{Construction, is_aside};
+use crate::model::structure::Construction;
 use crate::model::values::{Judgement, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,11 +25,6 @@ fn cased_like<'name>(word: &str, names: impl Iterator<Item = &'name str> + Clone
     }
 }
 
-/// The folder of `path`, with its last `/`; empty at the root.
-pub(super) fn folder_of(path: &str) -> &str {
-    path.rfind('/').and_then(|end| path.get(..=end)).unwrap_or_default()
-}
-
 /// `stem` then `suffix`, else `stem_2`, `stem_3`… before `suffix`: the first that `accepts` takes.
 pub(super) fn first_free(stem: &str, suffix: &str, mut accepts: impl FnMut(&str) -> bool) -> String {
     let mut found = format!("{stem}{suffix}");
@@ -39,18 +34,6 @@ pub(super) fn first_free(stem: &str, suffix: &str, mut accepts: impl FnMut(&str)
         found = format!("{stem}_{number}{suffix}");
     }
     found
-}
-
-/// What `from` writes to import `to`.
-pub(super) fn relative(from: &str, to: &str) -> String {
-    let mut here: Vec<&str> = folder_of(from).split_terminator('/').collect();
-    let mut there: Vec<&str> = to.split('/').collect();
-    while !here.is_empty() && there.len() > 1 && here.first() == there.first() {
-        here.remove(0);
-        there.remove(0);
-    }
-    let up = "../".repeat(here.len());
-    format!("{up}{}", there.join("/"))
 }
 
 /// The folder that all of `paths` are in.
@@ -65,13 +48,12 @@ pub(super) fn common_folder<'path>(paths: impl Iterator<Item = &'path str>) -> O
 impl Placement<'_> {
     /// The path of the unit numbered `unit`.
     pub(super) fn path_of(&self, unit: usize) -> Option<&str> {
-        self.map.units.get(unit).map(|unit| unit.path.as_str())
+        self.map.path_of(unit)
     }
 
     /// The scenes that reach `path`, the main ones first.
     pub(super) fn scenes_reading(&self, path: &str) -> Vec<&str> {
-        let scenes = self.map.scenes.iter().filter(|scene| scene.files.iter().any(|file| file == path));
-        scenes.filter_map(|scene| self.path_of(scene.scene)).collect()
+        self.map.scenes_reading(path).filter_map(|scene| self.path_of(scene.scene)).collect()
     }
 
     /// The scenes whose files hold a place of the value, the main ones first.
@@ -132,16 +114,12 @@ impl Placement<'_> {
 
     /// Whether `file` sees the names of `target` in every scene that reads it.
     pub(super) fn sees(&self, file: &str, target: &str) -> bool {
-        let scenes = self.scenes_reading(file);
-        if scenes.is_empty() {
-            return self.files.sees(file, &[]).contains(&target);
-        }
-        scenes.into_iter().all(|scene| self.files.sees(file, self.files_of(scene)).contains(&target))
+        self.files.sees_everywhere(self.map, file, target)
     }
 
     /// A file that a step may change: neither generated nor set aside.
     pub(super) fn is_editable(&self, path: &str) -> bool {
-        !is_aside(path) && self.files.by_path.get(path).is_some_and(|file| !file.is_generated)
+        self.files.is_editable(path)
     }
 
     /// A library that a step may change.
@@ -169,8 +147,7 @@ impl Placement<'_> {
 
     /// Whether some file of `places` that does not see `library` is imported by it.
     pub(super) fn circle<'path>(&self, library: &str, places: impl Iterator<Item = &'path str>) -> bool {
-        let imported = self.files.reached_by(library);
-        places.into_iter().any(|path| path != library && imported.contains(&path) && !self.sees(path, library))
+        self.files.is_circle(self.map, library, places)
     }
 
     /// The files of `needing` that have to import `target`, with the path each one writes.
@@ -178,7 +155,7 @@ impl Placement<'_> {
         needing.remove(target);
         // A file that already sees it has nothing to add.
         needing.retain(|file| !self.sees(file, target));
-        needing.into_iter().map(|file| (file.to_owned(), relative(file, target))).collect()
+        needing.into_iter().map(|file| (file.to_owned(), path_from(file, target))).collect()
     }
 
     /// The files of `touched` that a scene of `open`, which is to check, reaches too.

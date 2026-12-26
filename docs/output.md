@@ -26,6 +26,9 @@ bin/a.sh:1: whitespace: trailing space (4 findings, 2 files)
 The first line is at the first finding of the group. Each other line gives the lines of one file; a part that
 varies is written `…` in the message and after its line numbers. When further parts vary, a last line says so.
 
+Under a finding, each `  option: …` line is a way out that the files allow; the exception to write is the last. For a
+group they are written once when they are the same for all, else `--each` shows them.
+
 `--each` writes one line per finding, repeats included. It only goes with a check in `text`.
 
 ## json
@@ -46,6 +49,7 @@ One object on one line of the standard output.
 Each item of `findings`, `doubts` and `reported` has `path` (from the project root), `line`, `rule`, `level`
 (`critical`, `high`, `medium`, `low`) and `message`. Every finding has its own item: nothing is dropped or merged.
 `group` is a number shared by the findings that `text` gathers in one group; a finding written alone has none.
+`options` is the list of its ways out, absent when there is none.
 
 ```json
 {"format_version":1,"version":"0.1.0","complete":true,"errors":[],"findings":[{"path":"bin/a.sh","line":2,"rule":"whitespace","level":"low","message":"trailing space"}],"doubts":[],"reported":[],"summary":{"files":1,"rules":1,"baselined":0}}
@@ -67,6 +71,8 @@ A finding on its own has its annotation; a group of `text` has one, on its first
 number of findings and files, then the lines of each file. The GitHub runner keeps 4096 characters of a message:
 a longer one is cut and says how many places are not shown. The faults come by level, the most serious first,
 then the doubts.
+
+The ways out of a finding follow its message, as far as they hold.
 
 When the summary says `other varying parts not shown: --each`, run `--each` in `text`: it is refused with
 `--format github`.

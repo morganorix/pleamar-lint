@@ -2,7 +2,8 @@
 //! parameter and where it goes. Data only: the words are written by the view.
 
 use super::measures::{Need, Unseen, needs};
-use super::project::{Placement, common_folder, first_free, folder_of};
+use super::project::{Placement, common_folder, first_free};
+use crate::core::path::folder_of;
 use crate::model::answer::Answer;
 use crate::model::drawings::{Candidate, Drawing, Drawings, Site, Spot, push_new};
 use crate::model::folders::default_name;

@@ -9,9 +9,10 @@ use crate::model::proof::{Deviation, Proof};
 use crate::model::rename::Renaming;
 use crate::model::scope::Summary;
 use crate::view::common::counted;
-use crate::view::groups::group_lines;
+use crate::view::groups::{group_lines, option_lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
+use std::iter;
 use std::path::Path;
 
 /// The unified diff of each `(path, before, after)` of `changes`, three lines of context.
@@ -161,7 +162,10 @@ fn asked_lines(arranged: &Arrangement<'_>) -> Vec<String> {
 /// The lines of `entry`, the first one behind `before`.
 fn entry_lines(entry: &Entry<'_>, before: &str) -> Vec<String> {
     let mut lines = match entry {
-        Entry::One(one) => vec![format!("{}:{}: {}: {}", one.path, one.line, one.rule, one.message)],
+        Entry::One(one) => {
+            let told = format!("{}:{}: {}: {}", one.path, one.line, one.rule, one.message);
+            iter::once(told).chain(option_lines(one)).collect()
+        }
         Entry::Group(group) => group_lines(group),
     };
     if let Some(first) = lines.first_mut() {
@@ -399,6 +403,7 @@ mod tests {
             message: "name: `x_y`".to_owned(),
             source: String::new(),
             doubt: false,
+            options: Vec::new(),
         }
     }
 
@@ -439,6 +444,7 @@ mod tests {
             message: "tab character".to_owned(),
             source: "a\tb".to_owned(),
             doubt: false,
+            options: Vec::new(),
         };
         let report = Report {
             findings: vec![finding],

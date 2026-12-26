@@ -534,3 +534,39 @@ fn two_same_animations_of_one_line_have_a_full_message() {
     assert_eq!(lines(&findings), (vec![("s.plm", 3)], vec![]), "{findings:?}");
     assert!(findings[0].message.contains("twice on this line"), "{findings:?}");
 }
+
+#[test]
+fn a_component_above_is_told_to_move_down_before_it_is_called() {
+    let row = "import \"../high/k.plm\"\nlibrary R {\n    component Row() {\n        box { from: 5, 5; size: 40, \
+               2 * HALF; corner: 4; color: #fff }\n    }\n}\n";
+    let page = "import \"v/high/k.plm\"\nimport \"v/high/top.plm\"\nimport \"v/low/r.plm\"\nimport \"v/low/base.plm\"\nscene S {\n    Chip()\n    \
+                One()\n    Row()\n    Top()\n}\n";
+    let top = "import \"../low/base.plm\"\nlibrary T {\n    component Top() { Base() }\n}\n";
+    let base = "library B {\n    component Base() { }\n}\n";
+    let files = |home: &'static str| {
+        [
+            ("s.plm", page.to_owned()),
+            (home, LIBRARY.to_owned()),
+            ("v/low/r.plm", row.to_owned()),
+            ("v/high/top.plm", top.to_owned()),
+            ("v/low/base.plm", base.to_owned()),
+        ]
+    };
+    let above = files("v/high/k.plm");
+    let above: Vec<(&str, &str)> = above.iter().map(|(path, text)| (*path, text.as_str())).collect();
+    let findings = found(SHAPE, &above);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let options = &findings[0].options;
+    assert_eq!(options.len(), 2, "{findings:?}");
+    assert_eq!(options[0], "before calling `Chip`, move it down: `v/high` is above `v/low`");
+    assert!(options[1].starts_with("keep it, with this comment above it"), "{findings:?}");
+}
+
+#[test]
+fn a_component_that_is_not_above_is_only_called_or_the_shape_kept() {
+    let scene = scene("    box { from: 5, 5; size: 40, 2 * HALF; corner: 4; color: #fff }\n");
+    let findings = found(SHAPE, &[("k.plm", LIBRARY), ("s.plm", &scene)]);
+    assert_eq!(findings[0].options.len(), 1, "{findings:?}");
+    let kept = "`// pleamar-lint: allow redrawn-shape -- `";
+    assert!(findings[0].options[0].ends_with(kept), "{findings:?}");
+}

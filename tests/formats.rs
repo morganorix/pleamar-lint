@@ -148,7 +148,15 @@ fn printed(format: Format, report: &Report) -> Vec<String> {
 /// A light finding of `whitespace` at `line` of `path`.
 fn found(path: &str, line: usize) -> Finding {
     let message = "trailing space".to_owned();
-    Finding { path: path.to_owned(), line, rule: "whitespace", message, source: String::new(), doubt: false }
+    Finding {
+        path: path.to_owned(),
+        line,
+        rule: "whitespace",
+        message,
+        source: String::new(),
+        doubt: false,
+        options: Vec::new(),
+    }
 }
 
 #[test]

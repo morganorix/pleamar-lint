@@ -11,19 +11,31 @@ pub struct LineFinding {
     is_doubt: bool,
     /// What the baseline recognises it by, in place of the text of the line.
     source: Option<String>,
+    options: Vec<String>,
+    is_allowable: bool,
+    /// The two stages of a written order that the line links against it.
+    stages: Option<(String, String)>,
 }
 
 impl LineFinding {
     /// A sure fault on `line` (from 1).
     #[must_use]
     pub fn new(line: usize, message: impl Into<String>) -> Self {
-        Self { line, message: message.into(), is_doubt: false, source: None }
+        Self {
+            line,
+            message: message.into(),
+            is_doubt: false,
+            source: None,
+            options: Vec::new(),
+            is_allowable: false,
+            stages: None,
+        }
     }
 
     /// A question on `line` (from 1) about what the rule cannot know: it never fails a run.
     #[must_use]
     pub fn doubt(line: usize, message: impl Into<String>) -> Self {
-        Self { line, message: message.into(), is_doubt: true, source: None }
+        Self { is_doubt: true, ..Self::new(line, message) }
     }
 
     /// The same finding, recognised by `source` and not by the text of its line, which must not be repeated.
@@ -35,6 +47,41 @@ impl LineFinding {
     /// What the baseline recognises it by, when it is not the text of its line.
     pub(crate) fn take_source(&mut self) -> Option<String> {
         self.source.take()
+    }
+
+    /// The same finding, with the ways out it leaves: each in a few words, none before the others unless
+    /// a fact says so.
+    #[must_use]
+    pub fn with_options(self, options: Vec<String>) -> Self {
+        Self { options, ..self }
+    }
+
+    /// The same finding, whose last way out is to keep the line: the exception to write is told with it.
+    #[must_use]
+    pub(crate) fn or_allowed(self) -> Self {
+        Self { is_allowable: true, ..self }
+    }
+
+    /// Whether the exception to write is one of the ways out.
+    pub(crate) fn is_allowable(&self) -> bool {
+        self.is_allowable
+    }
+
+    /// The same finding, which breaks a written order between two `stages`: its exceptions are counted.
+    #[must_use]
+    pub(crate) fn between(self, stages: Option<(String, String)>) -> Self {
+        Self { stages, ..self }
+    }
+
+    /// The two stages of a written order that the line links against it.
+    pub(crate) fn stages(&self) -> Option<&(String, String)> {
+        self.stages.as_ref()
+    }
+
+    /// The ways out of the finding, empty when the rule tells none.
+    #[must_use]
+    pub fn options(&self) -> &[String] {
+        &self.options
     }
 
     /// Whether this is a question, not a sure fault.
@@ -59,6 +106,22 @@ pub struct Finding {
     pub source: String,
     /// Whether it is a question to verify, not a sure fault.
     pub doubt: bool,
+    /// The ways out, as [`LineFinding::options`]: shown under the message, unknown to the baseline.
+    pub options: Vec<String>,
+}
+
+impl Finding {
+    /// A question of `rule` about what its settings say of `stage`, not about a file: it has no path and
+    /// no line until the text of the configuration, which no rule reads, tells them.
+    pub(crate) fn of_setting(rule: &'static str, stage: String, message: String) -> Self {
+        Self { path: String::new(), line: 0, rule, message, source: stage, doubt: true, options: Vec::new() }
+    }
+
+    /// Whether it is a question about a setting that has not its place yet.
+    #[must_use]
+    pub fn is_unplaced(&self) -> bool {
+        self.path.is_empty()
+    }
 }
 
 /// Result of a run that could check the project.

@@ -93,6 +93,7 @@ mod tests {
             message: message.to_owned(),
             source: String::new(),
             doubt: false,
+            options: Vec::new(),
         }
     }
 

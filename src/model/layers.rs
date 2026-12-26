@@ -137,7 +137,10 @@ type Directions = BTreeMap<(String, String), Direction>;
 
 /// The two stages of a call from `from` to `to`: none when one of the files is directly in their
 /// common folder.
-fn stages<'path>(from: &'path str, to: &'path str) -> Option<(&'path str, &'path str, &'path str)> {
+pub(in crate::model) fn stages<'path>(
+    from: &'path str,
+    to: &'path str,
+) -> Option<(&'path str, &'path str, &'path str)> {
     let (first, second) = (parent_folder(from), parent_folder(to));
     let shared = first.split('/').zip(second.split('/')).take_while(|(one, other)| one == other);
     let length: usize = shared.map(|(one, _)| one.len() + 1).sum();
@@ -387,19 +390,28 @@ pub fn layers(map: &Construction, orders: &[Order]) -> Vec<Folder> {
     folders(calls(map), orders)
 }
 
-/// [`layers`], where `requires`, between Luau files, count too in the folders of `orders`: elsewhere
-/// they would change the order that the calls give.
-pub(in crate::model) fn layers_with<'files>(
+/// What the layers are made of: the calls of `map`, and those of `requires`, between Luau files, that
+/// are in the folders of `orders`: elsewhere they would change the order that the calls give.
+pub(in crate::model) fn links_with<'files>(
     map: &'files Construction,
     requires: impl Iterator<Item = FileLink<'files>>,
     orders: &[Order],
-) -> Vec<Folder> {
+) -> Vec<FileLink<'files>> {
     let is_ordered = |link: &FileLink<'_>| {
         let common = stages(link.from, link.to).map(|(common, ..)| common);
         common.is_some_and(|common| orders.iter().any(|order| order.folder == common))
     };
     let judged = requires.filter(|link| map.is_judged(link.from) && map.is_judged(link.to));
-    folders(calls(map).chain(judged.filter(is_ordered)), orders)
+    calls(map).chain(judged.filter(is_ordered)).collect()
+}
+
+/// Where the stage of the file `path` is against that of `other`, in the layers `folders`: below is
+/// `Less`. None when they have no two stages, or no order.
+pub(in crate::model) fn rank_against(folders: &[Folder], path: &str, other: &str) -> Option<Ordering> {
+    let (common, own, others) = stages(path, other)?;
+    let ranks = &folders.iter().find(|folder| folder.folder == common)?.ranks;
+    let rank = |stage: &str| ranks.iter().position(|rank| rank.iter().any(|one| one == stage));
+    Some(rank(own)?.cmp(&rank(others)?))
 }
 
 /// The stages that `links` join, by common folder, and those of `orders`.

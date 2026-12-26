@@ -163,6 +163,16 @@ impl Construction {
         !is_aside(path) && !self.generated.contains(path)
     }
 
+    /// The file of the unit numbered `unit`.
+    pub(in crate::model) fn path_of(&self, unit: usize) -> Option<&str> {
+        self.units.get(unit).map(|unit| unit.path.as_str())
+    }
+
+    /// The scenes that reach `path`, the main ones first.
+    pub(in crate::model) fn scenes_reading<'map>(&'map self, path: &'map str) -> impl Iterator<Item = &'map SceneMap> {
+        self.scenes.iter().filter(move |scene| scene.files.iter().any(|file| file == path))
+    }
+
     /// The counts of the map.
     #[must_use]
     pub fn totals(&self) -> Totals {

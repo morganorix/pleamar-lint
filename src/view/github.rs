@@ -5,7 +5,7 @@
 use crate::model::arrangement::{Entry, Group, Section, arrange};
 use crate::model::finding::Finding;
 use crate::view::common::counted;
-use crate::view::groups::{file_lines, group_heading};
+use crate::view::groups::{file_lines, group_heading, group_options, option_lines};
 use crate::view::output::{Check, Output, Printed};
 use crate::view::report::summary_lines;
 
@@ -24,8 +24,11 @@ impl GithubOutput {
     /// One `command` annotation for each entry of `sections`.
     fn annotations<'a>(&'a self, command: &'a str, sections: &'a [Section<'_>]) -> impl Iterator<Item = String> + 'a {
         sections.iter().flat_map(|section| &section.entries).map(move |entry| match entry {
-            Entry::One(one) => self.annotation(command, one, &one.message),
-            Entry::Group(group) => self.annotation(command, group.first, &group_message(group, &self.folder)),
+            Entry::One(one) => self.annotation(command, one, &with_options(one.message.clone(), &option_lines(one))),
+            Entry::Group(group) => {
+                let message = with_options(group_message(group, &self.folder), &group_options(group));
+                self.annotation(command, group.first, &message)
+            }
         })
     }
 
@@ -72,6 +75,20 @@ fn group_message(group: &Group<'_>, folder: &str) -> String {
     let note = |places| format!("\n{} not shown", counted(places, "place"));
     let (mut message, shown) = listed(LONGEST_MESSAGE.saturating_sub(length(&note(total))));
     message.push_str(&note(total - shown));
+    message
+}
+
+/// `message`, then the lines of `options` that hold in [`LONGEST_MESSAGE`].
+fn with_options(mut message: String, options: &[String]) -> String {
+    let mut used = length(&message);
+    for option in options {
+        used += 1 + length(option);
+        if used > LONGEST_MESSAGE {
+            break;
+        }
+        message.push('\n');
+        message.push_str(option);
+    }
     message
 }
 

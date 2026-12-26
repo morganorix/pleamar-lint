@@ -398,3 +398,103 @@ fn a_project_without_two_folders_has_no_proposed_order() {
     let text = structure(&found, false);
     assert!(!text.contains("proposed order"), "{text}");
 }
+
+/// `count` pieces of `v/low` that each call `v/high` on line 4, allowed on line 3 with the reason `why <i>`.
+fn allowed_calls(name: &str, count: usize, options: &str) -> Project {
+    let low: Vec<(String, String)> =
+        (1..=count).map(|number| (format!("v/low/u{number}.plm"), format!("U{number}"))).collect();
+    let mut pieces: Vec<Piece<'_>> = low.iter().map(|(path, name)| (path.as_str(), name.as_str(), &[][..])).collect();
+    pieces.push(("v/high/g.plm", "G", &[]));
+    let found = project(name, &excepted(options), &pieces);
+    for number in 1..=count {
+        allow(&found, number, &format!(" -- why {number}"));
+    }
+    found
+}
+
+/// The order `low`, `high` of `v`, with other `options` of the rule.
+fn excepted(options: &str) -> String {
+    ordered("v", HIGH_LOW).replace(RULE, &format!("{RULE}\n[rules.layer-call.options]\n{options}\n"))
+}
+
+/// Writes the piece `number` of `v/low`, whose call up is allowed with `reason`.
+fn allow(project: &Project, number: usize, reason: &str) {
+    let calls = format!("// pleamar-lint: allow layer-call{reason}\n        G()\n");
+    let text = library(&format!("U{number}"), &[]).replace("() {\n    }", &format!("() {{\n        {calls}    }}"));
+    project.write(&format!("v/low/u{number}.plm"), &text);
+}
+
+/// The questions about the written order, in `--all` and in `--structure`.
+fn asked(project: &Project) -> (Vec<String>, Vec<String>) {
+    let of = |output: &str| {
+        let lines = output.lines().filter(|line| line.contains("is the written order still the right one?"));
+        lines.map(str::to_owned).collect()
+    };
+    let (code, output) = check(project);
+    assert_eq!(code, 0, "{output}");
+    (of(&output), of(&structure(project, false)))
+}
+
+#[test]
+fn from_three_exceptions_between_two_stages_the_order_is_asked_about_once() {
+    assert_eq!(asked(&allowed_calls("order-two", 2, "")), (vec![], vec![]));
+    let found = allowed_calls("order-three", 3, "");
+    let question = ".pleamar-lint/config.toml:9: layer-call: exceptions between `v/high` and `v/low` (3): \
+                    v/low/u1.plm:3 (why 1), v/low/u2.plm:3 (why 2), v/low/u3.plm:3 (why 3); is the written order \
+                    still the right one?";
+    let (all, shown) = asked(&found);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(all[0].ends_with(question), "{all:?}");
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].ends_with(&question.replace("layer-call: ", "")), "{shown:?}");
+    assert!(structure(&found, true).contains("is the written order still the right one?"));
+}
+
+#[test]
+fn the_number_of_exceptions_that_asks_is_an_option() {
+    assert_eq!(asked(&allowed_calls("order-nine-of-ten", 9, "max_exceptions = 10")), (vec![], vec![]));
+    let (all, shown) = asked(&allowed_calls("order-ten", 10, "max_exceptions = 10"));
+    assert_eq!((all.len(), shown.len()), (1, 1), "{all:?} {shown:?}");
+    for wrong in ["0", "-1", "\"3\""] {
+        let found = allowed_calls("order-limit", 1, &format!("max_exceptions = {wrong}"));
+        let (code, output) = check(&found);
+        assert_eq!(code, 2, "{output}");
+        assert!(output.contains("max_exceptions"), "{output}");
+    }
+}
+
+#[test]
+fn the_question_is_the_same_from_the_cache_and_follows_the_exceptions() {
+    let found = allowed_calls("order-remembered", 3, "");
+    let cache = found.0.join(".cache");
+    let run = || found.run_with(&[("XDG_CACHE_HOME", &cache)], &["--all", "--each"]);
+    let shown = || found.run_with(&[("XDG_CACHE_HOME", &cache)], &["--structure"]).1;
+    let (first, seen) = (run(), shown());
+    assert!(first.1.contains("(why 3); is the written order"), "{}", first.1);
+    assert!(seen.contains("(why 3); is the written order"), "{seen}");
+    assert_eq!((run(), shown()), (first, seen));
+    allow(&found, 3, " -- another");
+    assert!(run().1.contains("(another); is the written order") && shown().contains("(another); is the written"));
+    // The settings move down: the question follows its line.
+    found.write(CONFIG, &format!("# About this project.\n{}", excepted("")));
+    assert!(run().1.contains("config.toml:10: layer-call: exceptions between"), "{}", run().1);
+}
+
+#[test]
+fn an_exception_without_a_written_order_or_of_a_require_asks_as_it_should() {
+    let found = allowed_calls("order-deduced", 3, "");
+    found.write(CONFIG, RULE);
+    let (_, output) = check(&found);
+    assert!(!output.contains("is the written order still"), "{output}");
+    assert!(!structure(&found, false).contains("is the written order still"));
+
+    // A `require` is asked about like a call, wherever the files are Luau.
+    let order = "\n[[rules.layer-call.options.orders]]\nfolder = \"src\"\nstages = [\"Core\", \"Controller\"]\n";
+    let found = luau_project("order-required", &format!("{LUAU_RULE}{order}"));
+    for name in ["Bad", "Worse", "Worst"] {
+        let call = "local Wifi = require(\"src/Controller/Wifi\")\nreturn Wifi\n";
+        found.write(&format!("src/Core/{name}.luau"), &format!("-- pleamar-lint: allow layer-call -- old\n{call}"));
+    }
+    let (all, shown) = asked(&found);
+    assert_eq!((all.len(), shown.len()), (1, 1), "{all:?} {shown:?}");
+}

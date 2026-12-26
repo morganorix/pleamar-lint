@@ -72,6 +72,19 @@ pub trait Rule: Send + Sync {
     }
 }
 
+/// A finding that an exception allows, between two stages of a written order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Allowed<'run> {
+    /// The two stages.
+    pub stages: (String, String),
+    /// The file of the exception.
+    pub path: &'run str,
+    /// The line of the exception.
+    pub line: usize,
+    /// Its reason.
+    pub reason: String,
+}
+
 /// A rule of the program that judges files as the run read them, to share their trees and maps
 /// with the other rules. A rule implements the method that matches [`Rule::several_files`]; the
 /// other one judges as the rule does alone.
@@ -85,6 +98,13 @@ pub(crate) trait ReadingRule: Rule {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let _ = maps;
         self.check_files(files)
+    }
+
+    /// What the rule asks about its own settings, given what exceptions `allowed`: the stage each
+    /// question is about, then the question. By default nothing.
+    fn asked(&self, allowed: &[Allowed<'_>]) -> Vec<(String, String)> {
+        let _ = allowed;
+        Vec::new()
     }
 }
 

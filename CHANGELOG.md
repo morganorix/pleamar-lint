@@ -79,6 +79,12 @@ All notable changes to this project are written here. The format follows
 - `layer-call`, option `orders`: the order of the folders, written and approved. A call to a higher or the same rank is
   then a fault, whatever the counts, also between folders of `.luau` files; `planned` names the stages to be made
   ([rules](docs/rules.md#a-written-order)). Without this option nothing changes.
+- `layer-call` tells the ways out of a call up, one `option:` line each (`options` in JSON): move what is called down,
+  call it higher, or the exception to write; one that cannot be is not told. `redrawn-shape` and `redrawn-motion` tell
+  their exception, and to move the component down first when it is above
+  ([rules](docs/rules.md#the-ways-out-of-a-call-up)).
+- `layer-call`, option `max_exceptions` (3): from that many exceptions between two stages, `--all` and `--structure` ask
+  once whether the written order is still the right one.
 - `--structure` proposes the order to write, ready to be copied, and tells what the calls do against a written one
   (`proposed` and `written` in JSON) ([structure](docs/structure.md#layers)).
 - Rules of security, in the starting configuration: `injected-command` (a value from outside in the script of an

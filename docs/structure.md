@@ -420,7 +420,8 @@ Without two stages that call each other: `layers: none (no folder calls another)
 An order [written in the configuration](rules.md#a-written-order) is told as `(written)`, followed by what the calls do
 against it, with both counts, instead of the pairs and the circles. In JSON, `written` is then the list of these
 (`from`, `to`, `same_rank`, `links`, `back`, or `unplaced`), and `null` for a deduced order. Only the `.plm` are read
-here: the `require` between folders are judged by `layer-call` alone.
+here: the `require` between folders are judged by `layer-call` alone. When the exceptions between two stages reach
+`max_exceptions`, those of the `require` included, the question about the order is a note of the configuration.
 
 ```
   src/View/: Theme < Component < Widget (written)

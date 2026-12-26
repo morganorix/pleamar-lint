@@ -34,6 +34,8 @@ struct KeptDoubt {
     rule: String,
     message: String,
     source: String,
+    #[serde(default)]
+    options: Vec<String>,
 }
 
 /// The remembered state of one worktree.
@@ -71,8 +73,8 @@ impl Cache {
         let kept: KeptDoubts = toml::from_str(&body).ok()?;
         let read = |one: KeptDoubt| {
             let rule = rules.iter().copied().find(|rule| *rule == one.rule)?;
-            let KeptDoubt { path, line, message, source, .. } = one;
-            Some(Finding { path, line, rule, message, source, doubt: true })
+            let KeptDoubt { path, line, message, source, options, .. } = one;
+            Some(Finding { path, line, rule, message, source, doubt: true, options })
         };
         kept.doubts.into_iter().map(read).collect()
     }
@@ -88,6 +90,7 @@ impl Cache {
             rule: finding.rule.to_owned(),
             message: finding.message.clone(),
             source: finding.source.clone(),
+            options: finding.options.clone(),
         };
         let body = if findings.is_empty() {
             String::new()

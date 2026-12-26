@@ -43,7 +43,7 @@ use crate::model::facts::language;
 use crate::model::facts::secrets::without_keys;
 use crate::model::finding::{Finding, LineFinding};
 use crate::model::maps::Maps;
-use crate::model::rule::{Configurable, ReadingRule, Rule};
+use crate::model::rule::{Allowed, Configurable, ReadingRule, Rule};
 use crate::model::source::{Source, numbered_lines};
 pub use common::ConfiguredPattern;
 use std::collections::BTreeSet;
@@ -219,6 +219,21 @@ pub fn active_rules(configuration: &Configuration) -> Vec<ActiveRule> {
     configuration.rules().filter(|configured| configured.enabled).map(ActiveRule::new).collect()
 }
 
+/// The rules of `kind` that the configuration `text` turns on, built alone: `--structure` does not know
+/// the kinds of the project, and does not judge the other rules. None when their settings are refused.
+#[must_use]
+pub fn rules_of_kind(text: &str, kind: &str) -> Vec<ActiveRule> {
+    let is_of_kind =
+        |name: &str, rule: &toml::Value| rule.get("kind").and_then(toml::Value::as_str).unwrap_or(name) == kind;
+    let Some(toml::Value::Table(mut rules)) = text.parse::<toml::Table>().ok().and_then(|mut all| all.remove("rules"))
+    else {
+        return Vec::new();
+    };
+    rules.retain(|name, rule| is_of_kind(name, rule));
+    let alone = toml::Table::from_iter([("rules".to_owned(), toml::Value::Table(rules))]);
+    Configuration::parse(&alone.to_string()).map_or_else(|_| Vec::new(), |configuration| active_rules(&configuration))
+}
+
 /// What a check needs besides the file: the names an exception may give and the reference
 /// files of the rules, read once.
 #[derive(Debug, Clone, Copy, Default)]
@@ -260,20 +275,30 @@ fn located<'file>(
         message: hidden(message),
         source: hidden(source_of(lines, line)),
         doubt: false,
+        options: Vec::new(),
     }
 }
 
-/// The findings of the rule `name` made of `kept`, doubts marked as such.
+/// The findings of the rule `name` made of `kept`, doubts marked as such, in a file whose comments start
+/// with `comment`.
 fn placed(
     finding: &impl Fn(usize, &'static str, String) -> Finding,
     name: &'static str,
+    comment: Option<&'static str>,
     kept: Vec<LineFinding>,
 ) -> impl Iterator<Item = Finding> {
     kept.into_iter().map(move |mut one| {
         let doubt = one.is_doubt();
         let own_source = one.take_source();
+        let allowing = comment.filter(|_| one.is_allowable()).map(|comment| {
+            let written = exception::comment_allowing(comment, name);
+            format!("keep it, with this comment above it and your reason at the end: `{written}`")
+        });
+        // Hidden like the message.
+        let options = one.options().iter().cloned().chain(allowing);
+        let options = options.map(|option| finding(one.line, name, option).message).collect();
         let found = finding(one.line, name, one.message);
-        Finding { doubt, source: own_source.unwrap_or(found.source), ..found }
+        Finding { doubt, source: own_source.unwrap_or(found.source), options, ..found }
     })
 }
 
@@ -324,7 +349,7 @@ pub fn check_read_file(file: &ReadFile<'_>, rules: &[ActiveRule], context: Conte
             None => active.rule().check_source(file.source(), &references),
         };
         let found = unsilenced(&exceptions, active.name(), found, &mut used);
-        findings.extend(placed(&finding, active.name(), found));
+        findings.extend(placed(&finding, active.name(), exception::comment_token_of(relative_path, text), found));
     }
     findings.extend(
         exceptions
@@ -382,14 +407,21 @@ fn found_together<'files>(
     let reads = maps.read(files);
     let hidden = |quoted| reads.iter().fold(quoted, |shown, file| file.secrets().hide(shown));
     let mut findings = Vec::new();
+    let mut allowed = Vec::new();
     for (index, source) in files.iter().enumerate() {
         let (exceptions, _) = exceptions_of(source.path, source.text, known_rules);
         let lines = trimmed_lines(source.text);
         let finding = located(source.path, &lines, hidden);
         let mut used = BTreeSet::new();
         let own = found.iter().filter(|(found_index, _)| *found_index == index).map(|(_, one)| one.clone());
+        let own: Vec<LineFinding> = own.collect();
+        allowed.extend(own.iter().filter_map(|one| {
+            let line = *exceptions.markers_covering(one.line, active.name()).first()?;
+            let reason = exceptions.reason(line, active.name())?.to_owned();
+            Some(Allowed { stages: one.stages()?.clone(), path: source.path, line, reason })
+        }));
         let kept = unsilenced(&exceptions, active.name(), own, &mut used);
-        findings.extend(placed(&finding, active.name(), kept));
+        findings.extend(placed(&finding, active.name(), exception::comment_token_of(source.path, source.text), kept));
         findings.extend(
             exceptions
                 .unused(&used, |name| name == active.name())
@@ -397,6 +429,13 @@ fn found_together<'files>(
                 .map(|unused| finding(unused.line, exception::RULE, unused.message)),
         );
     }
+    let asked = active.reading.iter().flat_map(|rule| rule.asked(&allowed));
+    // Hidden like any message: it quotes the reasons.
+    let finding = located("", &[], hidden);
+    findings.extend(asked.map(|(stage, question)| {
+        let message = finding(0, active.name(), question).message;
+        Finding::of_setting(active.name(), stage, message)
+    }));
     findings
 }
 

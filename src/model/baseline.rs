@@ -130,6 +130,7 @@ impl Baseline {
                     message: format!("stale entry: rule `{rule}` finds {found} of {count} noted in `{file}`: `{text}`"),
                     source: String::new(),
                     doubt: false,
+                    options: Vec::new(),
                 });
             }
         }
@@ -207,6 +208,7 @@ mod tests {
             message: "m".to_owned(),
             source: source.to_owned(),
             doubt: false,
+            options: Vec::new(),
         }
     }
 

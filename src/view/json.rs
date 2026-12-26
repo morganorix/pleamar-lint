@@ -8,7 +8,7 @@ use crate::model::level::Levels;
 use crate::model::review::Review;
 use crate::model::scope::Summary;
 use crate::model::structure::Construction;
-use crate::view::common::{json_list, json_place};
+use crate::view::common::{json_list, json_place, json_strings};
 use crate::view::output::{Check, Output, Printed};
 use crate::view::structure_json::structure_json;
 
@@ -58,12 +58,17 @@ impl Output for JsonOutput {
     }
 }
 
-/// One object per finding, `group` added to those of a group.
+/// One object per finding, `options` added to those that have some and `group` to those of a group.
 fn array(findings: &[Finding], levels: &Levels, groups: &[Option<usize>]) -> String {
     let objects = findings.iter().zip(groups).map(|(finding, group)| {
         let group = group.map_or_else(String::new, |number| format!(",\"group\":{number}"));
+        let options = if finding.options.is_empty() {
+            String::new()
+        } else {
+            format!(",\"options\":{}", json_strings(&finding.options))
+        };
         format!(
-            "{{{},\"rule\":{},\"level\":{},\"message\":{}{group}}}",
+            "{{{},\"rule\":{},\"level\":{},\"message\":{}{options}{group}}}",
             json_place(&finding.path, finding.line),
             quoted(finding.rule),
             quoted(levels.of(finding.rule).name()),

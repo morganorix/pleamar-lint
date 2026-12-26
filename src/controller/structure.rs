@@ -9,12 +9,16 @@ use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::{Ignored, Written};
 use crate::model::error::Error;
+use crate::model::exception;
+use crate::model::finding::Finding;
 use crate::model::folders::folder_review;
 use crate::model::format::Format;
 use crate::model::instruction::{Advice, Given, advice};
-use crate::model::orders::{Layering, Order, written_orders};
+use crate::model::maps::Maps;
+use crate::model::orders::{Layering, Order, placed, written_orders};
 use crate::model::review::{Facts, Review, leave_out, review};
-use crate::model::rules::layer_call;
+use crate::model::rules::{ActiveRule, check_read_together, layer_call, rules_of_kind};
+use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::cache::Cache;
 use crate::service::configuration::written_in;
@@ -84,6 +88,10 @@ struct Inputs {
     files: Vec<String>,
     /// The text of each scene among `files`.
     texts: BTreeMap<String, String>,
+    /// The rules that hold the written orders of the folders.
+    ordering: Vec<ActiveRule>,
+    /// The text of each Luau file among `files` that one of them reads.
+    luau_texts: BTreeMap<String, String>,
     /// The ignored files too.
     all_files: Vec<String>,
     /// The files of `all_files` that are not in `files`.
@@ -123,6 +131,17 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
             Err(_) => unread.push(path.to_owned()),
         }
     }
+    // Read for the exceptions to a written order only.
+    let ordering = text.as_deref().map(ordering_rules).unwrap_or_default();
+    let is_ordered = |path: &&str| extension(path) == Some("luau") && ordering.iter().any(|rule| rule.reads(path));
+    let ordered: Vec<&str> = files.iter().map(String::as_str).filter(is_ordered).collect();
+    let mut luau_texts = BTreeMap::new();
+    for (&path, text) in ordered.iter().zip(read_each(root, &ordered)) {
+        match text {
+            Ok(text) => _ = luau_texts.insert(path.to_owned(), text),
+            Err(_) => unread.push(path.to_owned()),
+        }
+    }
     let noted_faults = read_text_if_present(&root.join(baseline::FILE))?.filter(|_| written.is_some());
     Ok(Inputs {
         shown: shown(root, configuration),
@@ -130,6 +149,8 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
         written,
         files,
         texts,
+        ordering,
+        luau_texts,
         all_files,
         left_out,
         ignored_texts,
@@ -147,18 +168,21 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
 /// - each listed path, without the ignored ones and with them: what git ignores, a file added, removed
 ///   or renamed, and the manifests that make a folder a library all change these lists;
 /// - the content of each scene read, the ignored ones included;
+/// - the content of each Luau file read for the exceptions to a written order;
 /// - what could not be read;
 /// - the text of the baseline, or that it does not count.
 ///
 /// The dates of the files are not part of it: only what is read is.
 fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
-    // `written` and `left_out` follow from the others.
+    // `written`, `ordering` and `left_out` follow from the others.
     let Inputs {
         shown,
         configuration,
         written: _,
         files,
         texts,
+        ordering: _,
+        luau_texts,
         all_files,
         left_out: _,
         ignored_texts,
@@ -176,7 +200,7 @@ fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
         parts.push(list.len().to_string());
         parts.extend(list.iter().cloned());
     }
-    for read in [texts, ignored_texts] {
+    for read in [texts, ignored_texts, luau_texts] {
         parts.push(read.len().to_string());
         let read: Vec<(&String, &String)> = read.iter().collect();
         let contents = map_all(&read, |(_, text)| fingerprint(text.as_bytes()));
@@ -198,6 +222,34 @@ fn layering_of(configuration: &str) -> Layering {
     Layering { orders, rule }
 }
 
+/// The rules that hold the written orders of `configuration` and that are turned on.
+fn ordering_rules(configuration: &str) -> Vec<ActiveRule> {
+    let written = written_orders(configuration, layer_call::NAME);
+    let mut rules = rules_of_kind(configuration, layer_call::NAME);
+    rules.retain(|rule| written.iter().any(|one| one.name == rule.name() && !one.orders.is_empty()));
+    rules
+}
+
+/// What `rules` ask about the written orders of the `configuration` told as `path`, after the exceptions
+/// that `texts` hold: the questions of a run that checks everything.
+fn questions(rules: &[ActiveRule], texts: &BTreeMap<&str, &str>, path: &str, configuration: &str) -> Vec<Finding> {
+    let written = written_orders(configuration, layer_call::NAME);
+    let asked = rules.iter().flat_map(|rule| {
+        let files = texts.iter().filter(|(path, _)| rule.reads(path));
+        let files: Vec<Source<'_>> = files.map(|(&path, &text)| Source { path, text }).collect();
+        // The calls are looked at only where an exception may allow one.
+        if files.iter().any(|source| source.text.contains(exception::MARKER)) {
+            check_read_together(rule, &files, &[rule.name()], &Maps::default())
+        } else {
+            Vec::new()
+        }
+    });
+    let mut asked: Vec<Finding> =
+        asked.filter(Finding::is_unplaced).map(|finding| placed(finding, &written, path, configuration)).collect();
+    asked.sort();
+    asked
+}
+
 /// The report on what was read.
 fn answer(inputs: Inputs) -> Report {
     let Inputs {
@@ -206,6 +258,8 @@ fn answer(inputs: Inputs) -> Report {
         written,
         files,
         texts,
+        ordering,
+        luau_texts,
         all_files,
         left_out,
         ignored_texts,
@@ -218,9 +272,13 @@ fn answer(inputs: Inputs) -> Report {
     let left_out: BTreeSet<&str> = left_out.iter().map(String::as_str).collect();
     let layering = configuration.as_deref().map(layering_of).unwrap_or_default();
     let orders = layering.orders.clone();
+    let every: BTreeMap<&str, &str> =
+        texts.iter().copied().chain(luau_texts.iter().map(|(path, text)| (path.as_str(), text.as_str()))).collect();
+    let asked = questions(&ordering, &every, &shown, configuration.as_deref().unwrap_or_default());
     let mut review_start = Review { path: shown, ignored: left_out.len(), layering, ..Review::default() };
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);
+    review_start.notes.extend(asked.into_iter().map(|one| format!("{}:{}: {}", one.path, one.line, one.message)));
 
     // The map of what is judged, and that of everything: neither needs the other.
     let mut wanted = vec![(reads.clone(), libraries_of(&files))];

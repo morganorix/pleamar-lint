@@ -60,7 +60,7 @@ const TRIGGERS: &[&str] = &[
 const BUTTONS: &[&str] = &["back", "forward", "middle", "right"];
 
 /// The statements whose block writes states: `name: value` there is not a property of an element.
-const WRITING_BLOCKS: &[&str] = &["every", "gesture", "layer", "on", "posture"];
+pub(in crate::model) const WRITING_BLOCKS: &[&str] = &["every", "gesture", "layer", "on", "posture"];
 
 /// The kinds of values a name can have, which say which reads it can take.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]

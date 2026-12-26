@@ -2,7 +2,7 @@
 //! names, the duplicates and the destinations all ask it.
 
 use crate::model::files::Files;
-use crate::model::structure::SceneMap;
+use crate::model::structure::{Construction, SceneMap, is_aside};
 
 impl Files<'_> {
     /// `path`, then every file that its imports without a surname reach, the nearest first.
@@ -19,6 +19,31 @@ impl Files<'_> {
     /// Whether `path` is the scene or one of its parts: a library and a mounted file are not.
     pub(in crate::model) fn is_part_of_a_scene(&self, path: &str) -> bool {
         !self.mounted.contains(path) && self.by_path.get(path).is_some_and(|file| !file.is_library)
+    }
+
+    /// Whether `path` sees the names of `target` in every scene of `map` that reads it.
+    pub(in crate::model) fn sees_everywhere(&self, map: &Construction, path: &str, target: &str) -> bool {
+        let mut scenes = map.scenes_reading(path).peekable();
+        if scenes.peek().is_none() {
+            return self.sees(path, &[]).contains(&target);
+        }
+        scenes.all(|scene| self.sees(path, &scene.files).contains(&target))
+    }
+
+    /// A file that an advice may change: neither generated nor set aside.
+    pub(in crate::model) fn is_editable(&self, path: &str) -> bool {
+        !is_aside(path) && self.by_path.get(path).is_some_and(|file| !file.is_generated)
+    }
+
+    /// Whether some file of `places` that does not see `library` is imported by it.
+    pub(in crate::model) fn is_circle<'path>(
+        &self,
+        map: &Construction,
+        library: &str,
+        mut places: impl Iterator<Item = &'path str>,
+    ) -> bool {
+        let imported = self.reached_by(library);
+        places.any(|path| path != library && imported.contains(&path) && !self.sees_everywhere(map, path, library))
     }
 
     /// Whether every one of `paths` sees the names of `target` in each of `scenes` that reaches it.

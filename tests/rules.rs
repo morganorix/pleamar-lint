@@ -641,6 +641,16 @@ fn captured_name_parameter_without_a_type_takes_the_reads_of_what_the_calls_give
 }
 
 #[test]
+fn captured_name_follows_values_mixed_in_one_another_by_thousands() {
+    let nested = |inner: &str| format!("{}{inner}{}", "mix(".repeat(5_000), ", #000, 0.5)".repeat(5_000));
+    let scene = |value: &str| {
+        format!("let t = #f00\ncomponent C() {{ box {{ color: t }} }}\ncomponent P(t) {{ C() }}\nP({value})\n")
+    };
+    assert_eq!(captured(&scene(&nested("#fff"))), [2]);
+    assert_eq!(captured(&scene(&nested("3"))), []);
+}
+
+#[test]
 fn captured_name_texts_are_captured_by_texts_only() {
     let component = "component C() { text \"{w}\" { size: 9 } }\n";
     let scene = |parameter: &str| format!("text w = \"a\"\n{component}component P({parameter}) {{ C() }}\n");

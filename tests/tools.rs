@@ -514,16 +514,16 @@ fn install(folder: &Path, mirror: &Path) -> (Option<i32>, String) {
 fn an_archive_with_another_fingerprint_is_refused_and_tools_in_place_are_not_downloaded_again() {
     let folder = std::env::temp_dir().join(format!("pleamar-lint-install-{}", std::process::id()));
     let mirror = folder.join("mirror");
-    let releases = mirror.join("luau-lang/luau/releases/download/0.749");
-    fs::create_dir_all(&releases).unwrap();
-    fs::write(releases.join("luau-ubuntu.zip"), "not the archive").unwrap();
-    let target = folder.join("linux-x86_64");
-    fs::create_dir_all(&target).unwrap();
     let script = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/install.sh")).unwrap();
     let pinned = |variable: &str| {
         let found = script.lines().find_map(|line| line.strip_prefix(variable)?.strip_prefix('='));
         found.unwrap().to_owned()
     };
+    let releases = mirror.join("luau-lang/luau/releases/download").join(pinned("LUAU_VERSION"));
+    fs::create_dir_all(&releases).unwrap();
+    fs::write(releases.join("luau-ubuntu.zip"), "not the archive").unwrap();
+    let target = folder.join("linux-x86_64");
+    fs::create_dir_all(&target).unwrap();
     let place = |name: &str, fingerprint: String| {
         let tool = target.join(name);
         fs::write(&tool, "").unwrap();

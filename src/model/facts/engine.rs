@@ -45,15 +45,18 @@ const ELEMENT_PARTS: &[&str] = &["mention", "mentioning", "grab", "pinned", "fir
 
 /// Whether the engine makes `name` by itself.
 pub(super) fn made_by_engine(name: &str) -> bool {
-    let parts: Vec<&str> = name.split('.').collect();
+    // Only the ends of the name are cut: it may have thousands of parts.
+    let start: Vec<&str> = name.splitn(4, '.').collect();
+    let mut ends = name.rsplit('.');
+    let (last, before, has_more) = (ends.next().unwrap_or_default(), ends.next(), ends.next().is_some());
     ENGINE.contains(&name)
-        || match parts.as_slice() {
+        || matches!(
+            start.as_slice(),
             ["screen", _, "name" | "index" | "width" | "height"]
-            | ["stream", _, "width" | "height" | "fps" | "live" | "ended" | "error"]
-            | [_, .., "screen", "index" | "width" | "height"] => true,
-            [_, .., last] => ELEMENT_PARTS.contains(last),
-            _ => false,
-        }
+                | ["stream", _, "width" | "height" | "fps" | "live" | "ended" | "error"]
+        )
+        || (has_more && before == Some("screen") && matches!(last, "index" | "width" | "height"))
+        || (before.is_some() && ELEMENT_PARTS.contains(&last))
 }
 
 /// The events the engine sends to `on` by itself, without any declaration

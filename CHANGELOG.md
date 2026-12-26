@@ -4,10 +4,22 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-26
+
+This version checks how a project is built, not only how its lines are written:
+
+- `--structure` draws the map of the scenes, components and folders, gives a verdict on the foundation, and proposes one
+  step at a time, with what it would change;
+- the order of the folders, once approved, is written in `config.toml`, and a call against it is a fault;
+- what cannot be read in a file is told with its line, what is wrong and what to write;
+- new rules look for unsafe scripts, written secrets, and shapes or animations written again instead of called.
+
+**To know before updating**: the default output groups alike findings (`--each` gives one line per finding), and `syntax`
+is always on, so a badly written scene is a `critical` fault.
 
 ### Changed
 
+- `vendor/install.sh` installs `luau-compile` 0.751 (0.749 before).
 - Almost every message says what to do, after what is wrong (`trailing space: remove it`). A baseline does not change:
   it notes the text of the line, not the message.
 - What cannot be read in a file is told by `syntax`, once, and no longer by `function-length`, `nesting-depth` and
@@ -40,7 +52,7 @@ All notable changes to this project are written here. The format follows
 - `--structure` tells, after the layers, the folders whose names are not written alike and those whose pieces do not
   match their place; its JSON has a new `folders` field.
 - The `reference:` line of each step of `--structure` names the practices the step is about, with their sources, taken
-  from one catalogue ([docs/practices.md](docs/practices.md)).
+  from one catalogue ([docs/practices.md](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/practices.md)).
 - The default output changes: a finding written twice is written once, and three alike findings or more of one
   rule may make one group (a first line, then the line numbers of each file). `--each` gives back one line per
   finding, repeats included. Doubts are sorted by level, then file and line.
@@ -90,31 +102,31 @@ All notable changes to this project are written here. The format follows
 ### Added
 
 - `syntax`, always on: a scene badly written is a `critical` fault, a `.luau` file badly written is a question, each with
-  its line, its column, what is wrong and what to write ([rules](docs/rules.md#syntax)).
+  its line, its column, what is wrong and what to write ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#syntax)).
 - `layer-call`, option `orders`: the order of the folders, written and approved. A call to a higher or the same rank is
   then a fault, whatever the counts, also between folders of `.luau` files; `planned` names the stages to be made
-  ([rules](docs/rules.md#a-written-order)). Without this option nothing changes.
+  ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#a-written-order)). Without this option nothing changes.
 - `layer-call` tells the ways out of a call up, one `option:` line each (`options` in JSON): move what is called down,
   call it higher, or the exception to write; one that cannot be is not told. `redrawn-shape` and `redrawn-motion` tell
   their exception, and to move the component down first when it is above
-  ([rules](docs/rules.md#the-ways-out-of-a-call-up)).
+  ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#the-ways-out-of-a-call-up)).
 - `layer-call`, option `max_exceptions` (3): from that many exceptions between two stages, `--all` and `--structure` ask
   once whether the written order is still the right one.
 - `--structure` proposes the order to write, ready to be copied, and tells what the calls do against a written one
-  (`proposed` and `written` in JSON) ([structure](docs/structure.md#layers)).
+  (`proposed` and `written` in JSON) ([structure](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/structure.md#layers)).
 - Rules of security, in the starting configuration: `injected-command` (a value from outside in the script of an
   interpreter), `written-secret` (a known key, or a text given to a name that says a secret; never repeated in any
   output), `unsafe-script` (a download run as it comes, any certificate accepted, a file that everyone may write) and
-  `unused-permission` (questions only) ([rules](docs/rules.md#injected-command)).
+  `unused-permission` (questions only) ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#injected-command)).
 - Rule `file-dependency`: a `require` that finds no file, Luau files that require each other in a circle, an `import`
-  that serves no scene; folders that depend on each other are a doubt ([rules](docs/rules.md#file-dependency)).
+  that serves no scene; folders that depend on each other are a doubt ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#file-dependency)).
 - Rules `redrawn-shape` (a shape of the size and corner that a component declares to be, written again; an
   ellipse counts, an image does not, and a fault needs a `let` that both sizes are written with) and
   `redrawn-motion` (one animation written twice or more in a scene, the members of one group counting as one), in
-  the starting configuration with `report = true` ([rules](docs/rules.md#redrawn-shape)).
+  the starting configuration with `report = true` ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#redrawn-shape)).
 - Rule `layer-call`: a call that goes up the folders, against the order that most calls follow (never declared), in
   the starting configuration with `report = true`; `--structure` tells that order, the shared pairs and the circles
-  (`layers` in JSON) ([rules](docs/rules.md#layer-call)).
+  (`layers` in JSON) ([rules](https://github.com/morganorix/pleamar-lint/blob/v0.3.0/docs/rules.md#layer-call)).
 - A stretched ellipse (`scale:` other than 1) is no longer taken for a round one by `redrawn-shape`; `redrawn-motion`
   says it in full when two same animations are on one line.
 - `--structure` judges the last three stages instead of saying that they come later: sequences of calls assembled the
@@ -169,6 +181,10 @@ All notable changes to this project are written here. The format follows
   which name was looked up first.
 - The `%` of a percentage ending a line no longer joins the next line to it.
 - The line after an event of the logic (`event NAME ->`) is read on its own: it was taken as its continuation.
+- Thousands of `mix(`, `if(` or `pick(` written in one another no longer fill the memory, and a name of the logic with
+  thousands of parts no longer stops the program.
+- `undeclared-write` and `unsent-event` judge the names that start like a parameter of a `mount` or like a field of a
+  `service`: only the name after `as`, or that of the service, belongs to the engine.
 
 ## [0.2.0] - 2026-12-24
 

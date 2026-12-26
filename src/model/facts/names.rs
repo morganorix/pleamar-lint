@@ -203,28 +203,44 @@ impl SceneNames {
 
     /// Where `name`, written by the logic, is declared. Without a scene file, nothing can be said.
     pub(in crate::model) fn find(&self, name: &str) -> Declaration {
-        if !self.has_scene
-            || self.declared.contains(name)
-            || made_by_engine(name)
-            || self.templates.iter().any(|template| can_make(template, name))
-        {
-            return Declaration::Known;
-        }
-        if let Some((prefix, rest)) = name.split_once('.') {
-            if self.engine_owned.contains(prefix)
-                || (self.models.contains(prefix)
-                    && (matches!(rest, "count" | "total") || rest.starts_with(|letter: char| letter.is_ascii_digit())))
-            {
+        self.find_through_scenes(name, |name| {
+            !self.has_scene
+                || self.declared.contains(name)
+                || made_by_engine(name)
+                || self.templates.iter().any(|template| can_make(template, name))
+                || name.split_once('.').is_some_and(|(prefix, rest)| {
+                    self.engine_owned.contains(prefix)
+                        || (self.models.contains(prefix)
+                            && (matches!(rest, "count" | "total")
+                                || rest.starts_with(|letter: char| letter.is_ascii_digit())))
+                })
+        })
+    }
+
+    /// Where `name` is declared, when `is_known` tells the names declared in the files of the rule: after the
+    /// surname of a whole scene, the rest of the name is looked for in the same way.
+    fn find_through_scenes(&self, name: &str, is_known: impl Fn(&str) -> bool) -> Declaration {
+        let mut asked = vec![name];
+        let mut current = name;
+        loop {
+            if is_known(current) {
                 return Declaration::Known;
             }
-            if self.scenes.contains(prefix) {
-                let inside = self.find(rest);
-                if inside != Declaration::Unknown {
-                    return inside;
+            match current.split_once('.') {
+                Some((prefix, rest)) if self.scenes.contains(prefix) => {
+                    asked.push(rest);
+                    current = rest;
                 }
+                _ => break,
             }
         }
-        self.among_unread(name)
+        while let Some(innermost) = asked.pop() {
+            let found = self.among_unread(innermost);
+            if found != Declaration::Unknown {
+                return found;
+            }
+        }
+        Declaration::Unknown
     }
 
     /// The files not given to the rule that may declare `name`.
@@ -243,27 +259,15 @@ impl SceneNames {
 
     /// Where the event `name`, listened to by the logic, comes from.
     pub(in crate::model) fn find_event(&self, name: &str) -> Declaration {
-        if !self.has_scene
-            || ENGINE_EVENTS.contains(&name)
-            || ENGINE_EVENT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
-            || self.events.contains(name)
-            || self.owned_events.contains(name)
-            || self.events.iter().any(|template| template.contains(HOLE) && can_make(template, name))
-        {
-            return Declaration::Known;
-        }
-        if let Some((prefix, rest)) = name.split_once('.') {
-            if self.engine_owned.contains(prefix) {
-                return Declaration::Known;
-            }
-            if self.scenes.contains(prefix) {
-                let inside = self.find_event(rest);
-                if inside != Declaration::Unknown {
-                    return inside;
-                }
-            }
-        }
-        self.among_unread(name)
+        self.find_through_scenes(name, |name| {
+            !self.has_scene
+                || ENGINE_EVENTS.contains(&name)
+                || ENGINE_EVENT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+                || self.events.contains(name)
+                || self.owned_events.contains(name)
+                || self.events.iter().any(|template| template.contains(HOLE) && can_make(template, name))
+                || name.split_once('.').is_some_and(|(prefix, _)| self.engine_owned.contains(prefix))
+        })
     }
 
     /// The names of the declared events.

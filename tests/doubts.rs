@@ -823,6 +823,30 @@ fn the_names_of_the_engine_are_never_asked_about_unlike_unread_surnames() {
 }
 
 #[test]
+fn only_the_name_given_to_a_mount_or_a_service_belongs_to_the_engine() {
+    let scene = "service clock.seconds { second: number }\nservice audio as snd { volume: number }\nfact on1 = 1\n\
+                 mount \"a.plm\" P(volume: speaker) while on1 as x\nmount on1 of {\n 1: \"a.plm\" P() as y\n}\n";
+    let library = "library a {\n component P(volume: 1) { size: 1, 1 }\n}\n";
+    let logic = "fact[\"clock.second\"] = 1\nfact[\"snd.volume\"] = 1\nfact[\"x.a\"] = 1\nfact[\"y.a\"] = 1\n\
+                 fact[\"volume.typo\"] = 1\nfact[\"speaker.typo\"] = 1\n";
+    let files = [("s.plm", scene), ("a.plm", library), ("l.luau", logic)];
+    let (doubts, faults) = judged("undeclared-write", "", &files);
+    assert_eq!((doubts.len(), places(&faults)), (0, vec![("l.luau", 5), ("l.luau", 6)]), "{doubts:?} {faults:?}");
+}
+
+#[test]
+fn a_name_of_very_many_parts_is_looked_for_to_its_end() {
+    let scene = "import scene \"x.plm\" as a\nfact b = 1\n";
+    let parts = "a.".repeat(20_000);
+    for (last, expected) in [("own", Vec::new()), ("typo", vec![("l.luau", 1)])] {
+        let logic = format!("fact[\"{parts}{last}\"] = 1\n");
+        let files = [("s.plm", scene), ("x.plm", "scene X { fact own = 1 }\n"), ("l.luau", logic.as_str())];
+        let (doubts, faults) = judged("undeclared-write", "", &files);
+        assert_eq!((doubts.len(), places(&faults)), (0, expected), "{last}");
+    }
+}
+
+#[test]
 fn an_unread_surname_is_not_a_name_of_the_engine() {
     let files = [("a.plm", "import \"gone.plm\" as now\n"), ("a.luau", "on(\"now.tick\", f)\n")];
     let (doubts, faults) = judged("unsent-event", "", &files);

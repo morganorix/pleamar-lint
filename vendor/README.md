@@ -8,7 +8,7 @@ On aarch64, Luau publishes no `luau-compile` program: the script says so and ins
 To have it (for `--same-logic`), build it, then copy it into `vendor/linux-aarch64/` or `PATH`:
 
 ```sh
-git clone --depth 1 --branch 0.749 https://github.com/luau-lang/luau && cd luau
+git clone --depth 1 --branch 0.751 https://github.com/luau-lang/luau && cd luau
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target Luau.Compile.CLI
 ```
@@ -16,7 +16,7 @@ cmake --build build --target Luau.Compile.CLI
 | Tool | Version | Licence | Source |
 |---|---|---|---|
 | luau-lsp | 1.71.0 | MIT | https://github.com/JohnnyMorganz/luau-lsp/tree/1.71.0 |
-| luau-compile | 0.749 | MIT | https://github.com/luau-lang/luau/tree/0.749 |
+| luau-compile | 0.751 | MIT | https://github.com/luau-lang/luau/tree/0.751 |
 | ShellCheck | 0.12.0 | GPLv3 | https://github.com/koalaman/shellcheck/tree/v0.12.0 |
 
 ShellCheck is a separate program, run as its own process; `pleamar-lint` is not linked with it.

@@ -196,7 +196,7 @@ fn aarch64_gets_every_tool_published_for_it_and_is_told_of_the_other() {
         assert!(folder.join("linux-aarch64").join(tool).is_file(), "{tool}: {shown}");
     }
     assert!(!folder.join("linux-aarch64/luau-compile").exists() && !folder.join("linux-x86_64").exists());
-    assert!(shown.contains("luau-compile 0.749: not installed") && shown.contains("Luau.Compile.CLI"), "{shown}");
+    assert!(shown.contains("luau-compile 0.751: not installed") && shown.contains("Luau.Compile.CLI"), "{shown}");
     fs::remove_dir_all(&folder).unwrap();
 }
 

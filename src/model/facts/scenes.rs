@@ -336,41 +336,44 @@ impl Reader<'_, '_, '_> {
         self.scenes.components.get_mut(self.component.as_ref()?)?.get_mut(&self.file)
     }
 
-    /// What `value` holds.
-    fn holds(&self, range: Range<usize>) -> Holds {
-        let value = words_of(self.tree, range.clone());
-        // What the call around `value` is given, its empty places included.
-        let given = || self.tree.items(self.tree.inside_brackets(range.start + 1..range.end));
-        let Some(first) = value.first() else { return Holds::Known(Kinds::ANY) };
-        match &first.kind {
-            Kind::Colour(_) => Holds::Known(Kinds::COLOUR),
-            Kind::Text { .. } if value.len() == 1 => Holds::Known(Kinds::TEXT),
-            Kind::Name(name) if is_mark(value.get(1), "(") => match name.as_str() {
-                "rgb" => Holds::Known(Kinds::COLOUR),
-                // What is mixed says what comes out: numbers or colours.
-                "mix" => {
-                    let mixed = given().into_iter().next();
-                    mixed.map_or(Holds::Known(Kinds::ANY), |one| self.holds(one))
-                }
-                "upper" | "lower" => Holds::Known(Kinds::TEXT),
-                "if" | "pick" => {
-                    let chosen = given().pop();
-                    chosen.map_or(Holds::Known(Kinds::ANY), |one| self.holds(one))
-                }
-                _ => Holds::Known(Kinds::VALUE),
-            },
-            Kind::Name(name) if value.len() == 1 => {
-                if name == "true" || name == "false" {
-                    Holds::Known(Kinds::VALUE)
-                } else if let Some(binder) = self.visible.iter().rfind(|binder| binder.name == *name) {
-                    binder.holds.clone()
-                } else if name.contains('.') {
-                    Holds::Known(Kinds::ANY)
-                } else {
-                    Holds::Global(name.clone())
-                }
-            }
-            _ => Holds::Known(Kinds::VALUE),
+    /// What the value written in `range` holds.
+    fn holds(&self, mut range: Range<usize>) -> Holds {
+        // Calls written in one another are followed without calling itself: a file may nest them by thousands.
+        loop {
+            // The first words are enough: a name, its `(`, and whether something follows a word alone.
+            let head = words_of(self.tree, range.start..range.end.min(range.start + 3));
+            let Some(first) = head.first() else { return Holds::Known(Kinds::ANY) };
+            // What the call around the value is given, its empty places included.
+            let given = || self.tree.items(self.tree.inside_brackets(range.start + 1..range.end));
+            let chosen = match &first.kind {
+                Kind::Colour(_) => return Holds::Known(Kinds::COLOUR),
+                Kind::Text { .. } if head.len() == 1 => return Holds::Known(Kinds::TEXT),
+                Kind::Name(name) if is_mark(head.get(1), "(") => match name.as_str() {
+                    "rgb" => return Holds::Known(Kinds::COLOUR),
+                    // What is mixed says what comes out: numbers or colours.
+                    "mix" => given().into_iter().next(),
+                    "upper" | "lower" => return Holds::Known(Kinds::TEXT),
+                    "if" | "pick" => given().pop(),
+                    _ => return Holds::Known(Kinds::VALUE),
+                },
+                Kind::Name(name) if head.len() == 1 => return self.name_holds(name),
+                _ => return Holds::Known(Kinds::VALUE),
+            };
+            let Some(chosen) = chosen else { return Holds::Known(Kinds::ANY) };
+            range = chosen;
+        }
+    }
+
+    /// What the value `name`, written alone, holds.
+    fn name_holds(&self, name: &str) -> Holds {
+        if name == "true" || name == "false" {
+            Holds::Known(Kinds::VALUE)
+        } else if let Some(binder) = self.visible.iter().rfind(|binder| binder.name == name) {
+            binder.holds.clone()
+        } else if name.contains('.') {
+            Holds::Known(Kinds::ANY)
+        } else {
+            Holds::Global(name.to_owned())
         }
     }
 

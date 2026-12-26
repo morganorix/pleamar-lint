@@ -318,9 +318,15 @@ impl Said {
                     "service" => self.services.extend(next.map(str::to_owned)),
                     _ => {}
                 }
-                let rest = found.iter().skip(position + 1).take_while(|next| next.kind != Kind::Line);
-                self.engine_owned
-                    .extend(rest.filter_map(|next| name_of(Some(next))).map(|name| plain(name).to_owned()));
+                let statement = found.get(position + 1..statement_end(found, position)).unwrap_or_default();
+                let surnames = statement.windows(2).filter(|pair| name_of(pair.first()) == Some("as"));
+                let mut owners: Vec<&str> = surnames.filter_map(|pair| name_of(pair.get(1))).collect();
+                // The parameters of a `mount` without a surname are names of the scene, not of the engine.
+                if owners.is_empty() && head != "mount" {
+                    owners.extend(next);
+                }
+                let first_part = |name: &str| name.split('.').next().unwrap_or_default().to_owned();
+                self.engine_owned.extend(owners.into_iter().map(first_part));
             }
             _ => {}
         }

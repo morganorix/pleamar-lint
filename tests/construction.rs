@@ -13,10 +13,6 @@ use paths::{is_ident, rust_files, source, starts_of, use_tree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-/// The only loop accepted: each of the two files reads Luau with what the other one defines.
-/// It goes when the reading of Luau leaves the rules.
-const EXCEPTION: [&str; 2] = ["model/rules/luau_blocks.rs", "model/rules/luau_code.rs"];
-
 /// A module path: the names from the root of the crate.
 type Module = Vec<String>;
 
@@ -266,7 +262,6 @@ fn no_file_depends_on_itself() {
     let found = loops(&uses);
     let faults: Vec<String> = found
         .iter()
-        .filter(|group| group[..] != EXCEPTION)
         .map(|group| {
             let inside = |name: &&str| {
                 let within: Vec<&str> =
@@ -277,7 +272,6 @@ fn no_file_depends_on_itself() {
         })
         .collect();
     assert!(faults.is_empty(), "files depend on themselves:\n{}", faults.join("\n"));
-    assert!(found.iter().any(|group| group[..] == EXCEPTION), "the loop {EXCEPTION:?} is gone: remove the exception");
 }
 
 /// The judged files are read in one place, on several cores and once. The two others named here read
@@ -369,6 +363,20 @@ fn name_rules_do_not_cut_scenes() {
         let text = fs::read_to_string(rules.join(format!("{name}.rs"))).unwrap();
         for cut in ["split_tokens", "core::plm", "statements("] {
             assert!(!text.contains(cut), "{name} cuts scenes with {cut}");
+        }
+    }
+}
+
+/// The logic of a project is read in one place: the rules that judge it take its blocks and the
+/// bounds of its pieces from the facts, and do not cut Luau themselves.
+#[test]
+fn logic_rules_do_not_cut_luau() {
+    let rules = source().join("model/rules");
+    assert!(!rules.join("luau_blocks.rs").exists());
+    for name in ["suspicious_code", "unsent_event", "undeclared_write", "unused_name"] {
+        let text = fs::read_to_string(rules.join(format!("{name}.rs"))).unwrap();
+        for cut in ["core::luau::{", "core::luau::pieces", "code_only", "constant_declarations"] {
+            assert!(!text.contains(cut), "{name} cuts Luau with {cut}");
         }
     }
 }

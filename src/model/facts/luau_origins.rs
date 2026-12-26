@@ -3,9 +3,9 @@
 //!
 //! What cannot be read whole gives nothing: one value unknown among several leaves the write a doubt.
 
-use crate::model::rules::luau_blocks::Origin;
-use crate::model::rules::luau_code::{LuauCode, content, is_name};
-use crate::model::rules::luau_project::{Call, Entry, Given, Key, Place, Project, Table};
+use crate::model::facts::luau_blocks::Origin;
+use crate::model::facts::luau_code::{LuauCode, content, is_name};
+use crate::model::facts::luau_project::{Call, Entry, Given, Key, Place, Project, Table};
 use std::collections::BTreeSet;
 
 /// How many steps lead at most from a write to the text of its name.
@@ -16,7 +16,7 @@ const MOST: usize = 256;
 
 /// The names that a write may give, and where the logic holds them.
 #[derive(Debug, Clone)]
-pub(super) struct Origins {
+pub(in crate::model) struct Origins {
     /// The number of the file among the logic, the line and the name.
     pub names: Vec<(usize, usize, String)>,
     /// Whether the write gives these names for certain: neither joined, nor found by the name of a
@@ -125,7 +125,7 @@ impl Trail<'_, '_> {
 
 impl<'text> Project<'_, 'text> {
     /// The names that the expression at `place` may give, or nothing when one of them is unknown.
-    pub(super) fn names(&self, place: Place) -> Option<Origins> {
+    pub(in crate::model) fn names(&self, place: Place) -> Option<Origins> {
         let found = self.follow(place, Trail { choices: &[], steps: STEPS })?;
         let names = found.all.into_iter().map(|held| {
             // A number is not the name of anything: the write is then about something else.
@@ -567,7 +567,7 @@ impl<'text> Project<'_, 'text> {
 
     /// Whether the expression at `place` is the first parameter of one of `functions`, whose calls
     /// are judged by themselves.
-    pub(super) fn is_given_to(&self, place: Place, functions: &BTreeSet<String>) -> bool {
+    pub(in crate::model) fn is_given_to(&self, place: Place, functions: &BTreeSet<String>) -> bool {
         let (Some(code), Some(blocks)) = (self.code(place.file), self.blocks(place.file)) else {
             return false;
         };
@@ -609,15 +609,13 @@ fn source_of(origin: Origin) -> Option<Source> {
 
 /// The two sides of the first of `marks` that no bracket holds in the expression at `place`.
 fn split_at(code: &LuauCode<'_>, place: Place, marks: &[&str]) -> Option<(Place, Place)> {
-    let mut depth = 0_usize;
-    let at = (place.from..place.to).find(|&index| {
-        match code.text(index) {
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => depth = depth.saturating_sub(1),
-            text => return depth == 0 && marks.contains(&text),
-        }
-        false
-    })?;
+    let mut at = place.from;
+    while at < place.to && !marks.contains(&code.text(at)) {
+        at = code.skip(at);
+    }
+    if at >= place.to {
+        return None;
+    }
     Some((Place { to: at, ..place }, Place { from: at + 1, ..place }))
 }
 

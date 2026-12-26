@@ -28,10 +28,6 @@ pub mod whitespace;
 
 pub(in crate::model) mod common;
 mod identifier;
-mod luau_blocks;
-mod luau_code;
-mod luau_origins;
-mod luau_project;
 pub mod redrawn;
 
 use crate::core::pattern::{Pattern, is_matched};
@@ -69,7 +65,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
-    (suspicious_code::NAME, ConfiguredRule::load::<suspicious_code::SuspiciousCode>),
+    (suspicious_code::NAME, ConfiguredRule::load_reading::<suspicious_code::SuspiciousCode>),
     (undeclared_write::NAME, ConfiguredRule::load_reading::<undeclared_write::UndeclaredWrite>),
     (unsent_event::NAME, ConfiguredRule::load_reading::<unsent_event::UnsentEvent>),
     (unused_name::NAME, ConfiguredRule::load_reading::<unused_name::UnusedName>),

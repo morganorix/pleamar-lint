@@ -1,12 +1,13 @@
 //! The words of a Luau file, for the rules that look for the names it gives to the scene: which
 //! calls name what, which names are bound, and which are constants.
 
+use crate::core::luau::tree::Tree;
 use crate::core::luau::{Piece, constant_declarations, runs};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
-use crate::model::rules::luau_blocks::Blocks;
+use crate::model::maps::Maps;
 use crate::model::source::Source;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The marks of several characters, the longest first.
 const MARKS: &[&str] =
@@ -23,18 +24,18 @@ const CITED: usize = 60;
 
 /// One word of code: its line, its place in the file and its text (a string is one word, its quotes included).
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Word<'text> {
+pub(in crate::model) struct Word<'text> {
     pub line: usize,
     start: usize,
     pub text: &'text str,
 }
 
-pub(super) fn is_name(text: &str) -> bool {
+pub(in crate::model) fn is_name(text: &str) -> bool {
     text.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
 }
 
 /// What is between the quotes, or the long brackets, of the string `text`.
-pub(super) fn content(text: &str) -> Option<&str> {
+pub(in crate::model) fn content(text: &str) -> Option<&str> {
     if let Some(rest) = text.strip_prefix(['"', '\'']) {
         return rest.strip_suffix(['"', '\'']);
     }
@@ -119,7 +120,7 @@ fn words(text: &str) -> Vec<Word<'_>> {
 
 /// The name that a write gives to the scene.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Written<'text> {
+pub(in crate::model) enum Written<'text> {
     /// A text, or a constant of the file.
     Name(&'text str),
     /// Texts and constants of the file joined by `..`: the whole name is known.
@@ -131,9 +132,15 @@ pub(super) enum Written<'text> {
 
 /// A file of Luau.
 #[derive(Debug)]
-pub(super) struct LuauCode<'text> {
+pub(in crate::model) struct LuauCode<'text> {
     source: &'text str,
     words: Vec<Word<'text>>,
+    /// The word of the other bracket, for each of the two words of a pair.
+    pairs: HashMap<usize, usize>,
+    /// The word after the expression that starts at each word.
+    value_ends: HashMap<usize, usize>,
+    /// The words between which a declaration names what it declares.
+    heads: Vec<(usize, usize)>,
     /// Where each function starts and ends.
     bodies: Vec<(usize, usize)>,
     /// How many times each name is bound or written.
@@ -144,55 +151,98 @@ pub(super) struct LuauCode<'text> {
     fields: BTreeMap<(&'text str, &'text str), &'text str>,
 }
 
-/// The code of each Luau file of `files`, with its index.
-pub(super) fn luau_codes<'text>(files: &[Source<'text>]) -> impl Iterator<Item = (usize, LuauCode<'text>)> {
-    let logic = files.iter().enumerate().filter(|(_, source)| extension(source.path) == Some("luau"));
-    let texts: Vec<(usize, &str)> = logic.map(|(index, source)| (index, source.text)).collect();
-    map_all(&texts, |&(index, text)| (index, LuauCode::new(text))).into_iter()
+/// The code of each Luau file of `files`, with its index, from the trees of the run.
+pub(in crate::model) fn luau_codes<'text>(
+    files: &[Source<'text>],
+    maps: &Maps<'text>,
+) -> impl Iterator<Item = (usize, LuauCode<'text>)> {
+    let reads = maps.read(files);
+    let logic = reads.iter().enumerate().filter(|(_, file)| extension(file.source().path) == Some("luau"));
+    let logic: Vec<_> = logic.collect();
+    map_all(&logic, |&(index, file)| (index, LuauCode::new(file.source().text, file.script()))).into_iter()
 }
 
 impl<'text> LuauCode<'text> {
-    pub(super) fn new(text: &'text str) -> Self {
+    /// The code of `text`, whose tree is `tree`.
+    pub(in crate::model) fn new(text: &'text str, tree: &Tree) -> Self {
         let mut code = Self {
             source: text,
             words: words(text),
+            pairs: HashMap::new(),
+            value_ends: HashMap::new(),
+            heads: Vec::new(),
             bodies: Vec::new(),
             bindings: BTreeMap::new(),
             constants: BTreeMap::new(),
             fields: BTreeMap::new(),
         };
-        code.bodies = Blocks::read(&code).functions.iter().map(|function| (function.word, function.end)).collect();
+        let outline = tree.outline();
+        let word = |at: usize| code.word_at(at);
+        let pairs = outline.pairs.iter().filter_map(|&(open, close)| Some((word(open)?, word(close)?)));
+        let pairs = pairs.flat_map(|(open, close)| [(open, close), (close, open)]).collect();
+        let ends = outline.expression_ends.iter().filter_map(|(&first, &last)| Some((word(first)?, word(last)? + 1)));
+        let value_ends = ends.collect();
+        let heads = outline.heads.iter().map(|&(from, to)| (code.words_before(from), code.words_before(to))).collect();
+        (code.pairs, code.value_ends, code.heads) = (pairs, value_ends, heads);
+        let bodies = outline.functions.iter().filter_map(|&(from, to)| Some((code.word_at(from)?, code.word_at(to)?)));
+        code.bodies = bodies.collect();
         code.bind();
         code.bind_fields();
         code
     }
 
-    pub(super) fn text(&self, index: usize) -> &'text str {
+    /// How many words start before the byte `at`.
+    pub(in crate::model) fn words_before(&self, at: usize) -> usize {
+        self.words.partition_point(|word| word.start < at)
+    }
+
+    /// The word that starts at the byte `at`.
+    pub(in crate::model) fn word_at(&self, at: usize) -> Option<usize> {
+        let index = self.words_before(at);
+        self.words.get(index).filter(|word| word.start == at).map(|_| index)
+    }
+
+    /// The word after the bracket that closes the one at `index`, or after the word itself.
+    pub(in crate::model) fn skip(&self, index: usize) -> usize {
+        self.pairs.get(&index).filter(|&&close| close > index).map_or(index, |&close| close) + 1
+    }
+
+    /// The position after the value that starts at `from`; the end of the file when none is read there.
+    pub(in crate::model) fn value_end(&self, from: usize) -> usize {
+        self.value_ends.get(&from).copied().unwrap_or(self.words.len())
+    }
+
+    /// Whether the word at `index` is one of the names or types that a `local` or a `for` declares.
+    pub(in crate::model) fn is_declared(&self, index: usize) -> bool {
+        self.heads.iter().any(|&(from, to)| from < index && index < to)
+    }
+
+    pub(in crate::model) fn text(&self, index: usize) -> &'text str {
         self.words.get(index).map_or("", |word| word.text)
     }
 
-    pub(super) fn line(&self, index: usize) -> usize {
+    pub(in crate::model) fn line(&self, index: usize) -> usize {
         self.words.get(index).map_or(0, |word| word.line)
     }
 
-    pub(super) fn before(&self, index: usize) -> &'text str {
+    pub(in crate::model) fn before(&self, index: usize) -> &'text str {
         index.checked_sub(1).map_or("", |previous| self.text(previous))
     }
 
     /// Whether the word at `index` is a field or a method of what comes before.
-    pub(super) fn is_field(&self, index: usize) -> bool {
+    pub(in crate::model) fn is_field(&self, index: usize) -> bool {
         matches!(self.before(index), "." | ":")
     }
 
     /// Whether a comment is between the word at `index` and the next one.
-    pub(super) fn is_commented_after(&self, index: usize) -> bool {
+    pub(in crate::model) fn is_commented_after(&self, index: usize) -> bool {
         let start = self.words.get(index).map_or(0, |word| word.start + word.text.len());
         let end = self.words.get(index + 1).map_or(self.source.len(), |word| word.start);
         self.source.get(start..end).is_some_and(|gap| gap.contains("--"))
     }
 
     /// The names that the text between backquotes at `index` reads in its holes.
-    pub(super) fn names_in_holes(&self, index: usize) -> Vec<&'text str> {
+    pub(in crate::model) fn names_in_holes(&self, index: usize) -> Vec<&'text str> {
         let Some(inside) = backquoted(self.text(index)) else { return Vec::new() };
         let (mut found, mut depth, mut start) = (Vec::new(), 0_usize, 0);
         for (position, letter) in inside.char_indices() {
@@ -217,20 +267,20 @@ impl<'text> LuauCode<'text> {
     }
 
     /// How many words the file has.
-    pub(super) fn count(&self) -> usize {
+    pub(in crate::model) fn count(&self) -> usize {
         self.words.len()
     }
 
     /// Whether the table whose name, or last field, is at `index` is changed there: `name[…] = …`,
     /// `table.insert(name, …)` or `rawset(name, …)`.
-    pub(super) fn is_changed(&self, index: usize) -> bool {
+    pub(in crate::model) fn is_changed(&self, index: usize) -> bool {
         let is_filled = self.text(index + 1) == "["
             && self.target_end(index).is_some_and(|end| ASSIGNING.contains(&self.text(end)));
         is_filled || self.is_argument_of(index, &["insert", "remove", "clear", "move", "rawset"])
     }
 
     /// Whether the table at `index` is put in another order there: `table.sort(name)`.
-    pub(super) fn is_sorted(&self, index: usize) -> bool {
+    pub(in crate::model) fn is_sorted(&self, index: usize) -> bool {
         self.is_argument_of(index, &["sort"])
     }
 
@@ -243,7 +293,7 @@ impl<'text> LuauCode<'text> {
 
     /// Whether `change` holds somewhere in the file for the name at `name`. A field is only the same
     /// name as a field: `other.list` is not the table `list`.
-    pub(super) fn is_any_changed(&self, name: usize, change: impl Fn(&Self, usize) -> bool) -> bool {
+    pub(in crate::model) fn is_any_changed(&self, name: usize, change: impl Fn(&Self, usize) -> bool) -> bool {
         let is_same = |index| self.text(index) == self.text(name) && self.is_field(index) == self.is_field(name);
         (0..self.count()).any(|index| is_same(index) && change(self, index))
     }
@@ -255,7 +305,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The name given by the words from `from` to `to`: a text, a constant of the file or `Class.NAME`.
-    pub(super) fn name_in(&self, from: usize, to: usize) -> Option<&'text str> {
+    pub(in crate::model) fn name_in(&self, from: usize, to: usize) -> Option<&'text str> {
         if to == from + 1 {
             return self.name_at(from);
         }
@@ -264,7 +314,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The expression from `from` to `to` as the file writes it, on one line and cut when long.
-    pub(super) fn expression(&self, from: usize, to: usize) -> String {
+    pub(in crate::model) fn expression(&self, from: usize, to: usize) -> String {
         let start = self.words.get(from).map_or(0, |word| word.start);
         let end =
             to.checked_sub(1).and_then(|last| self.words.get(last)).map_or(0, |word| word.start + word.text.len());
@@ -276,21 +326,13 @@ impl<'text> LuauCode<'text> {
         }
     }
 
-    /// The position of the `[` that answers the `]` at `index`.
-    pub(super) fn opening_of(&self, index: usize) -> Option<usize> {
-        let mut depth = 0_usize;
-        (0..=index).rfind(|&position| {
-            match self.text(position) {
-                "]" => depth += 1,
-                "[" => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            depth == 0
-        })
+    /// The position of the bracket that the one at `index` closes.
+    pub(in crate::model) fn opening_of(&self, index: usize) -> Option<usize> {
+        self.pairs.get(&index).copied().filter(|&open| open < index)
     }
 
     /// The first word of the target (`a`, `a.b`, `a[1].c`) that ends before `end`.
-    pub(super) fn target_start(&self, end: usize) -> Option<usize> {
+    pub(in crate::model) fn target_start(&self, end: usize) -> Option<usize> {
         let mut position = end.checked_sub(1)?;
         loop {
             if self.text(position) == "]" {
@@ -311,33 +353,28 @@ impl<'text> LuauCode<'text> {
             return None;
         }
         let mut position = start + 1;
-        let mut depth = 0_usize;
         loop {
             match self.text(position) {
-                "[" => depth += 1,
-                "]" if depth > 0 => depth -= 1,
+                "[" => position = self.skip(position),
                 "" => return None,
-                "." if depth == 0 => position += 1,
-                _ if depth == 0 => return Some(position),
-                _ => {}
+                "." => position += 2,
+                _ => return Some(position),
             }
-            position += 1;
         }
     }
 
     /// Whether the word at `index` is directly in a table, where `a, b = 1` is a value and a key: in
     /// `{ f = function() … end }`, the words of the function are not.
-    pub(super) fn is_in_table(&self, index: usize) -> bool {
-        let mut depth = 0_usize;
-        let open = (0..index).rfind(|&position| {
-            match self.text(position) {
-                "}" | ")" | "]" => depth += 1,
-                "{" | "(" | "[" if depth == 0 => return true,
-                "{" | "(" | "[" => depth -= 1,
-                _ => {}
-            }
-            false
-        });
+    pub(in crate::model) fn is_in_table(&self, index: usize) -> bool {
+        let mut position = index;
+        let open = loop {
+            let Some(previous) = position.checked_sub(1) else { break None };
+            position = match self.text(previous) {
+                "}" | ")" | "]" => self.opening_of(previous).unwrap_or(previous),
+                "{" | "(" | "[" => break Some(previous),
+                _ => previous,
+            };
+        };
         open.is_some_and(|open| {
             self.text(open) == "{" && !self.bodies.iter().any(|&(from, to)| open < from && from < index && index < to)
         })
@@ -345,7 +382,7 @@ impl<'text> LuauCode<'text> {
 
     /// Whether the target from `start` to `end` is written: alone, or among the targets of one
     /// assignment, which a list of a call or of a table is not.
-    pub(super) fn is_written(&self, start: usize, end: usize) -> bool {
+    pub(in crate::model) fn is_written(&self, start: usize, end: usize) -> bool {
         let mut after = end;
         while self.text(after) == "," {
             let Some(next) = self.target_end(after + 1) else { return false };
@@ -452,7 +489,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The names of the list after `local` or `for`, their types skipped.
-    pub(super) fn bound_list(&self, from: usize, bound: &mut Vec<&'text str>) {
+    pub(in crate::model) fn bound_list(&self, from: usize, bound: &mut Vec<&'text str>) {
         let mut index = from;
         while is_name(self.text(index)) {
             bound.push(self.text(index));
@@ -480,7 +517,7 @@ impl<'text> LuauCode<'text> {
 
     /// Adds to `bound` the parameters of the function whose name, if any, starts at `from`; gives the
     /// position of the `)` that closes them.
-    pub(super) fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) -> Option<usize> {
+    pub(in crate::model) fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) -> Option<usize> {
         let opening = (from..self.words.len()).find(|&index| self.text(index) == "(")?;
         let mut depth = 0_usize;
         for index in opening..self.words.len() {
@@ -498,7 +535,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The line and the name of each call of one of `functions` whose first argument is a name.
-    pub(super) fn named_calls(&self, functions: &BTreeSet<String>) -> Vec<(usize, &'text str)> {
+    pub(in crate::model) fn named_calls(&self, functions: &BTreeSet<String>) -> Vec<(usize, &'text str)> {
         (0..self.words.len())
             .filter(|&index| functions.contains(self.text(index)))
             .filter_map(|index| {
@@ -513,32 +550,26 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The position of the first `,` or closing mark that ends the expression starting at `from`.
-    pub(super) fn expression_end(&self, from: usize) -> Option<usize> {
-        let mut depth = 0_usize;
-        (from..self.words.len()).find(|&index| {
-            match self.text(index) {
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" | "," if depth == 0 => return true,
-                ")" | "]" | "}" => depth -= 1,
-                _ => {}
+    pub(in crate::model) fn expression_end(&self, from: usize) -> Option<usize> {
+        let mut index = from;
+        while index < self.words.len() {
+            if matches!(self.text(index), ")" | "]" | "}" | ",") {
+                return Some(index);
             }
-            false
-        })
+            index = self.skip(index);
+        }
+        None
     }
 
     /// The words from `from` to `to`, split at the `..` that no bracket holds.
-    pub(super) fn joined_parts(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
-        let (mut parts, mut start, mut depth) = (Vec::new(), from, 0_usize);
-        for index in from..to {
-            match self.text(index) {
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" => depth = depth.saturating_sub(1),
-                ".." if depth == 0 => {
-                    parts.push((start, index));
-                    start = index + 1;
-                }
-                _ => {}
+    pub(in crate::model) fn joined_parts(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
+        let (mut parts, mut start, mut index) = (Vec::new(), from, from);
+        while index < to {
+            if self.text(index) == ".." {
+                parts.push((start, index));
+                start = index + 1;
             }
+            index = self.skip(index);
         }
         parts.push((start, to));
         parts
@@ -599,7 +630,7 @@ impl<'text> LuauCode<'text> {
     /// What is known of the names the code builds at run time, as `(start, end)`: texts joined by
     /// `..`, texts between backquotes with holes and format texts. A part that no name can hold
     /// (a space, a `/`) tells that no name is built there. Nothing known at all is kept in `fact[…]` only.
-    pub(super) fn built_parts(&self) -> Vec<(&'text str, &'text str)> {
+    pub(in crate::model) fn built_parts(&self) -> Vec<(&'text str, &'text str)> {
         let mut found = Vec::new();
         for (index, word) in self.words.iter().enumerate() {
             if let Some(ends) = known_ends(word.text) {
@@ -650,7 +681,7 @@ impl<'text> LuauCode<'text> {
     }
 
     /// Every word and text of the code, one by line, the words joined by dots kept as one.
-    pub(super) fn cited_text(&self) -> String {
+    pub(in crate::model) fn cited_text(&self) -> String {
         let mut cited = String::new();
         for (index, word) in self.words.iter().enumerate() {
             let joins = word.text == "." || self.before(index) == ".";
@@ -674,7 +705,10 @@ impl<'text> LuauCode<'text> {
     }
 
     /// The line, the function and the name of each call of one of `functions` that writes a name.
-    pub(super) fn setter_calls(&self, functions: &BTreeSet<String>) -> Vec<(usize, &'text str, Written<'text>)> {
+    pub(in crate::model) fn setter_calls(
+        &self,
+        functions: &BTreeSet<String>,
+    ) -> Vec<(usize, &'text str, Written<'text>)> {
         (0..self.words.len())
             .filter(|&index| functions.contains(self.text(index)) && !self.is_definition(index))
             .filter_map(|index| {
@@ -691,7 +725,7 @@ impl<'text> LuauCode<'text> {
 
     /// The line, the root and the name of each write of `root.name` or `root[…]`, for the roots that
     /// the file does not bind itself.
-    pub(super) fn writes(&self, roots: &[&str]) -> Vec<(usize, &'text str, Written<'text>)> {
+    pub(in crate::model) fn writes(&self, roots: &[&str]) -> Vec<(usize, &'text str, Written<'text>)> {
         (0..self.words.len())
             .filter(|&index| {
                 let root = self.text(index);
@@ -718,9 +752,10 @@ mod tests {
 
     #[test]
     fn code_is_cut_as_a_regular_expression_describes_it() {
-        let word = crate::model::rules::common::compiled(
+        let word = regex::Regex::new(
             r"[A-Za-z_][A-Za-z0-9_]*|[0-9][0-9A-Za-z_.]*|\.\.\.|\.\.=|//=|\.\.|==|~=|<=|>=|->|::|\+=|-=|\*=|/=|%=|\^=|//|\S",
-        );
+        )
+        .unwrap();
         let pieces = [
             "a", "_b1", "9", "0x1F", ".", "=", "/", "~", "<", ">", "-", ":", "+", "*", "%", "^", " ", "\n", "é",
             "\u{a0}", "(",

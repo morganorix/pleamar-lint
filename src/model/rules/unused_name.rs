@@ -13,13 +13,13 @@ use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::exception::Exceptions;
 use crate::model::facts::engine::{is_engine_event, is_engine_fact};
+use crate::model::facts::luau_code::luau_codes;
 use crate::model::facts::names::{SceneNames, can_make};
 use crate::model::facts::said::{HOLE, KINDS};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
-use crate::model::rules::luau_code::luau_codes;
 use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -250,10 +250,10 @@ impl ReadingRule for UnusedName {
         let declared = Declared::read(&scenes);
         let cited = declared.cited(&scenes);
         let names = SceneNames::read(&reads);
-        let logic: Vec<_> = luau_codes(files).map(|(_, code)| code).collect();
-        let words: String = logic.iter().map(crate::model::rules::luau_code::LuauCode::cited_text).collect();
+        let logic: Vec<_> = luau_codes(files, maps).map(|(_, code)| code).collect();
+        let words: String = logic.iter().map(crate::model::facts::luau_code::LuauCode::cited_text).collect();
         let built: Vec<(&str, &str)> =
-            logic.iter().flat_map(crate::model::rules::luau_code::LuauCode::built_parts).collect();
+            logic.iter().flat_map(crate::model::facts::luau_code::LuauCode::built_parts).collect();
         let users = names.unread_users();
         // A declaration that an exception allows keeps a finding of its own, so that the exception
         // silences it rather than being told useless, and the doubts do not count it.

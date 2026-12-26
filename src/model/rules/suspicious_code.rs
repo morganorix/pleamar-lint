@@ -8,11 +8,12 @@
 //!
 //! Options: `unused_parameters` (default `false`).
 
+use crate::model::ReadFile;
+use crate::model::facts::luau_blocks::Blocks;
+use crate::model::facts::luau_code::{LuauCode, is_name};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::luau_blocks::Blocks;
-use crate::model::rules::luau_code::{LuauCode, is_name};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use serde::Deserialize;
 
 /// Name of the kind of rule.
@@ -36,9 +37,6 @@ const BINDING_TIGHTER_AFTER: &[&str] = &["+", "-", "*", "/", "//", "%", "^", "..
 
 /// Words that go on with an expression, besides the marks.
 const JOINING_WORDS: &[&str] = &["and", "or"];
-
-/// Words that may follow a value inside the expression it belongs to.
-const INSIDE_EXPRESSION: &[&str] = &["and", "or", "then", "else", "elseif"];
 
 /// Options of `suspicious-code`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -69,12 +67,18 @@ impl Rule for SuspiciousCode {
     }
 
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        let code = LuauCode::new(text);
-        let blocks = Blocks::read(&code);
+        self.check_read(&ReadFile::new("", text))
+    }
+}
+
+impl ReadingRule for SuspiciousCode {
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        let code = LuauCode::new(file.source().text, file.script());
+        let blocks = Blocks::read(&code, file.script());
         let mut found = Vec::new();
         for index in 0..code.count() {
             match code.text(index) {
-                "=" => self_assignments(&code, &blocks, index, &mut found),
+                "=" => self_assignments(&code, index, &mut found),
                 "==" | "~=" => self_comparison(&code, index, &mut found),
                 "/" | "//" | "%" | "/=" | "//=" | "%=" => division_by_zero(&code, index, &mut found),
                 "then" | "else" | "do" | "repeat" => empty_block(&code, &blocks, index, &mut found),
@@ -113,14 +117,6 @@ fn ends_value(code: &LuauCode<'_>, index: usize) -> bool {
     matches!(text, "" | "," | ";") || is_name(text) && !JOINING_WORDS.contains(&text)
 }
 
-/// Whether the word at `index` is in the names and types that a `local` or a `for` declares, as `nil`
-/// in `local a: Foo | nil = nil`.
-fn is_declared(code: &LuauCode<'_>, index: usize) -> bool {
-    (0..index)
-        .rfind(|&word| matches!(code.text(word), "local" | "for" | "="))
-        .is_some_and(|word| code.text(word) != "=" && !(word + 2..=index).any(|next| starts_statement(code, next)))
-}
-
 /// The targets of the assignment whose `=` is at `equals`, in order; nothing for a declaration, a
 /// key of a table or the variable of a `for`.
 fn targets(code: &LuauCode<'_>, equals: usize) -> Option<Vec<(usize, usize)>> {
@@ -137,45 +133,16 @@ fn targets(code: &LuauCode<'_>, equals: usize) -> Option<Vec<(usize, usize)>> {
     found.reverse();
     let &(first, _) = found.first()?;
     let is_type = matches!(code.before(first), "type" | "<" | "{");
-    (!is_type && !is_declared(code, first) && !code.is_in_table(first)).then_some(found)
-}
-
-/// Whether a new statement starts at `index`: a word that follows a whole value with no mark.
-fn starts_statement(code: &LuauCode<'_>, index: usize) -> bool {
-    let (before, text) = (code.before(index), code.text(index));
-    let is_after_value = before == "end"
-        || !KEYWORDS.contains(&before)
-            && before.ends_with(|last: char| last.is_ascii_alphanumeric() || "_)]}\"'`".contains(last));
-    text == ";" || is_after_value && is_name(text) && !INSIDE_EXPRESSION.contains(&text)
-}
-
-/// The position that ends the value starting at `from`: a `,`, a closing mark or the next statement.
-fn value_end(code: &LuauCode<'_>, blocks: &Blocks<'_>, from: usize) -> usize {
-    let mut depth = 0_usize;
-    let mut index = from;
-    while index < code.count() {
-        if depth == 0 && index > from && starts_statement(code, index) {
-            return index;
-        }
-        match code.text(index) {
-            "function" => index = blocks.end_of_function(index).unwrap_or_else(|| code.count()),
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" | "," if depth == 0 => return index,
-            ")" | "]" | "}" => depth -= 1,
-            _ => {}
-        }
-        index += 1;
-    }
-    code.count()
+    (!is_type && !code.is_declared(first) && !code.is_in_table(first)).then_some(found)
 }
 
 /// The position of the value after the one that starts at `from`, in the same statement.
-fn next_value(code: &LuauCode<'_>, blocks: &Blocks<'_>, from: usize) -> Option<usize> {
-    let end = value_end(code, blocks, from);
+fn next_value(code: &LuauCode<'_>, from: usize) -> Option<usize> {
+    let end = code.value_end(from);
     (code.text(end) == ",").then_some(end + 1)
 }
 
-fn self_assignments(code: &LuauCode<'_>, blocks: &Blocks<'_>, equals: usize, found: &mut Vec<LineFinding>) {
+fn self_assignments(code: &LuauCode<'_>, equals: usize, found: &mut Vec<LineFinding>) {
     let Some(targets) = targets(code, equals) else { return };
     let mut value = equals + 1;
     for (from, to) in targets {
@@ -184,7 +151,7 @@ fn self_assignments(code: &LuauCode<'_>, blocks: &Blocks<'_>, equals: usize, fou
             let name = code.expression(from, to);
             found.push(LineFinding::new(code.line(from), format!("`{name}` is assigned to itself")));
         }
-        let Some(next) = next_value(code, blocks, value) else { return };
+        let Some(next) = next_value(code, value) else { return };
         value = next;
     }
 }
@@ -273,20 +240,20 @@ fn reads(code: &LuauCode<'_>, blocks: &Blocks<'_>, function: usize, name: &str, 
     match blocks.bound_at(code, index) {
         Some(from) if from == function => true,
         // `local x = x or 1`: the value still reads the parameter that the new name hides.
-        Some(from) => code.text(from) == "local" && is_in_value(code, blocks, from, index),
+        Some(from) => code.text(from) == "local" && is_in_value(code, from, index),
         None => false,
     }
 }
 
 /// Whether the word at `index` is in one of the values of the `local` at `local`.
-fn is_in_value(code: &LuauCode<'_>, blocks: &Blocks<'_>, local: usize, index: usize) -> bool {
+fn is_in_value(code: &LuauCode<'_>, local: usize, index: usize) -> bool {
     let Some(equals) = (local..index).find(|&word| code.text(word) == "=") else { return false };
     let mut value = Some(equals + 1);
     while let Some(from) = value.filter(|&from| from <= index) {
-        if index < value_end(code, blocks, from) {
+        if index < code.value_end(from) {
             return true;
         }
-        value = next_value(code, blocks, from);
+        value = next_value(code, from);
     }
     false
 }

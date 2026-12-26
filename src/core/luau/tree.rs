@@ -72,12 +72,58 @@ pub struct Line {
     pub uses_global_table: bool,
 }
 
+/// Where the value that a name is bound to comes from. Places are bytes of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// `local name = …`, the first name, without a type: where the value starts.
+    Value(usize),
+    /// The second name of a generic `for`: where its list starts, and its `do`.
+    Element(usize, usize),
+    /// The first name of a generic `for`: the same.
+    Key(usize, usize),
+    /// The name of a numeric `for`: where its first bound starts, and its `do`.
+    Count(usize, usize),
+    /// A parameter, by the number of its function in [`Outline::functions`].
+    Parameter { function: usize, position: usize },
+    /// Anything else.
+    Other,
+}
+
+/// A name, and the bytes between which it can be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    /// Where the name is written.
+    pub name: usize,
+    pub from: usize,
+    /// The word that closes its block; past the text at the top level.
+    pub to: usize,
+    pub origin: Origin,
+}
+
+/// What bounds the pieces of a file, told by the bytes of the text where their words start.
+#[derive(Debug, Clone, Default)]
+pub struct Outline {
+    /// The `function` and the `end` of each function, in the order they open.
+    pub functions: Vec<(usize, usize)>,
+    /// The names, in the order they are declared.
+    pub bindings: Vec<Binding>,
+    /// The `do` of each `for` and `while`.
+    pub loop_words: Vec<usize>,
+    /// The two brackets of each pair.
+    pub pairs: Vec<(usize, usize)>,
+    /// The last word of the widest expression starting at each byte.
+    pub expression_ends: HashMap<usize, usize>,
+    /// From the `local`, `const` or `for` of a declaration to the word that ends its names and types.
+    pub heads: Vec<(usize, usize)>,
+}
+
 /// A Luau file, read.
 #[derive(Debug, Clone, Default)]
 pub struct Tree {
     errors: Vec<String>,
     blocks: Vec<Block>,
     lines: BTreeMap<usize, Line>,
+    outline: Outline,
 }
 
 impl Tree {
@@ -101,7 +147,11 @@ impl Tree {
         if errors.is_empty() {
             reader.visit_ast(parsed.ast());
         }
-        Self { errors, blocks: reader.blocks, lines: lines(code, code.len() != text.len()) }
+        let mut outline = OutlineReader::default();
+        outline.visit_ast(parsed.ast());
+        outline.outline.pairs = pairs(code);
+        let outline = outline.finish(text.len() - code.len());
+        Self { errors, blocks: reader.blocks, lines: lines(code, code.len() != text.len()), outline }
     }
 
     /// Why the tree is partial; empty when the whole file was read.
@@ -114,6 +164,12 @@ impl Tree {
     #[must_use]
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    /// The bounds of its pieces; only what could be read when there are errors.
+    #[must_use]
+    pub fn outline(&self) -> &Outline {
+        &self.outline
     }
 
     /// The lines that write, declare or use `_G`, by number.
@@ -318,6 +374,226 @@ impl Visitor for BlockReader {
 
     fn visit_repeat(&mut self, node: &ast::Repeat) {
         self.add(node.repeat_token(), node.until_token(), Kind::Other);
+    }
+}
+
+/// The first and the last byte where a word of `node` starts. The library does not give the two
+/// brackets of a pair at their places, hence the search.
+fn bounds(node: &impl Node) -> Option<(usize, usize)> {
+    node.tokens().map(byte).fold(None, |found, at| {
+        let (first, last) = found.unwrap_or((at, at));
+        Some((first.min(at), if at > last { at } else { last }))
+    })
+}
+
+/// The brackets of `code` two by two. The library keeps the pairs in its nodes but its walk does not
+/// give them, so they are matched among its words.
+fn pairs(code: &str) -> Vec<(usize, usize)> {
+    let (mut open, mut found) = (Vec::new(), Vec::new());
+    for token in significant(code) {
+        let TokenType::Symbol { symbol } = token.token_type() else { continue };
+        let at = token.start_position().bytes();
+        match symbol {
+            Symbol::LeftParen | Symbol::LeftBrace | Symbol::LeftBracket => open.push(at),
+            Symbol::RightParen | Symbol::RightBrace | Symbol::RightBracket => {
+                found.extend(open.pop().map(|opening| (opening, at)));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Collects the [`Outline`] as the tree is walked.
+#[derive(Default)]
+struct OutlineReader {
+    outline: Outline,
+    /// The bytes of the words that open and close each block.
+    scopes: Vec<(usize, usize)>,
+    /// The places, among the bindings, of those that end with the block they are declared in.
+    locals: Vec<usize>,
+}
+
+impl OutlineReader {
+    fn scope(&mut self, opening: &TokenReference, closing: &TokenReference) {
+        self.scopes.push((byte(opening), byte(closing)));
+    }
+
+    fn bind(&mut self, name: &TokenReference, from: usize, to: usize, origin: Origin) {
+        let name = byte(name);
+        self.outline.bindings.push(Binding { name, from, to, origin });
+    }
+
+    fn local(&mut self, name: &TokenReference, from: usize, origin: Origin) {
+        self.locals.push(self.outline.bindings.len());
+        self.bind(name, from, !0, origin);
+    }
+
+    fn declaration<'ast>(
+        &mut self,
+        keyword: &TokenReference,
+        names: impl Iterator<Item = &'ast TokenReference>,
+        has_type: bool,
+        equals: Option<&TokenReference>,
+        value: Option<&ast::Expression>,
+        last: Option<usize>,
+    ) {
+        let from = byte(keyword);
+        let value = value.and_then(bounds).map(|found| found.0).filter(|_| !has_type);
+        for (rank, name) in names.enumerate() {
+            let origin = value.filter(|_| rank == 0).map_or(Origin::Other, Origin::Value);
+            self.local(name, from, origin);
+        }
+        // Without `=`, the last word of the declaration is still one of its names or types.
+        if let Some(end) = equals.map(byte).or_else(|| last.map(|at| at + 1)) {
+            self.outline.heads.push((from, end));
+        }
+    }
+
+    fn function(&mut self, keyword: &TokenReference, body: &ast::FunctionBody) {
+        let (from, to) = (byte(keyword), byte(body.end_token()));
+        let function = self.outline.functions.len();
+        self.outline.functions.push((from, to));
+        self.scopes.push((from, to));
+        let names = body.parameters().iter().filter_map(|parameter| match parameter {
+            ast::Parameter::Name(name) => Some(name),
+            _ => None,
+        });
+        for (position, name) in names.enumerate() {
+            self.bind(name, from, to, Origin::Parameter { function, position });
+        }
+    }
+
+    /// Gives to each local the end of the narrowest block around it, and adds `shift` to every byte.
+    fn finish(mut self, shift: usize) -> Outline {
+        self.scopes.sort_unstable();
+        for &number in &self.locals {
+            let Some(binding) = self.outline.bindings.get_mut(number) else { continue };
+            let from = binding.from;
+            let around = self.scopes.iter().rfind(|&&(open, close)| open < from && from < close);
+            binding.to = around.map_or(!0, |found| found.1);
+        }
+        let mut outline = self.outline;
+        let moved = |at: usize| at.saturating_add(shift);
+        for pair in outline.functions.iter_mut().chain(&mut outline.pairs).chain(&mut outline.heads) {
+            *pair = (moved(pair.0), moved(pair.1));
+        }
+        for binding in &mut outline.bindings {
+            (binding.name, binding.from, binding.to) = (moved(binding.name), moved(binding.from), moved(binding.to));
+            binding.origin = match binding.origin {
+                Origin::Value(at) => Origin::Value(moved(at)),
+                Origin::Element(at, body) => Origin::Element(moved(at), moved(body)),
+                Origin::Key(at, body) => Origin::Key(moved(at), moved(body)),
+                Origin::Count(at, body) => Origin::Count(moved(at), moved(body)),
+                other => other,
+            };
+        }
+        for at in &mut outline.loop_words {
+            *at = moved(*at);
+        }
+        outline.expression_ends =
+            outline.expression_ends.into_iter().map(|(first, last)| (moved(first), moved(last))).collect();
+        outline
+    }
+}
+
+impl Visitor for OutlineReader {
+    fn visit_expression(&mut self, node: &ast::Expression) {
+        if let Some((first, last)) = bounds(node) {
+            self.outline.expression_ends.entry(first).or_insert(last);
+        }
+    }
+
+    fn visit_local_assignment(&mut self, node: &ast::LocalAssignment) {
+        let has_type = node.type_specifiers().any(|one| one.is_some());
+        let value = node.expressions().iter().next();
+        let last = bounds(node).map(|found| found.1);
+        self.declaration(node.local_token(), node.names().iter(), has_type, node.equal_token(), value, last);
+    }
+
+    fn visit_const_assignment(&mut self, node: &luau::ConstAssignment) {
+        let has_type = node.type_specifiers().any(|one| one.is_some());
+        let value = node.expressions().iter().next();
+        let last = bounds(node).map(|found| found.1);
+        self.declaration(node.const_token(), node.names().iter(), has_type, node.equal_token(), value, last);
+    }
+
+    fn visit_local_function(&mut self, node: &ast::LocalFunction) {
+        self.local(node.name(), byte(node.local_token()), Origin::Other);
+        self.function(node.function_token(), node.body());
+    }
+
+    fn visit_const_function(&mut self, node: &luau::ConstFunction) {
+        self.local(node.name(), byte(node.const_token()), Origin::Other);
+        self.function(node.function_token(), node.body());
+    }
+
+    fn visit_exported_function(&mut self, node: &luau::ExportedFunction) {
+        self.function(node.function_token(), node.body());
+    }
+
+    fn visit_type_function(&mut self, node: &luau::TypeFunction) {
+        self.function(node.function_token(), node.function_body());
+    }
+
+    fn visit_function_declaration(&mut self, node: &ast::FunctionDeclaration) {
+        self.function(node.function_token(), node.body());
+    }
+
+    fn visit_anonymous_function(&mut self, node: &ast::AnonymousFunction) {
+        self.function(node.function_token(), node.body());
+    }
+
+    fn visit_do(&mut self, node: &ast::Do) {
+        self.scope(node.do_token(), node.end_token());
+    }
+
+    fn visit_while(&mut self, node: &ast::While) {
+        self.outline.loop_words.push(byte(node.do_token()));
+        self.scope(node.do_token(), node.end_token());
+    }
+
+    fn visit_repeat(&mut self, node: &ast::Repeat) {
+        self.scope(node.repeat_token(), node.until_token());
+    }
+
+    fn visit_if(&mut self, node: &ast::If) {
+        let branches = node.else_if().map_or(&[][..], Vec::as_slice);
+        let mut opening = node.then_token();
+        for branch in branches {
+            self.scope(opening, branch.else_if_token());
+            opening = branch.then_token();
+        }
+        if let Some(other) = node.else_token() {
+            self.scope(opening, other);
+            opening = other;
+        }
+        self.scope(opening, node.end_token());
+    }
+
+    fn visit_numeric_for(&mut self, node: &ast::NumericFor) {
+        let (body, end) = (byte(node.do_token()), byte(node.end_token()));
+        self.outline.loop_words.push(body);
+        self.scopes.push((body, end));
+        self.outline.heads.push((byte(node.for_token()), byte(node.equal_token())));
+        let origin = bounds(node.start()).map_or(Origin::Other, |found| Origin::Count(found.0, body));
+        self.bind(node.index_variable(), body, end, origin);
+    }
+
+    fn visit_generic_for(&mut self, node: &ast::GenericFor) {
+        let (body, end) = (byte(node.do_token()), byte(node.end_token()));
+        self.outline.loop_words.push(body);
+        self.scopes.push((body, end));
+        self.outline.heads.push((byte(node.for_token()), byte(node.in_token())));
+        let list = node.expressions().iter().next().and_then(bounds).map(|found| found.0);
+        for (rank, name) in node.names().iter().enumerate() {
+            let origin = match (rank, list) {
+                (0, Some(list)) => Origin::Key(list, body),
+                (1, Some(list)) => Origin::Element(list, body),
+                _ => Origin::Other,
+            };
+            self.bind(name, body, end, origin);
+        }
     }
 }
 

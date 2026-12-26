@@ -6,13 +6,13 @@
 //!
 //! Options: `listeners` (the names of the functions or methods that listen, `["on"]` by default).
 
+use crate::model::facts::luau_code::luau_codes;
 use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::function_names;
-use crate::model::rules::luau_code::luau_codes;
 use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -107,7 +107,7 @@ impl ReadingRule for UnsentEvent {
         let scene = SceneNames::read(&maps.read(files));
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        for (index, code) in luau_codes(files) {
+        for (index, code) in luau_codes(files, maps) {
             for (line, name) in code.named_calls(&self.listeners) {
                 if scene.is_unsent(name) {
                     let message = format!(

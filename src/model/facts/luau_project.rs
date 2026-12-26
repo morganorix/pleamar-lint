@@ -1,13 +1,14 @@
 //! What the logic of a project writes, all its files together: the tables, the values of the
 //! constants and of the fields of `self`, and the calls of each function.
 
-use crate::model::rules::luau_blocks::{Blocks, Function};
-use crate::model::rules::luau_code::{LuauCode, content, is_name};
+use crate::core::luau::tree::Tree;
+use crate::model::facts::luau_blocks::{Blocks, Function};
+use crate::model::facts::luau_code::{LuauCode, content, is_name};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The words from the first to the second, excluded, of the file of this number among the logic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Place {
+pub(in crate::model) struct Place {
     pub file: usize,
     pub from: usize,
     pub to: usize,
@@ -15,13 +16,13 @@ pub(super) struct Place {
 
 /// A value of a table, and its key.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Entry<'text> {
+pub(in crate::model) struct Entry<'text> {
     pub key: Key<'text>,
     pub place: Place,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Key<'text> {
+pub(in crate::model) enum Key<'text> {
     /// `name = …` or `["name"] = …`.
     Name(&'text str),
     /// None is written: the rank is the key.
@@ -31,11 +32,11 @@ pub(super) enum Key<'text> {
 }
 
 /// A table written in the logic: its file and the position of its `{`.
-pub(super) type Table = (usize, usize);
+pub(in crate::model) type Table = (usize, usize);
 
 /// What a call gives to a function.
 #[derive(Debug, Clone)]
-pub(super) struct Call {
+pub(in crate::model) struct Call {
     items: Vec<Place>,
     /// How many items come before the first parameter.
     skipped: usize,
@@ -47,14 +48,14 @@ pub(super) struct Call {
 
 /// What a call gives to one parameter.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Given {
+pub(in crate::model) enum Given {
     Value(Place),
     Nothing,
     Unknown,
 }
 
 impl Call {
-    pub(super) fn given(&self, position: usize) -> Given {
+    pub(in crate::model) fn given(&self, position: usize) -> Given {
         let Some(rank) = (position + self.skipped).checked_sub(usize::from(self.is_shifted)) else {
             return Given::Unknown;
         };
@@ -68,25 +69,26 @@ impl Call {
 
 /// The logic of a project, read whole.
 #[derive(Debug)]
-pub(super) struct Project<'code, 'text> {
+pub(in crate::model) struct Project<'code, 'text> {
     codes: Vec<&'code LuauCode<'text>>,
     blocks: Vec<Blocks<'text>>,
     tables: Vec<BTreeMap<usize, Vec<Entry<'text>>>>,
 }
 
 impl<'code, 'text> Project<'code, 'text> {
-    pub(super) fn new(codes: Vec<&'code LuauCode<'text>>) -> Self {
-        let blocks = codes.iter().map(|code| Blocks::read(code)).collect();
+    pub(in crate::model) fn new(codes: Vec<(&'code LuauCode<'text>, &Tree)>) -> Self {
+        let blocks = codes.iter().map(|&(code, tree)| Blocks::read(code, tree)).collect();
+        let codes = codes.into_iter().map(|(code, _)| code).collect();
         let mut project = Self { codes, blocks, tables: Vec::new() };
         project.tables = (0..project.codes.len()).map(|file| project.read_tables(file)).collect();
         project
     }
 
-    pub(super) fn code(&self, file: usize) -> Option<&'code LuauCode<'text>> {
+    pub(in crate::model) fn code(&self, file: usize) -> Option<&'code LuauCode<'text>> {
         self.codes.get(file).copied()
     }
 
-    pub(super) fn blocks(&self, file: usize) -> Option<&Blocks<'text>> {
+    pub(in crate::model) fn blocks(&self, file: usize) -> Option<&Blocks<'text>> {
         self.blocks.get(file)
     }
 
@@ -106,16 +108,14 @@ impl<'code, 'text> Project<'code, 'text> {
     }
 
     /// The items that the bracket at `open` holds, and the position of the one that closes it.
-    pub(super) fn items(&self, file: usize, open: usize) -> Option<(Vec<Place>, usize)> {
+    pub(in crate::model) fn items(&self, file: usize, open: usize) -> Option<(Vec<Place>, usize)> {
         let (code, blocks) = (self.codes.get(file)?, self.blocks.get(file)?);
-        let (mut found, mut from, mut depth, mut index) = (Vec::new(), open + 1, 0_usize, open + 1);
+        let (mut found, mut from, mut index) = (Vec::new(), open + 1, open + 1);
         loop {
             match code.text(index) {
                 "" => return None,
-                "function" => index = blocks.end_of_function(index)?,
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" if depth > 0 => depth -= 1,
-                mark @ (")" | "]" | "}" | "," | ";") if depth == 0 => {
+                "function" => index = blocks.end_of_function(index)? + 1,
+                mark @ (")" | "]" | "}" | "," | ";") => {
                     if index > from {
                         found.push(Place { file, from, to: index });
                     }
@@ -123,10 +123,10 @@ impl<'code, 'text> Project<'code, 'text> {
                     if !matches!(mark, "," | ";") {
                         return Some((found, index));
                     }
+                    index += 1;
                 }
-                _ => {}
+                _ => index = code.skip(index),
             }
-            index += 1;
         }
     }
 
@@ -151,13 +151,13 @@ impl<'code, 'text> Project<'code, 'text> {
     }
 
     /// The entries of `table`.
-    pub(super) fn entries(&self, table: Table) -> &[Entry<'text>] {
+    pub(in crate::model) fn entries(&self, table: Table) -> &[Entry<'text>] {
         self.tables.get(table.0).and_then(|tables| tables.get(&table.1)).map_or(&[], Vec::as_slice)
     }
 
     /// The expression that starts at `from` and that a mark, a word or a new line ends; nothing for a
     /// form that is not followed (`if`, `function`, a comparison, a cast).
-    pub(super) fn expression(&self, file: usize, from: usize) -> Option<Place> {
+    pub(in crate::model) fn expression(&self, file: usize, from: usize) -> Option<Place> {
         let mut index = from;
         loop {
             let first = self.text(file, index);
@@ -186,7 +186,7 @@ impl<'code, 'text> Project<'code, 'text> {
     }
 
     /// The value of `Class.NAME = …`, written once in the project and never changed.
-    pub(super) fn constant(&self, class: &str, name: &str) -> Option<Place> {
+    pub(in crate::model) fn constant(&self, class: &str, name: &str) -> Option<Place> {
         let is_class = class.starts_with(|letter: char| letter.is_ascii_uppercase());
         if class == "self" || !is_class && name.contains(|letter: char| letter.is_ascii_lowercase()) {
             return None;
@@ -235,14 +235,14 @@ impl<'code, 'text> Project<'code, 'text> {
     }
 
     /// Whether one of `files` writes the field `name` of an object, or changes the table it holds.
-    pub(super) fn is_field_written(&self, mut files: impl Iterator<Item = usize>, name: &str) -> bool {
+    pub(in crate::model) fn is_field_written(&self, mut files: impl Iterator<Item = usize>, name: &str) -> bool {
         files.any(|file| self.field_writes(file, name).next().is_some())
     }
 
     /// All the values that the project gives to the field `name` of an object, `nil` left out; nothing
     /// when one cannot be read, or when `reader`, the file that reads the field, writes `self[…]` or
     /// has a function of that name.
-    pub(super) fn field_values(&self, reader: usize, name: &str) -> Option<Vec<Place>> {
+    pub(in crate::model) fn field_values(&self, reader: usize, name: &str) -> Option<Vec<Place>> {
         let mut functions = self.blocks.get(reader).into_iter().flat_map(|blocks| &blocks.functions);
         let is_function = functions.any(|function| function.name == Some(name) && !function.is_local);
         let is_opened = self
@@ -269,7 +269,7 @@ impl<'code, 'text> Project<'code, 'text> {
 
     /// The tables of the project that `owner` may be: those that have `field` and all the other fields
     /// read from it. Nothing when the logic also writes `….field = …`.
-    pub(super) fn alike(&self, owner: Place, field: &'text str) -> Option<Vec<Table>> {
+    pub(in crate::model) fn alike(&self, owner: Place, field: &'text str) -> Option<Vec<Table>> {
         let is_self = self.text(owner.file, owner.from) == "self";
         if is_self || !self.is_whole() || self.is_field_written(0..self.codes.len(), field) {
             return None;
@@ -296,7 +296,7 @@ impl<'code, 'text> Project<'code, 'text> {
 
     /// The calls of the function `number` of `file`, and whether they are its own for certain; nothing
     /// when it is also used without being called.
-    pub(super) fn calls(&self, file: usize, number: usize) -> Option<(Vec<Call>, bool)> {
+    pub(in crate::model) fn calls(&self, file: usize, number: usize) -> Option<(Vec<Call>, bool)> {
         let function = self.blocks.get(file)?.functions.get(number)?;
         let name = function.name.filter(|_| function.is_local || self.is_whole())?;
         let all = self.blocks.iter().enumerate();
@@ -372,7 +372,7 @@ impl<'code, 'text> Project<'code, 'text> {
     }
 
     /// Whether the expression at `place` may give several values.
-    pub(super) fn is_several(&self, place: Place) -> bool {
+    pub(in crate::model) fn is_several(&self, place: Place) -> bool {
         place.to.checked_sub(1).is_some_and(|last| matches!(self.text(place.file, last), ")" | "..."))
     }
 

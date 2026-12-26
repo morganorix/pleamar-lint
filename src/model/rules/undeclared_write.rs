@@ -10,14 +10,14 @@
 //! Options: `setters` (functions or methods of the project whose first argument is the name
 //! written; none by default).
 
+use crate::model::facts::luau_code::{Written, luau_codes};
+use crate::model::facts::luau_project::{Place, Project};
 use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::function_names;
-use crate::model::rules::luau_code::{Written, luau_codes};
-use crate::model::rules::luau_project::{Place, Project};
 use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -114,8 +114,10 @@ impl ReadingRule for UndeclaredWrite {
         let scene = SceneNames::read(&maps.read(files));
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        let (indexes, codes): (Vec<usize>, Vec<_>) = luau_codes(files).unzip();
-        let project = Project::new(codes.iter().collect());
+        let (indexes, codes): (Vec<usize>, Vec<_>) = luau_codes(files, maps).unzip();
+        let read = maps.read(files);
+        let trees = indexes.iter().filter_map(|&index| Some(read.get(index)?.script()));
+        let project = Project::new(codes.iter().zip(trees).collect());
         // What is said of a followed name, once for the place where the logic holds it.
         let mut followed = BTreeSet::new();
         for (file, (&index, code)) in indexes.iter().zip(&codes).enumerate() {

@@ -179,6 +179,20 @@ fn a_changed_configuration_answers_again() {
 }
 
 #[test]
+fn a_changed_option_of_a_rule_answers_again() {
+    let project = project("option");
+    let rule = "[rules.function-length]\nfiles = [\"**/*.luau\"]\n[rules.function-length.options]\nmax_lines = ";
+    project.write(".pleamar-lint/config.toml", &format!("{CONFIGURATION}{rule}40\n"));
+    changes(&project, || project.write(".pleamar-lint/config.toml", &format!("{CONFIGURATION}{rule}40000\n")));
+}
+
+#[test]
+fn an_added_ignored_file_that_is_not_a_scene_answers_again() {
+    let project = project("ignored-file");
+    changes(&project, || project.write("old/x.txt", ""));
+}
+
+#[test]
 fn another_path_of_the_same_configuration_answers_again() {
     let project = project("path");
     project.write("other.toml", CONFIGURATION);
@@ -248,7 +262,7 @@ fn a_run_in_error_is_not_kept() {
 fn kept_answers_do_not_pile_up() {
     let project = project("limit");
     fs::create_dir_all(folder(&project)).unwrap();
-    for number in 0..50 {
+    for number in 0..=50 {
         fs::write(folder(&project).join(number.to_string()), "").unwrap();
     }
     answer(&project, &[], true);

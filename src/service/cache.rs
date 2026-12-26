@@ -64,15 +64,11 @@ impl Cache {
     /// was kept or what was kept cannot be read back whole: the rules must look again.
     #[must_use]
     pub fn doubts(&self, key: &str, rules: &[&'static str]) -> Option<Vec<Finding>> {
-        let text = fs::read_to_string(self.folder.join("clean").join(key)).ok()?;
-        let (checksum, body) = text.split_once('\n')?;
-        if checksum != fingerprint(body.as_bytes()) {
-            return None;
-        }
+        let body = self.checked("clean", key)?;
         if body.is_empty() {
             return Some(Vec::new());
         }
-        let kept: KeptDoubts = toml::from_str(body).ok()?;
+        let kept: KeptDoubts = toml::from_str(&body).ok()?;
         let read = |one: KeptDoubt| {
             let rule = rules.iter().copied().find(|rule| *rule == one.rule)?;
             let KeptDoubt { path, line, message, source, .. } = one;
@@ -102,18 +98,14 @@ impl Cache {
             };
             body
         };
-        write(&self.folder.join("clean"), key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
+        self.keep("clean", key, &body);
     }
 
     /// What a tool said for `key`, even when it found faults; `None` when nothing was kept or what was
     /// kept cannot be read back whole.
     #[must_use]
     pub fn output(&self, key: &str) -> Option<ToolOutput> {
-        let text = fs::read_to_string(self.folder.join("output").join(key)).ok()?;
-        let (checksum, body) = text.split_once('\n')?;
-        if checksum != fingerprint(body.as_bytes()) {
-            return None;
-        }
+        let body = self.checked("output", key)?;
         let (code, rest) = body.split_once('\n')?;
         let (length, texts) = rest.split_once('\n')?;
         let (stdout, stderr) = texts.split_at_checked(length.parse().ok()?)?;
@@ -128,28 +120,42 @@ impl Cache {
     pub fn remember_output(&self, key: &str, output: &ToolOutput) {
         let code = output.code.map_or_else(|| "none".to_owned(), |code| code.to_string());
         let body = format!("{code}\n{}\n{}{}", output.stdout.len(), output.stdout, output.stderr);
-        write(&self.folder.join("output"), key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
+        self.keep("output", key, &body);
     }
 
     /// What `--structure` printed for `key`, line by line; `None` when nothing was kept or what was kept
     /// cannot be read back whole.
     #[must_use]
     pub fn structure(&self, key: &str) -> Option<Vec<String>> {
-        let text = fs::read_to_string(self.folder.join("structure").join(key)).ok()?;
-        let (checksum, body) = text.split_once('\n')?;
-        (checksum == fingerprint(body.as_bytes())).then(|| body.split_terminator('\n').map(str::to_owned).collect())
+        Some(self.checked("structure", key)?.split_terminator('\n').map(str::to_owned).collect())
     }
 
     /// Keeps `lines` as what `--structure` printed for `key`. Forgets all once they pile up: it is
     /// done here because a project that only asks for its structure never records a run.
     pub fn remember_structure(&self, key: &str, lines: &[String]) {
-        let folder = self.folder.join("structure");
-        if fs::read_dir(&folder).is_ok_and(|entries| entries.count() >= STRUCTURE_LIMIT) {
-            // Only costs one complete answer.
+        self.forget_beyond(STRUCTURE_LIMIT, "structure");
+        let body: String = lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect();
+        self.keep("structure", key, &body);
+    }
+
+    /// The text kept in `folder` for `key`; `None` when nothing was kept or it is not whole.
+    fn checked(&self, folder: &str, key: &str) -> Option<String> {
+        let text = fs::read_to_string(self.folder.join(folder).join(key)).ok()?;
+        let (checksum, body) = text.split_once('\n')?;
+        (checksum == fingerprint(body.as_bytes())).then(|| body.to_owned())
+    }
+
+    /// Keeps `body` in `folder` for `key`, under the checksum that [`Self::checked`] asks for.
+    fn keep(&self, folder: &str, key: &str, body: &str) {
+        write(&self.folder.join(folder), key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
+    }
+
+    /// Empties `folder` once it holds more than `limit` entries: it only costs doing the work again.
+    fn forget_beyond(&self, limit: usize, folder: &str) {
+        let folder = self.folder.join(folder);
+        if fs::read_dir(&folder).is_ok_and(|entries| entries.count() > limit) {
             let _ = fs::remove_dir_all(&folder);
         }
-        let body: String = lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect();
-        write(&folder, key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
     }
 
     /// The fingerprint kept for the program whose state is `stamp`; `None` when it is not 64 hexadecimal characters.
@@ -200,17 +206,13 @@ impl Cache {
 
     /// Records `last` as the last run. Forgets the clean results once they pile up.
     pub fn record(&self, last: &LastRun) {
-        let clean = self.folder.join("clean");
         for (folder, limit) in [
-            (clean, CLEAN_LIMIT),
-            (self.folder.join("output"), CLEAN_LIMIT),
-            (self.folder.join("definitions"), DEFINITIONS_LIMIT),
-            (self.folder.join("programs"), DEFINITIONS_LIMIT),
+            ("clean", CLEAN_LIMIT),
+            ("output", CLEAN_LIMIT),
+            ("definitions", DEFINITIONS_LIMIT),
+            ("programs", DEFINITIONS_LIMIT),
         ] {
-            if fs::read_dir(&folder).is_ok_and(|entries| entries.count() > limit) {
-                // Only costs one complete check.
-                let _ = fs::remove_dir_all(&folder);
-            }
+            self.forget_beyond(limit, folder);
         }
         let mut text = format!("binary {}\nconfiguration {}\n", last.binary, last.configuration);
         for (rule, path) in &last.failures {

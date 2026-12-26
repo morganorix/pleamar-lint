@@ -83,6 +83,8 @@ struct Inputs {
     texts: BTreeMap<String, String>,
     /// The ignored files too.
     all_files: Vec<String>,
+    /// The files of `all_files` that are not in `files`.
+    left_out: BTreeSet<String>,
     /// The text of each ignored scene that can be read.
     ignored_texts: BTreeMap<String, String>,
     /// What cannot be read among the ignored folders and scenes.
@@ -91,6 +93,7 @@ struct Inputs {
     baseline: Option<String>,
 }
 
+/// Reads all that an answer is made of, the scenes of the ignored folders included.
 fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
     let text = read_text_if_present(configuration)?;
     let read = text.as_deref().map(|text| written_in(configuration, text)).transpose()?;
@@ -105,11 +108,9 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
     let (all_files, mut unread) =
         if ignored == Ignored::default() { (files.clone(), Vec::new()) } else { listed_readable_files(root, &files) };
     let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
-    let ignored_scenes: Vec<&str> = all_files
-        .iter()
-        .map(String::as_str)
-        .filter(|path| !kept.contains(path) && extension(path) == Some("plm"))
-        .collect();
+    let left_out: BTreeSet<String> = all_files.iter().filter(|path| !kept.contains(path.as_str())).cloned().collect();
+    let ignored_scenes: Vec<&str> =
+        left_out.iter().map(String::as_str).filter(|path| extension(path) == Some("plm")).collect();
     let mut ignored_texts = BTreeMap::new();
     for (&path, text) in ignored_scenes.iter().zip(read_each(root, &ignored_scenes)) {
         match text {
@@ -127,6 +128,7 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
         files,
         texts,
         all_files,
+        left_out,
         ignored_texts,
         unread,
         baseline: noted_faults,
@@ -147,7 +149,19 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
 ///
 /// The dates of the files are not part of it: only what is read is.
 fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
-    let Inputs { shown, configuration, written: _, files, texts, all_files, ignored_texts, unread, baseline } = inputs;
+    // `written` and `left_out` follow from the others.
+    let Inputs {
+        shown,
+        configuration,
+        written: _,
+        files,
+        texts,
+        all_files,
+        left_out: _,
+        ignored_texts,
+        unread,
+        baseline,
+    } = inputs;
     let form = if format == Format::Json { "json" } else { "text" };
     let mut parts = vec![fingerprint(program), form.to_owned(), shown.clone()];
     // Each list starts with its length, so that none can be taken for the next one.
@@ -177,6 +191,7 @@ fn answer(inputs: Inputs) -> Report {
         files,
         texts,
         all_files,
+        left_out,
         ignored_texts,
         unread,
         baseline: baseline_text,
@@ -184,8 +199,7 @@ fn answer(inputs: Inputs) -> Report {
     let texts: Vec<(&str, &str)> = texts.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
     let reads = map_all(&texts, read_scene);
 
-    let kept: BTreeSet<&str> = files.iter().map(String::as_str).collect();
-    let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
+    let left_out: BTreeSet<&str> = left_out.iter().map(String::as_str).collect();
     let mut review_start = Review { path: shown, ignored: left_out.len(), ..Review::default() };
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);

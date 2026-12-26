@@ -34,6 +34,10 @@ string_slice = "warn"
 [profile.dev]
 debug = "line-tables-only"
 
+# The program takes its own fingerprint on each run: without this, most of the time of the tests goes there.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 overflow-checks = true
 

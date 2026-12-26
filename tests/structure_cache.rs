@@ -214,6 +214,8 @@ fn a_file_that_can_no_longer_be_read_answers_again() {
 #[test]
 fn a_changed_baseline_answers_again() {
     let project = project("baseline");
+    // Present from the start: only its text changes, not the list of files.
+    project.write(".pleamar-lint/baseline.toml", "");
     changes(&project, || project.write(".pleamar-lint/baseline.toml", "not a baseline ["));
 }
 

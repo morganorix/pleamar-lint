@@ -21,6 +21,7 @@ use crate::model::rules::scene_names::{
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "unused-name";
@@ -90,6 +91,11 @@ fn block_end(found: &[Token], from: usize) -> usize {
     found.len()
 }
 
+/// What every name made from `template` starts with: a cheap test before `can_make`.
+fn fixed_start(template: &str) -> &str {
+    template.split_once(HOLE).map_or(template, |(start, _)| start)
+}
+
 fn previous(found: &[Token], position: usize) -> Option<&Token> {
     position.checked_sub(1).and_then(|before| found.get(before))
 }
@@ -150,13 +156,14 @@ impl Declared {
         self.declarations.push(Declaration { kind, name: name.to_owned(), file: scene.number, line });
     }
 
-    /// Notes the declared names that `written`, at `position` of the file `number`, cites.
-    fn cite(&self, written: &str, number: usize, position: usize, cited: &mut BTreeSet<String>) {
+    /// The declared names that the word `written` may cite, wherever it is written.
+    fn matching(&self, written: &str) -> BTreeSet<&String> {
         let parts: Vec<&str> = written.split('.').collect();
         let mut starts = vec![0];
         starts.extend(
             (1..parts.len()).take_while(|&at| parts.get(at - 1).is_some_and(|part| self.owners.contains(*part))),
         );
+        let mut matching = BTreeSet::new();
         for start in starts {
             for end in start + 1..=parts.len() {
                 let candidate = parts.get(start..end).unwrap_or_default().join(".");
@@ -164,30 +171,45 @@ impl Declared {
                     // The bare counter of a `repeat` could be any name: it tells nothing.
                     continue;
                 }
-                let matching: Vec<&String> = if candidate.contains(HOLE) {
-                    self.names.iter().filter(|name| can_make(&candidate, name)).collect()
+                if candidate.contains(HOLE) {
+                    let fixed = fixed_start(&candidate);
+                    let after = self.names.range::<str, _>((Bound::Included(fixed), Bound::Unbounded));
+                    let near = after.take_while(|name| name.starts_with(fixed));
+                    matching.extend(near.filter(|name| can_make(&candidate, name)));
                 } else {
-                    let made = self.holed.iter().filter(|name| can_make(name, &candidate));
-                    self.names.get(&candidate).into_iter().chain(made).collect()
-                };
-                for name in matching {
-                    if cited.contains(name) {
-                        continue;
-                    }
-                    let is_own = self.own.get(name).is_some_and(|spans| {
-                        spans.iter().any(|&(file, first, last)| file == number && (first..=last).contains(&position))
-                    });
-                    if !is_own {
-                        cited.insert(name.clone());
-                    }
+                    matching.extend(self.names.get(&candidate));
+                    let near = self.holed.iter().filter(|name| candidate.starts_with(fixed_start(name)));
+                    matching.extend(near.filter(|name| can_make(name, &candidate)));
                 }
+            }
+        }
+        matching
+    }
+
+    /// Notes which of the names `matching` a word are cited by it at `position` of the file `number`.
+    fn cite(&self, matching: &BTreeSet<&String>, number: usize, position: usize, cited: &mut BTreeSet<String>) {
+        for &name in matching {
+            if cited.contains(name) {
+                continue;
+            }
+            let is_own = self.own.get(name).is_some_and(|spans| {
+                spans.iter().any(|&(file, first, last)| file == number && (first..=last).contains(&position))
+            });
+            if !is_own {
+                cited.insert(name.clone());
             }
         }
     }
 
     /// The declared names that the scene files cite.
-    fn cited(&self, scenes: &[Scene]) -> BTreeSet<String> {
+    fn cited<'scenes>(&'scenes self, scenes: &'scenes [Scene]) -> BTreeSet<String> {
         let mut cited = BTreeSet::new();
+        // A project writes the same words over and over: each is searched for only once.
+        let mut searched: BTreeMap<&str, BTreeSet<&String>> = BTreeMap::new();
+        let mut note = |written, number, position| {
+            let matching = searched.entry(written).or_insert_with(|| self.matching(written));
+            self.cite(matching, number, position, &mut cited);
+        };
         for scene in scenes {
             for (position, token) in scene.tokens.iter().enumerate() {
                 match &token.kind {
@@ -196,12 +218,12 @@ impl Declared {
                         let is_key = is_mark(scene.tokens.get(position + 1), ":")
                             && starts_statement(previous(&scene.tokens, position));
                         if !is_key {
-                            self.cite(name, scene.number, position, &mut cited);
+                            note(name, scene.number, position);
                         }
                     }
                     Kind::Text { holes, .. } => {
                         for name in holes.iter().filter_map(|hole| name_of(Some(hole))) {
-                            self.cite(name, scene.number, position, &mut cited);
+                            note(name, scene.number, position);
                         }
                     }
                     _ => {}

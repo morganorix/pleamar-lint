@@ -55,6 +55,8 @@ pub(super) fn proposed_lines(proposed: &[Proposal], layering: &Layering, configu
     if layering.rule.is_none() && is_written {
         lines.push(format!("[rules.{kind}]"));
         lines.push("files = [\"**/*.plm\"]".to_owned());
+    } else if layering.is_disabled && is_written {
+        lines.push(format!("# the rule `{rule}` is turned off (`enabled = false`): nothing is checked until it is on"));
     }
     for one in proposed {
         let questions = one.questions.iter().map(|question| format!("# {}", asked(question)));

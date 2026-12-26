@@ -92,13 +92,15 @@ pub fn run(request: &Request) -> Result<Outcome, Error> {
     run_with(request, &[])
 }
 
-/// Keeps the rules that failed last time, and adds their failed files to the scope.
+/// Keeps the rules that failed last time, and adds their failed files to the scope. A rule that failed on its
+/// settings, in the file `configuration`, reads all of its files again.
 fn retry_failures(
     last: &LastRun,
     rules: &mut Vec<ActiveRule>,
     scope: &mut Option<Scope>,
     summary: &mut Summary,
     project: &[String],
+    configuration: &str,
 ) {
     let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
     // A malformed or unused exception is found by reading with any rule, a stale baseline entry by
@@ -113,6 +115,12 @@ fn retry_failures(
         for (_, path) in files {
             *added += usize::from(scope.files.insert(path.clone()));
             scope.touched.insert(path.clone());
+        }
+        let on_settings: BTreeSet<&str> =
+            last.failures.iter().filter(|(_, path)| path == configuration).map(|(rule, _)| rule.as_str()).collect();
+        for rule in rules.iter().filter(|rule| on_settings.contains(rule.name())) {
+            // One file touched is enough for a rule that compares several.
+            scope.touched.extend(project.iter().find(|path| rule.reads(path)).cloned());
         }
     }
 }
@@ -181,7 +189,8 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     let failures_only = request.failures_only && !request.write_baseline && !request.plan;
     let retried = last.as_ref().filter(|last| failures_only && !last.failures.is_empty());
     if let Some(last) = retried {
-        retry_failures(last, &mut rules, &mut decision.scope, &mut decision.summary, &project);
+        let settings = shown(&request.root, &request.configuration);
+        retry_failures(last, &mut rules, &mut decision.scope, &mut decision.summary, &project, &settings);
     }
 
     let usable = cache.as_ref().filter(|_| request.cache && program.is_some() && !request.plan);
@@ -201,6 +210,8 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     // Asked once, by a run that judges the whole project: a part of it has a part of the exceptions.
     let is_whole = request.selection == Selection::All && decision.scope.is_none();
     place_questions(&mut report, is_whole, request, &text);
+    let unplaced = report.findings.extract_if(.., |finding| finding.is_unplaced()).collect();
+    let unplaced = placed_in(unplaced, request, &text);
     if request.plan && errors.is_empty() {
         return planned(request, &project, &rules, report.reported, &mut texts);
     }
@@ -226,6 +237,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         for (is_reported, finding) in misplaced_stages(request, &text, &rules, &configuration)? {
             if is_reported { &mut report.reported } else { &mut report.findings }.push(finding);
         }
+        report.findings.extend(unplaced);
         report.reported.sort();
         report.findings.sort();
     }
@@ -240,20 +252,26 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary, levels }))
 }
 
-/// Gives the questions of `report` about the settings their line of the configuration `text`, or drops
-/// them when the run `is_whole` not.
+/// `findings` about the settings, each at its line of the configuration `text`.
+fn placed_in(findings: Vec<Finding>, request: &Request, text: &str) -> Vec<Finding> {
+    if findings.is_empty() {
+        return findings;
+    }
+    let written = written_orders(text, layer_call::NAME);
+    let path = shown(&request.root, &request.configuration);
+    findings.into_iter().map(|finding| placed(finding, &written, &path, text)).collect()
+}
+
+/// Gives what `report` asks or only reports of the settings its line of the configuration `text`. The
+/// questions are dropped when the run `is_whole` not.
 fn place_questions(report: &mut Report, is_whole: bool, request: &Request, text: &str) {
     for findings in [&mut report.doubts, &mut report.reported] {
-        if !findings.iter().any(Finding::is_unplaced) {
-            continue;
-        }
-        findings.retain(|finding| is_whole || !finding.is_unplaced());
-        let written = written_orders(text, layer_call::NAME);
-        let path = shown(&request.root, &request.configuration);
-        for finding in findings.iter_mut().filter(|finding| finding.is_unplaced()) {
-            *finding = placed(finding.clone(), &written, &path, text);
-        }
-        findings.sort();
+        let (settings, mut others): (Vec<Finding>, Vec<Finding>) =
+            std::mem::take(findings).into_iter().partition(Finding::is_unplaced);
+        let told = settings.into_iter().filter(|finding| is_whole || !finding.doubt).collect();
+        others.extend(placed_in(told, request, text));
+        others.sort();
+        *findings = others;
     }
 }
 

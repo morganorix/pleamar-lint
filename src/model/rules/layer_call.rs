@@ -68,9 +68,16 @@ struct Found<'folders> {
     way: Option<(&'folders str, &'folders str)>,
     /// Whether a written order forbids that call.
     is_written: bool,
+    /// The stage that the written order does not name, when that is what is wrong.
+    unplaced: Option<&'folders str>,
 }
 
-impl Found<'_> {
+impl<'folders> Found<'folders> {
+    /// A sure fault told on `site`.
+    fn new(site: &'folders Site, message: String) -> Self {
+        Self { site, is_doubt: false, message, way: None, is_written: false, unplaced: None }
+    }
+
     /// The call that is wrong.
     fn fault(&self) -> Option<Fault> {
         let (from, to) = self.way?;
@@ -84,13 +91,7 @@ fn of_pair(pair: &Pair) -> Vec<Found<'_>> {
     let Pair { upper, lower, forward, backward, .. } = pair;
     let found = |is_doubt, message: &str| {
         let message = message.to_owned();
-        move |site| Found {
-            site,
-            is_doubt,
-            message: message.clone(),
-            way: Some((lower.as_str(), upper.as_str())),
-            is_written: false,
-        }
+        move |site| Found { is_doubt, way: Some((lower.as_str(), upper.as_str())), ..Found::new(site, message.clone()) }
     };
     if pair.is_clear() {
         let message = format!(
@@ -115,16 +116,16 @@ fn of_breach<'folder>(folder: &str, breach: &'folder Breach) -> Vec<Found<'folde
             let place = if *is_same_rank { "both have the same rank" } else { "it is above" };
             let message = format!("`{caller}` calls `{called}`, which the written order forbids: {place}");
             let way = Some((caller.as_str(), called.as_str()));
-            sites
-                .iter()
-                .map(|site| Found { site, is_doubt: false, message: message.clone(), way, is_written: true })
-                .collect()
+            sites.iter().map(|site| Found { way, is_written: true, ..Found::new(site, message.clone()) }).collect()
         }
         Breach::Unplaced { stage, site } => {
             let folder = if folder.is_empty() { "." } else { folder };
-            let message =
-                format!("`{stage}` has no place in the written order of `{folder}/`: give it one in `stages`");
-            vec![Found { site, is_doubt: false, message, way: None, is_written: true }]
+            let Site { path, line } = site;
+            let message = format!(
+                "`{stage}` has no place in the written order of `{folder}/`, and none of its calls is judged (the \
+                 first: `{path}:{line}`): give it one in `stages`"
+            );
+            vec![Found { unplaced: Some(stage), ..Found::new(site, message) }]
         }
     }
 }
@@ -142,20 +143,15 @@ fn of_folder(folder: &Folder) -> Vec<Found<'_>> {
             links_of(one.links)
         );
         let way = one.stages.first().zip(one.stages.get(1)).map(|(caller, called)| (caller.as_str(), called.as_str()));
-        found.push(Found { site: &one.site, is_doubt: true, message, way, is_written: false });
+        found.push(Found { is_doubt: true, way, ..Found::new(&one.site, message) });
     }
     for one in &folder.skips {
         let message = format!(
             "`{}` calls `{}` over `{}`, which calls it: should this go through `{}`?",
             one.upper, one.lower, one.over, one.over
         );
-        found.push(Found {
-            site: &one.site,
-            is_doubt: true,
-            message,
-            way: Some((&one.upper, &one.lower)),
-            is_written: false,
-        });
+        let way = Some((one.upper.as_str(), one.lower.as_str()));
+        found.push(Found { is_doubt: true, way, ..Found::new(&one.site, message) });
     }
     found
 }
@@ -202,6 +198,9 @@ impl ReadingRule for LayerCall {
             WaysOut::new(project, &maps.read(&scenes), (&calls, &folders), (faults, &self.orders))
         });
         let findings = found.into_iter().map(|one| {
+            if let Some(stage) = one.unplaced {
+                return (one.site.path.clone(), LineFinding::of_setting(stage.to_owned(), one.message));
+            }
             let fault = one.fault();
             let options = ways.as_ref().zip(fault.as_ref()).map(|(ways, fault)| ways.of(fault));
             let finding = if one.is_doubt { LineFinding::doubt } else { LineFinding::new };

@@ -39,6 +39,7 @@ use crate::core::pattern::{Pattern, is_matched};
 use crate::model::ReadFile;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
+use crate::model::facts::file::hidden_in;
 use crate::model::facts::language;
 use crate::model::facts::secrets::without_keys;
 use crate::model::finding::{Finding, LineFinding};
@@ -405,7 +406,7 @@ fn found_together<'files>(
     maps: &Maps<'files>,
 ) -> Vec<Finding> {
     let reads = maps.read(files);
-    let hidden = |quoted| reads.iter().fold(quoted, |shown, file| file.secrets().hide(shown));
+    let hidden = |quoted| hidden_in(&reads, quoted);
     let mut findings = Vec::new();
     let mut allowed = Vec::new();
     for (index, source) in files.iter().enumerate() {
@@ -414,7 +415,11 @@ fn found_together<'files>(
         let finding = located(source.path, &lines, hidden);
         let mut used = BTreeSet::new();
         let own = found.iter().filter(|(found_index, _)| *found_index == index).map(|(_, one)| one.clone());
-        let own: Vec<LineFinding> = own.collect();
+        let (settings, own): (Vec<LineFinding>, Vec<LineFinding>) = own.partition(|one| one.setting().is_some());
+        findings.extend(settings.into_iter().filter_map(|one| {
+            let stage = one.setting()?.to_owned();
+            Some(Finding::of_setting(active.name(), stage, one.message, false))
+        }));
         allowed.extend(own.iter().filter_map(|one| {
             let line = *exceptions.markers_covering(one.line, active.name()).first()?;
             let reason = exceptions.reason(line, active.name())?.to_owned();
@@ -434,7 +439,7 @@ fn found_together<'files>(
     let finding = located("", &[], hidden);
     findings.extend(asked.map(|(stage, question)| {
         let message = finding(0, active.name(), question).message;
-        Finding::of_setting(active.name(), stage, message)
+        Finding::of_setting(active.name(), stage, message, true)
     }));
     findings
 }

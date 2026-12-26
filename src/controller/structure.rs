@@ -5,7 +5,6 @@ use crate::controller::reading::{read_each, read_into};
 use crate::core::fingerprint::{fingerprint, joined};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
-use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::{Ignored, Written};
 use crate::model::error::Error;
@@ -20,6 +19,7 @@ use crate::model::review::{Facts, Review, leave_out, review};
 use crate::model::rules::{ActiveRule, check_read_together, layer_call, rules_of_kind};
 use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
+use crate::model::{ReadFile, hidden_in};
 use crate::service::cache::Cache;
 use crate::service::configuration::written_in;
 use crate::service::cores::spare_a_core;
@@ -70,7 +70,7 @@ pub fn run(
     if let Some(lines) = kept.as_ref().and_then(|(cache, key)| cache.structure(key)) {
         return Ok(lines);
     }
-    let lines = render(&answer(inputs));
+    let lines = answer(inputs, render);
     if let Some((cache, key)) = kept {
         cache.remember_structure(&key, &lines);
     }
@@ -209,17 +209,29 @@ fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
     fingerprint(joined(&parts).as_bytes())
 }
 
-/// The orders of the folders that `configuration` writes. A rule turned off still has a name.
-fn layering_of(configuration: &str) -> Layering {
+/// The orders of the folders that `configuration` writes, and what is not told of them. A rule turned off
+/// still has a name.
+fn layering_of(configuration: &str) -> (Layering, Vec<String>) {
     let rules = written_orders(configuration, layer_call::NAME);
-    let rule = rules.iter().find(|rule| rule.is_enabled).or_else(|| rules.first()).map(|rule| rule.name.clone());
-    let mut orders: Vec<Order> = Vec::new();
-    for one in rules.into_iter().filter(|rule| rule.is_enabled).flat_map(|rule| rule.orders) {
-        if orders.iter().all(|order| order.folder != one.order.folder) {
-            orders.push(one.order);
+    let first = rules.iter().find(|rule| rule.is_enabled).or_else(|| rules.first());
+    let (rule, is_disabled) = (first.map(|rule| rule.name.clone()), first.is_some_and(|rule| !rule.is_enabled));
+    let mut orders: Vec<(String, Order)> = Vec::new();
+    let mut notes = Vec::new();
+    for rule in rules.into_iter().filter(|rule| rule.is_enabled) {
+        for one in rule.orders {
+            let folder = &one.order.folder;
+            if let Some((other, _)) = orders.iter().find(|(_, order)| order.folder == *folder) {
+                let name = &rule.name;
+                notes.push(format!(
+                    "`{other}` and `{name}` both write an order for the folder `{folder}`: only that of `{other}` is \
+                     told here, each checks its own"
+                ));
+            } else {
+                orders.push((rule.name.clone(), one.order));
+            }
         }
     }
-    Layering { orders, rule }
+    (Layering { orders: orders.into_iter().map(|(_, order)| order).collect(), rule, is_disabled }, notes)
 }
 
 /// The rules that hold the written orders of `configuration` and that are turned on.
@@ -244,14 +256,16 @@ fn questions(rules: &[ActiveRule], texts: &BTreeMap<&str, &str>, path: &str, con
             Vec::new()
         }
     });
-    let mut asked: Vec<Finding> =
-        asked.filter(Finding::is_unplaced).map(|finding| placed(finding, &written, path, configuration)).collect();
+    let mut asked: Vec<Finding> = asked
+        .filter(|one| one.is_unplaced() && one.doubt)
+        .map(|finding| placed(finding, &written, path, configuration))
+        .collect();
     asked.sort();
     asked
 }
 
-/// The report on what was read.
-fn answer(inputs: Inputs) -> Report {
+/// The report on what was read, in the lines that `render` makes, where no secret of the scenes is told.
+fn answer(inputs: Inputs, render: impl FnOnce(&Report) -> Vec<String>) -> Vec<String> {
     let Inputs {
         shown,
         configuration,
@@ -270,7 +284,7 @@ fn answer(inputs: Inputs) -> Report {
     let reads = map_all(&texts, read_scene);
 
     let left_out: BTreeSet<&str> = left_out.iter().map(String::as_str).collect();
-    let layering = configuration.as_deref().map(layering_of).unwrap_or_default();
+    let (layering, unsaid) = configuration.as_deref().map(layering_of).unwrap_or_default();
     let orders = layering.orders.clone();
     let every: BTreeMap<&str, &str> =
         texts.iter().copied().chain(luau_texts.iter().map(|(path, text)| (path.as_str(), text.as_str()))).collect();
@@ -278,6 +292,7 @@ fn answer(inputs: Inputs) -> Report {
     let mut review_start = Review { path: shown, ignored: left_out.len(), layering, ..Review::default() };
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);
+    review_start.notes.extend(unsaid);
     review_start.notes.extend(asked.into_iter().map(|one| format!("{}:{}: {}", one.path, one.line, one.message)));
 
     // The map of what is judged, and that of everything: neither needs the other.
@@ -313,7 +328,8 @@ fn answer(inputs: Inputs) -> Report {
         judgement: &advice.judgement,
     };
     let review = review(review_start, &facts);
-    Report { map, advice, review }
+    let lines = render(&Report { map, advice, review });
+    lines.into_iter().map(|line| hidden_in(&reads, line)).collect()
 }
 
 /// The scene `path`, already read: every step takes it.

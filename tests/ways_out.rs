@@ -194,3 +194,34 @@ fn two_runs_tell_the_same_ways_out() {
     assert!(first.1.contains(MOVED), "{}", first.1);
     assert_eq!(first, run());
 }
+
+/// `Row` gives `Card` the color that `Card` reads by its name.
+const TONED: &str = "library Cards {\n    component Card(size) {\n        box { size: size, size; color: tone }\n    \
+                     }\n}\n";
+const TONING: &str = "library Rows {\n    component Row(size) {\n        Card(size: size)\n        prop tone = \
+                      #ff0000\n    }\n}\n";
+
+#[test]
+fn a_call_is_not_raised_past_the_caller_that_gives_a_name() {
+    let changes = [("v/high/card.plm", TONED), ("v/low/row.plm", TONING)];
+    assert!(!kinds("ways-given", &changes).1);
+}
+
+#[test]
+fn a_call_is_not_raised_when_what_it_calls_asks_the_caller() {
+    let card = "library Cards {\n    component Card(size) {\n        Mark(size: size)\n    }\n    component Mark(size) \
+                {\n        box { size: size, size; color: tone }\n    }\n}\n";
+    assert!(!kinds("ways-given-through", &[("v/high/card.plm", card), ("v/low/row.plm", TONING)]).1);
+}
+
+#[test]
+fn a_call_is_raised_when_what_is_called_never_asks_its_caller() {
+    let strict = TONED.replacen("library Cards {\n", "library Cards strict {\n    let tone = #00ff00\n", 1);
+    assert!(kinds("ways-given-strict", &[("v/high/card.plm", &strict), ("v/low/row.plm", TONING)]).1);
+}
+
+#[test]
+fn a_call_is_raised_when_the_scene_gives_the_name() {
+    let scene = SCENE.replace("scene S {\n", "scene S {\n    let tone = #00ff00\n");
+    assert!(kinds("ways-given-scene", &[("v/high/card.plm", TONED), ("s.plm", &scene)]).1);
+}

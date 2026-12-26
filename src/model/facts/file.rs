@@ -7,9 +7,15 @@ use crate::core::{luau, plm};
 use crate::model::facts::luau_code::LuauCode;
 use crate::model::facts::outline::{Step, outline};
 use crate::model::facts::said::Said;
-use crate::model::facts::secrets::Secrets;
+use crate::model::facts::secrets::{Secrets, without_keys};
 use crate::model::source::Source;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+/// `quoted`, which may repeat what any of `reads` holds, without their secrets.
+#[must_use]
+pub fn hidden_in(reads: &[Arc<ReadFile<'_>>], quoted: String) -> String {
+    without_keys(reads.iter().fold(quoted, |shown, file| file.secrets().hide(shown)))
+}
 
 /// A file read, with the trees built from it so far.
 #[derive(Debug)]

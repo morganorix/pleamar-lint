@@ -15,6 +15,8 @@ pub struct LineFinding {
     is_allowable: bool,
     /// The two stages of a written order that the line links against it.
     stages: Option<(String, String)>,
+    /// The stage that the settings of the rule should name: the finding is about them, not about its file.
+    setting: Option<String>,
 }
 
 impl LineFinding {
@@ -29,6 +31,7 @@ impl LineFinding {
             options: Vec::new(),
             is_allowable: false,
             stages: None,
+            setting: None,
         }
     }
 
@@ -78,6 +81,17 @@ impl LineFinding {
         self.stages.as_ref()
     }
 
+    /// A sure fault of the settings of the rule, which do not name `stage`: no exception allows it.
+    #[must_use]
+    pub(crate) fn of_setting(stage: String, message: String) -> Self {
+        Self { setting: Some(stage), ..Self::new(0, message) }
+    }
+
+    /// The stage that the settings should name, when the finding is about them.
+    pub(crate) fn setting(&self) -> Option<&str> {
+        self.setting.as_deref()
+    }
+
     /// The ways out of the finding, empty when the rule tells none.
     #[must_use]
     pub fn options(&self) -> &[String] {
@@ -111,13 +125,13 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// A question of `rule` about what its settings say of `stage`, not about a file: it has no path and
-    /// no line until the text of the configuration, which no rule reads, tells them.
-    pub(crate) fn of_setting(rule: &'static str, stage: String, message: String) -> Self {
-        Self { path: String::new(), line: 0, rule, message, source: stage, doubt: true, options: Vec::new() }
+    /// What `rule` says of `stage` in its settings, a question or a fault, not about a file: it has no path
+    /// and no line until the text of the configuration, which no rule reads, tells them.
+    pub(crate) fn of_setting(rule: &'static str, stage: String, message: String, doubt: bool) -> Self {
+        Self { path: String::new(), line: 0, rule, message, source: stage, doubt, options: Vec::new() }
     }
 
-    /// Whether it is a question about a setting that has not its place yet.
+    /// Whether it is about a setting and has not its place yet.
     #[must_use]
     pub fn is_unplaced(&self) -> bool {
         self.path.is_empty()

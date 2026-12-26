@@ -5,6 +5,7 @@ use super::foundation::{Stage, StageRole};
 use super::project::Placement;
 use crate::core::path::parent_folder;
 use crate::model::layers::Folder;
+use crate::model::orders::is_made;
 use crate::model::structure::{Role, UnitKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -149,16 +150,13 @@ impl Placement<'_> {
             if stages.len() < 2 || layer.is_some_and(|layer| layer.written.is_some()) {
                 continue;
             }
-            let is_there = |stage: &str| {
-                files.iter().any(|path| path.strip_prefix(stage).is_some_and(|below| below.starts_with('/')))
-            };
             let name = |stage: &str| stage.rsplit('/').next().unwrap_or(stage).to_owned();
             found.push(Proposal {
                 ranks: ranks(&stages, layer)
                     .iter()
                     .map(|rank| rank.iter().map(|stage| name(stage)).collect())
                     .collect(),
-                planned: stages.keys().filter(|stage| !is_there(stage)).map(|stage| name(stage)).collect(),
+                planned: stages.keys().filter(|stage| !is_made(stage, files)).map(|stage| name(stage)).collect(),
                 is_called: layer.is_some_and(|layer| !layer.pairs.is_empty()),
                 questions: questions(&stages, layer, &name),
                 folder,

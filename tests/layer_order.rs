@@ -120,7 +120,7 @@ fn calls_between_two_stages_of_one_rank_are_faults_on_each_line() {
 }
 
 #[test]
-fn a_stage_left_out_of_the_order_is_one_fault_and_nothing_else_is_said_of_its_calls() {
+fn a_stage_left_out_of_the_order_is_one_fault_of_the_configuration_and_nothing_else_is_said_of_its_calls() {
     let found = project(
         "order-unplaced",
         &ordered("v", "[\"low\", \"high\"]"),
@@ -134,8 +134,37 @@ fn a_stage_left_out_of_the_order_is_one_fault_and_nothing_else_is_said_of_its_ca
     let (code, output) = check(&found);
     assert_eq!(code, 1, "{output}");
     assert_eq!(told(&output).len(), 1, "{output}");
-    assert!(told(&output)[0].starts_with("v/low/b.plm:3: "), "{output}");
+    // On the line of the folder: no line names the stage.
+    assert!(told(&output)[0].starts_with(".pleamar-lint/config.toml:5: "), "{output}");
     assert!(told(&output)[0].contains("`v/new`") && told(&output)[0].contains("`stages`"), "{output}");
+    assert!(told(&output)[0].contains("`v/low/b.plm:3`"), "{output}");
+}
+
+#[test]
+fn neither_an_exception_nor_the_baseline_silences_a_stage_left_out_of_the_order() {
+    let found = project("order-unplaced-allow", &ordered("v", HIGH_LOW), &[("v/low/b.plm", "B", &["N"])]);
+    found.write("v/new/n.plm", &library("N", &[]));
+    found.write(
+        "v/low/b.plm",
+        "library LB {\n    component B() {\n        // pleamar-lint: allow layer-call -- on purpose\n        N()\n    }\n}\n",
+    );
+    found.write("s.plm", "import \"v/new/n.plm\"\nimport \"v/low/b.plm\"\nscene S {\n}\n");
+    found.commit();
+    let is_told = |arguments: &[&str]| {
+        let (code, output) = found.run(arguments);
+        assert_eq!(code, 1, "{output}");
+        assert!(output.contains("config.toml:5: ") && output.contains("`v/new` has no place"), "{output}");
+    };
+    is_told(&["--all"]);
+    found.run(&["--write-baseline"]);
+    is_told(&["--all"]);
+    // Targeted: nothing has changed since, the run of what failed still tells it.
+    let (code, output) = found.run_with(&[("LINT_FAILURES", std::path::Path::new("1"))], &[]);
+    assert_eq!(code, 1, "{output}");
+    assert!(output.contains("`v/new` has no place"), "{output}");
+    // Targeted by one file changed.
+    found.write("v/new/n.plm", &(library("N", &[]) + "\n// more\n"));
+    is_told(&[]);
 }
 
 #[test]
@@ -185,6 +214,13 @@ fn a_wrong_order_is_refused_like_any_wrong_option() {
         (ordered("v", "[\"a\", [\"b\", \"a\"]]"), "twice"),
         (ordered("v", "[\"a\", \"b/c\"]"), "`/`"),
         (ordered("v", "[\"a\", 3]"), "stages"),
+        (ordered("v", "[\"a\", \"..\"]"), "not the name of a folder"),
+        (ordered("v/", "[\"a\", \"b\"]"), "from the root"),
+        (ordered("/v", "[\"a\", \"b\"]"), "from the root"),
+        (ordered("./v", "[\"a\", \"b\"]"), "from the root"),
+        (ordered("v/../w", "[\"a\", \"b\"]"), "from the root"),
+        (ordered("v//w", "[\"a\", \"b\"]"), "from the root"),
+        (ordered("v\\\\w", "[\"a\", \"b\"]"), "from the root"),
         (ordered("v", "[\"a\", \"b\"]") + two, "two orders"),
         (ordered("v", "[\"a\", \"b\"]") + "planned = [\"c\"]\n", "not in `stages`"),
     ];
@@ -497,4 +533,24 @@ fn an_exception_without_a_written_order_or_of_a_require_asks_as_it_should() {
     }
     let (all, shown) = asked(&found);
     assert_eq!((all.len(), shown.len()), (1, 1), "{all:?} {shown:?}");
+}
+
+#[test]
+fn structure_tells_that_the_rule_of_the_order_is_turned_off() {
+    let pieces: [Piece<'_>; 2] = [("v/high/a.plm", "A", &["B"]), ("v/low/b.plm", "B", &[])];
+    let found = project("order-disabled", &format!("{RULE}enabled = false\n"), &pieces);
+    let block = proposed(&structure(&found, false));
+    assert!(block.contains("# the rule `layer-call` is turned off"), "{block}");
+}
+
+#[test]
+fn structure_tells_that_two_rules_order_the_same_folder() {
+    let other = ordered("v", "[\"high\", \"low\"]").replace("rules.layer-call", "rules.other").replacen(
+        "files =",
+        "kind = \"layer-call\"\nfiles =",
+        1,
+    );
+    let found = project("order-two-rules", &(ordered("v", HIGH_LOW) + &other), &nine_up_one_down());
+    let text = structure(&found, false);
+    assert!(text.contains("`layer-call` and `other` both write an order for the folder `v`"), "{text}");
 }

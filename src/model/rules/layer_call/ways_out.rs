@@ -326,24 +326,17 @@ impl<'run, 'files> WaysOut<'run, 'files> {
     /// Whether `name`, read by `body`, means in the file `there` what it means in the file `here`.
     fn is_same_there(&self, name: &str, body: &Body, here: &str, there: &str) -> bool {
         let declares = |path: &str| self.names.get(path).is_some_and(|names| names.outside.contains(name));
-        let seen = |path: &str, scene: &[String]| -> BTreeSet<String> {
-            let files = self.files.sees(path, scene).into_iter().filter(|file| declares(file));
-            files.map(str::to_owned).collect()
-        };
-        let mut scenes: Vec<&[String]> = self.map.scenes_reading(here).map(|scene| scene.files.as_slice()).collect();
-        if scenes.is_empty() {
-            scenes.push(&[]);
-        }
+        let seen = |path: &str, scene: &[String]| self.declaring_in(name, path, scene);
+        let scenes = self.scenes_of(here);
         if scenes.iter().any(|scene| seen(here, scene) != seen(there, scene)) {
             return false;
         }
         let known: BTreeSet<String> = scenes.iter().flat_map(|scene| seen(here, scene)).collect();
         if known.is_empty() {
             // No file declares it here, but a caller may give it: a strict file never asks its callers.
-            let is_strict = |path: &str| self.files.by_path.get(path).is_some_and(|file| file.is_strict);
             let mut components = self.names.values().flat_map(|names| names.components.values());
             let is_elsewhere = self.names.keys().any(|path| declares(path));
-            let is_alike = is_strict(here) == is_strict(there) || body.own.contains(name);
+            let is_alike = self.is_strict(here) == self.is_strict(there) || body.own.contains(name);
             return !is_elsewhere && (is_alike || !components.any(|one| one.own.contains(name)));
         }
         // What stays in the file left, or is above the new one, would be read upwards.
@@ -364,6 +357,9 @@ impl<'run, 'files> WaysOut<'run, 'files> {
             return None;
         }
         self.calls_of(piece, &target.name)?;
+        if !self.means_the_same_without((passer, from), piece, &calls) {
+            return None;
+        }
         if !self.are_editable(calls.iter().map(|call| call.path.as_str()).chain([from])) {
             return None;
         }
@@ -390,6 +386,68 @@ impl<'run, 'files> WaysOut<'run, 'files> {
              the drawing and the values that `{name}` gives it",
             cited.join(", ")
         ))
+    }
+
+    /// Whether the component `piece`, and those it calls, read nothing that `passer`, of the file `from`, gives
+    /// them by its names: once `calls`, those of `passer`, call `piece` themselves, `passer` is no longer asked.
+    fn means_the_same_without(&self, (passer, from): (usize, &str), piece: usize, calls: &[&CallSite]) -> bool {
+        let body_of = |unit: usize| {
+            let unit = self.map.units.get(unit)?;
+            Some((unit.path.as_str(), self.names.get(unit.path.as_str())?.components.get(&unit.name)?))
+        };
+        let Some((_, giving)) = body_of(passer) else { return false };
+        let mut seen = BTreeSet::from([piece]);
+        let mut next = vec![piece];
+        while let Some(unit) = next.pop() {
+            let Some((path, body)) = body_of(unit) else { return false };
+            // A strict file never asks its callers, nor do those it calls through it.
+            if self.is_strict(path) {
+                continue;
+            }
+            let mut asked = body.names.iter().filter(|name| self.declaring_everywhere(name, path).is_empty());
+            let is_given = |name: &String| {
+                let there = self.declaring_everywhere(name, from);
+                // What the file of `passer` sees must be what each new caller finds first.
+                let is_kept = |call: &&CallSite| {
+                    let is_own = call.from.and_then(body_of).is_some_and(|(_, body)| body.own.contains(name));
+                    !is_own && self.declaring_everywhere(name, &call.path) == there
+                };
+                giving.own.contains(name) || (!there.is_empty() && !calls.iter().all(is_kept))
+            };
+            if asked.any(is_given) {
+                return false;
+            }
+            for call in self.map.calls.iter().filter(|call| call.from == Some(unit)) {
+                if call.is_ambiguous {
+                    return false;
+                }
+                next.extend(call.unit.filter(|called| seen.insert(*called)));
+            }
+        }
+        true
+    }
+
+    fn is_strict(&self, path: &str) -> bool {
+        self.files.by_path.get(path).is_some_and(|file| file.is_strict)
+    }
+
+    /// The files that declare `name`, outside their components, among those that `path` sees with `scene`.
+    fn declaring_in(&self, name: &str, path: &str, scene: &[String]) -> BTreeSet<String> {
+        let declares = |file: &&str| self.names.get(file).is_some_and(|names| names.outside.contains(name));
+        self.files.sees(path, scene).into_iter().filter(declares).map(str::to_owned).collect()
+    }
+
+    /// The same in each scene that reads `path`; empty when a scene has none.
+    fn declaring_everywhere(&self, name: &str, path: &str) -> BTreeSet<String> {
+        let scenes: Vec<BTreeSet<String>> =
+            self.scenes_of(path).into_iter().map(|scene| self.declaring_in(name, path, scene)).collect();
+        if scenes.iter().any(BTreeSet::is_empty) { BTreeSet::new() } else { scenes.into_iter().flatten().collect() }
+    }
+
+    /// The files of each scene that reads `path`: no file, once, when none does.
+    fn scenes_of<'map>(&'map self, path: &'map str) -> Vec<&'map [String]> {
+        let scenes: Vec<&[String]> = self.map.scenes_reading(path).map(|scene| scene.files.as_slice()).collect();
+        if scenes.is_empty() { vec![&[]] } else { scenes }
     }
 
     fn are_editable<'path>(&self, paths: impl IntoIterator<Item = &'path str>) -> bool {

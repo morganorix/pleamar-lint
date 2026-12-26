@@ -213,12 +213,21 @@ fn is_secret_name(name: &str) -> bool {
     SECRET_NAMES.iter().any(|end| letters.ends_with(end))
 }
 
+/// Whether a part of `value` is filled in when it is read, or only shows what to write there: `$NAME`,
+/// `${name}`, `{name}`, `<name>`, `name(x)`.
+fn has_hole(value: &str) -> bool {
+    let is_name = |after: &str| after.starts_with(|first: char| first == '{' || first == '(' || first.is_alphabetic());
+    let is_closed = |(open, close)| value.split_once(open).is_some_and(|(_, after): (_, &str)| after.contains(close));
+    value.split('$').skip(1).any(is_name) || [('{', '}'), ('<', '>'), ('(', ')')].into_iter().any(is_closed)
+}
+
 /// Whether `value` can be a secret, not a sentence, a word, an address or a path.
 fn is_secret_value(value: &str) -> bool {
     let is_place = value.starts_with(['/', '~', '.']) || value.contains("://");
     value.chars().count() >= LEAST_SECRET
         && !is_place
-        && !value.contains(|letter: char| letter.is_whitespace() || "${}<>()\\".contains(letter))
+        && !has_hole(value)
+        && !value.contains(|letter: char| letter.is_whitespace() || letter == '\\')
         && value.contains(|letter: char| letter.is_ascii_alphabetic())
         && value.contains(|letter: char| letter.is_ascii_digit())
 }

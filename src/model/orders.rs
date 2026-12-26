@@ -1,7 +1,7 @@
 //! The order of the folders as a project writes it in its configuration, with `layer-call`: read
 //! as options, and read again with its lines. What the calls do against it is in `model::layers`.
 
-use crate::core::path::extension;
+use crate::core::path::{extension, parent_folder};
 use crate::model::finding::Finding;
 use crate::model::source::line_of;
 use serde::Deserialize;
@@ -34,6 +34,8 @@ pub struct Layering {
     pub orders: Vec<Order>,
     /// The name of a rule that orders the folders, when the configuration has one.
     pub rule: Option<String>,
+    /// Whether that rule is turned off.
+    pub is_disabled: bool,
 }
 
 /// One `[[rules.<name>.options.orders]]` table.
@@ -50,6 +52,13 @@ pub(in crate::model) struct OrderOption {
 fn order_of(option: OrderOption) -> Result<Order, String> {
     let OrderOption { folder, stages, planned } = option;
     let refused = |what: &str| format!("option `orders`, folder `{folder}`: {what}");
+    let is_plain = |name: &str| !matches!(name, "" | "." | "..") && !name.contains('\\');
+    if !folder.is_empty() && !folder.split('/').all(is_plain) {
+        return Err(refused(
+            "write it from the root of the project, such as `src/view`, without `.`, `..` nor a `/` at either end; the \
+             root itself is an empty text",
+        ));
+    }
     let mut named = BTreeSet::new();
     let mut ranks = Vec::new();
     for rank in stages {
@@ -70,6 +79,9 @@ fn order_of(option: OrderOption) -> Result<Order, String> {
             }
             if name.contains('/') {
                 return Err(refused(&format!("stage `{name}` holds a `/`: a stage is a direct subfolder")));
+            }
+            if !is_plain(&name) {
+                return Err(refused(&format!("stage `{name}` is not the name of a folder")));
             }
             if !named.insert(name.clone()) {
                 return Err(refused(&format!("stage `{name}` is named twice")));
@@ -125,14 +137,17 @@ pub struct WrittenOrders {
 }
 
 impl WrittenOrders {
-    /// The line that names the stage `path`, given from the root of the project.
+    /// The line that names the stage `path`, given from the root of the project; that of its folder when no
+    /// order names it.
     fn line_of(&self, path: &str) -> Option<usize> {
         let mut stages = self.orders.iter().flat_map(|one| one.stages.iter().map(|stage| (&one.order, stage)));
-        stages.find(|(order, (name, _))| order.path_of(name) == path).map(|(_, (_, line))| *line)
+        let named = stages.find(|(order, (name, _))| order.path_of(name) == path).map(|(_, (_, line))| *line);
+        let folder = || self.orders.iter().find(|one| one.order.folder == parent_folder(path));
+        named.or_else(|| folder().map(|one| one.folder_line))
     }
 }
 
-/// The question `asked` of a rule about its settings, at the line that names its stage in the
+/// What a rule says of its settings, a question or a fault (`asked`), at the line that names its stage in the
 /// configuration `text`, told as `path`. `written` holds the orders of `text`.
 #[must_use]
 pub fn placed(asked: Finding, written: &[WrittenOrders], path: &str, text: &str) -> Finding {
@@ -210,15 +225,17 @@ pub fn written_orders(text: &str, kind: &str) -> Vec<WrittenOrders> {
     found
 }
 
+/// Whether `folder` is made: it holds a scene or a Luau file. The empty one is the root.
+pub(in crate::model) fn is_made(folder: &str, files: &[String]) -> bool {
+    let mut read = files.iter().filter(|path| matches!(extension(path), Some("plm" | "luau")));
+    read.any(|path| folder.is_empty() || path.strip_prefix(folder).is_some_and(|below| below.starts_with('/')))
+}
+
 /// What is wrong between `written` and the `files` of the project, each with its line and its
 /// message: a folder or a stage that is not there and is not planned, a planned one that is there.
-/// A folder is there when it holds a scene or a Luau file.
 #[must_use]
 pub fn misplaced(written: &WrittenOrder, files: &[String]) -> Vec<(usize, String)> {
-    let is_there = |folder: &str| {
-        let mut read = files.iter().filter(|path| matches!(extension(path), Some("plm" | "luau")));
-        read.any(|path| folder.is_empty() || path.strip_prefix(folder).is_some_and(|below| below.starts_with('/')))
-    };
+    let is_there = |folder: &str| is_made(folder, files);
     let WrittenOrder { order, folder_line, stages, planned } = written;
     let missing = |what: &str, path: &str| {
         format!(
@@ -239,4 +256,16 @@ pub fn misplaced(written: &WrittenOrder, files: &[String]) -> Vec<(usize, String
         is_there(&path).then(|| (*line, format!("stage `{path}` is made: remove it from `planned`")))
     });
     absent.chain(made).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_is_made_by_its_scenes_and_its_logic_only() {
+        let files = ["v/a/notes.md", "v/b/b.plm", "v/c/deep/c.luau", "v/dd/d.plm"].map(str::to_owned);
+        let made: Vec<&str> = ["v/a", "v/b", "v/c", "v/d", ""].into_iter().filter(|one| is_made(one, &files)).collect();
+        assert_eq!(made, ["v/b", "v/c", ""]);
+    }
 }

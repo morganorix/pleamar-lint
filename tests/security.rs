@@ -593,6 +593,37 @@ fn text_that_cannot_be_a_secret_says_nothing() {
     assert_eq!(secrets_in("s.plm", "let password = \"correct7{horse}\"\n"), []);
 }
 
+#[test]
+fn sign_that_fills_nothing_in_does_not_hide_a_secret() {
+    for value in ["correct7(horse", "correct7$9horse", "correct7>horse", "{correct7horse", "correct7horse$"] {
+        let text = format!("local password = \"{value}\"\n");
+        assert_eq!(secrets_in("s.luau", &text).len(), 1, "{text}");
+    }
+    for value in ["<your-token-123>", "${TOKEN_12345}", "token7$NAME", "read7(token)"] {
+        let text = format!("local password = \"{value}\"\n");
+        assert_eq!(secrets_in("s.luau", &text), [], "{text}");
+    }
+}
+
+#[test]
+fn structure_never_repeats_a_secret() {
+    let password = "hunter2secret9";
+    let group = format!("    Login(password: \"{password}\")\n    Mark(size: 4)\n");
+    let scene = format!(
+        "scene S {{\n    component Login(password) {{\n        text {{ text: password }}\n    }}\n    component \
+         Mark(size) {{\n        box {{ size: size, size }}\n    }}\n{}}}\n",
+        group.repeat(4)
+    );
+    let project = Project::new("structure-secret", &[("s.plm", &scene), (".pleamar-lint/config.toml", "")]);
+    let mut shown = String::new();
+    for arguments in [&["--structure"][..], &["--structure", "--format", "json"], &["--structure"]] {
+        shown.push_str(&project.run(arguments).1);
+    }
+    shown.push_str(&every_text(&project.0, &["s.plm"]));
+    assert!(shown.contains("<text of `password`>"), "{shown}");
+    assert!(!shown.contains(password), "{shown}");
+}
+
 /// The text of every file under `folder`, the ones named in `but` left out.
 fn every_text(folder: &Path, but: &[&str]) -> String {
     let mut kept = String::new();

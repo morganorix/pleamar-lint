@@ -41,4 +41,4 @@ pub mod tool;
 pub mod triage;
 pub mod values;
 
-pub use facts::file::ReadFile;
+pub use facts::file::{ReadFile, hidden_in};

@@ -910,7 +910,9 @@ In that folder the written order replaces the deduction: no majority, no circle,
 
 - A call to a **higher rank**, or to another stage of the **same rank**, is a **fault** on each line, however many
   calls go that way. A call to any lower rank is allowed.
-- A stage that takes part in a call and has no place in the order: one **fault**, on its first call.
+- A stage that takes part in a call and has no place in the order: one **fault**, on the line of the folder in the
+  configuration, with its first call. None of its calls is judged until it has a place, so no exception and no baseline
+  silences it.
 - A folder or a stage that holds no `.plm` nor `.luau` file (renamed, mistyped) is a **fault** on its line of the
   configuration, unless it is in `planned`; a stage in `planned` that is made is one too, until it is removed from
   there. They are told by every check, even of a few files; no exception and no baseline silences them.
@@ -921,7 +923,8 @@ In that folder the written order replaces the deduction: no majority, no circle,
   `--all` and `--structure`, fails no run, and no exception hides it. The order is never changed by the linter. The option
   `max_exceptions` (a whole number, 1 or more; default 3) sets from how many.
 - Refused, with exit code 2: fewer than two ranks, an empty rank, a stage named twice or holding a `/`, a planned stage
-  that is not in `stages`, two orders for one folder, a `max_exceptions` of 0.
+  that is not in `stages`, two orders for one folder, a `folder` that is not written from the root of the project (`./v`,
+  `/v`, `v/`, `v/../w`), a `max_exceptions` of 0.
 
 ### The ways out of a call up
 
@@ -929,8 +932,8 @@ Under a fault of this rule between two `.plm`, `option:` lines tell what can be 
 
 - **move** the called component down to the file of its caller, with the `import` to add: only when all that it uses is
   seen from there, no name is taken, and it writes no path;
-- **call** it where the caller is called, higher up, not in the caller: only when a stage high enough does call it. What
-  the text does not show (the place on screen, what the caller passes) is said as `not checked`;
+- **call** it where the caller is called, higher up, not in the caller: only when a stage high enough does call it, and
+  when neither the called component nor what it calls reads a name that its caller gives it. What the text does not show (the place on screen, what the caller passes) is said as `not checked`;
 - **keep** it: the exception to write above the call, without its reason, which is yours to give. Always the last.
 
 A way that cannot be is not told. They change neither the message, nor the baseline, nor the exit code.
@@ -1050,10 +1053,11 @@ keeps it. Any text file can be given to the rule; comments are read too.
   or Slack (`xoxb-`), a key of AWS (`AKIA`) or Anthropic (`sk-ant-`). The length and the characters count: a start alone, or
   a made-up key (`ghp_xxxx`, a row such as `ABCDEF`, the end `EXAMPLE`) is none.
 - **A name that says a secret** (`password`, `token`, `apiKey`...) and receives a text of 12 characters or more, without
-  space, that mixes letters and digits, is a **doubt**.
+  space, that mixes letters and digits, is a **doubt**. A text with a part to fill in (`$NAME`, `{name}`, `<name>`,
+  `name(x)`) is none.
 
 The secret is not repeated in a finding, in the cache nor in the baseline: a finding holds the kind of the key with its
-fingerprint, or the name that receives the text. The findings of the other rules show `<GitHub token>` or
+fingerprint, or the name that receives the text. The findings of the other rules and `--structure` show `<GitHub token>` or
 ``<text of `password`>`` instead, also where they cut it; only the last line of a private key, when it is shorter than 12
 characters, can be quoted. The rule has no option.
 

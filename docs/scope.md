@@ -17,7 +17,7 @@ Names are whole words `[A-Za-z_][A-Za-z0-9_]*`, of any case; comments count. Whe
 `LINT_ADD="f1 f2"` (paths from the root; an unknown one is an error).
 
 Rules that compare several files read all their files as soon as one of them changed (and are served from the cache when
-none of those files, nor anything they declare reading, differs from a clean run). A rule whose `references` file
+none of those files, nor anything else they rest on, differs from the run that was remembered). A rule whose `references` file
 changed reads all its files too.
 
 ## When everything is checked
@@ -43,26 +43,33 @@ Writes only the files of the scope on the standard output, for other tools (targ
 
 ## Cache
 
-A file without a fault is remembered under `$(git rev-parse --git-dir)/pleamar-lint/` (never committed, one per
+What the rules found in a file is remembered under `$(git rev-parse --git-dir)/pleamar-lint/` (never committed, one per
 worktree), keyed by the SHA-256 of its content, path, program, configuration, reference files and the names of the rules that
 judged it. It is then not read again by the rules that check one file. `LINT_CACHE=0` turns it off.
 Without a repository there is no cache. Past 10 000 remembered results, all are forgotten.
 
-Its doubts are remembered with it: they are shown again at each run without running the rules, until something in the key
-changes. An entry that cannot be read back whole is not believed: the rules look again.
+Faults and doubts are remembered alike: they are shown again at each run without running the rules, until something in the
+key changes. An entry that cannot be read back whole is not believed: the rules look again.
 
-A result with a fault is never remembered: a file whose faults are all noted by [the baseline](baseline.md) is not clean, so it
-is checked again each time, and neither the cache nor the baseline can hide the other (a stale entry is found even when
-its file is cached clean).
+A finding quotes the line it is about, so that line is written there too, and stays until all is forgotten, even once the
+file has changed. A secret that the lint recognizes in the files the rule judged is taken out first; one that it does not
+recognize there is written as it is. The folder is inside git's own, on this machine only: remove it to forget everything.
+
+[The baseline](baseline.md) is applied after the cache, to what comes from it as to the rest: neither can hide the other (a
+stale entry is found even when the result of its file is remembered).
 
 The answer of `--structure` is kept there too, whole ([structure.md](structure.md)).
 
 ### Rules comparing several files
 
-Their result without a fault is remembered too, with its doubts, under a key made of the program, the configuration (so the options of the rule),
+Their result is remembered too, under a key made of the program, the configuration (so the options of the rule),
 the name of the rule, the path and content of **every file it is given** (a reference file included) and what the rule
 declares reading besides (`Rule::cache_inputs`: an external program, a variable). Any change to one of them is another
-key: the rule runs again. A rule that found a fault is never remembered.
+key: the rule runs again.
+
+`file-dependency` and `unused-permission` also ask whether a file they are not given exists (an ignored or excluded one).
+Each question is remembered with its answer, and asked again before the result is used: one different answer, and the
+rule runs again.
 
 `Rule::cache_inputs` returns `None` by default. For a rule comparing several files that means "undeclared": it is not
 cached, since it might read anything (a program, a variable). The rules of the program (`duplicate`, `same-value`,
@@ -85,7 +92,7 @@ folder of each file and in every folder above it, up to `/`, whether they exist 
 that every file the tools read is declared).
 
 A tool that cannot run does not hide the other rules: their findings come first, then one error line per such rule, exit
-code 2. Nothing is kept as clean, `--write-baseline` is refused, and `LINT_FAILURES=1` runs that rule again.
+code 2. Nothing is kept for that rule, `--write-baseline` is refused, and `LINT_FAILURES=1` runs that rule again.
 
 ## Retry
 

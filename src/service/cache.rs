@@ -1,18 +1,23 @@
-//! What is remembered between runs, under git's data folder: results without a fault, with their
-//! doubts, what `--structure` answered, and the last run.
+//! What is remembered between runs, under git's data folder: the results of the rules, what
+//! `--structure` answered, and the last run.
 //! Every write goes through a temporary file then a rename, so that two runs cannot mix.
 //! The cache only saves time: a failed write is ignored.
 
 use crate::core::fingerprint::fingerprint;
+use crate::model::exception;
 use crate::model::finding::Finding;
 use crate::model::tool::ToolOutput;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Clean results kept: each changed content adds one, and none is removed one by one.
-const CLEAN_LIMIT: usize = 10_000;
+/// The folder of the results of the rules: its name is of the time when only those without a fault were kept.
+const RESULTS: &str = "clean";
+
+/// Results kept: each changed content adds one, and none is removed one by one.
+const RESULT_LIMIT: usize = 10_000;
 
 /// Files of definitions kept: each changed scene adds one.
 const DEFINITIONS_LIMIT: usize = 50;
@@ -20,20 +25,31 @@ const DEFINITIONS_LIMIT: usize = 50;
 /// Answers of `--structure` kept: each changed project adds one for each form.
 const STRUCTURE_LIMIT: usize = 50;
 
-/// The doubts of a result without a fault, as they are written.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct KeptDoubts {
-    doubts: Vec<KeptDoubt>,
+/// What rules found, and what they asked of the disk to find it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptResult {
+    /// The findings, faults and doubts.
+    pub findings: Vec<Finding>,
+    /// Each path asked about besides the files read, and whether it was a file.
+    pub asked: BTreeMap<String, bool>,
 }
 
-/// One doubt, as it is written.
+/// A [`KeptResult`], as it is written.
 #[derive(Debug, Serialize, Deserialize)]
-struct KeptDoubt {
+struct WrittenResult {
+    asked: BTreeMap<String, bool>,
+    findings: Vec<WrittenFinding>,
+}
+
+/// One finding, as it is written.
+#[derive(Debug, Serialize, Deserialize)]
+struct WrittenFinding {
     path: String,
     line: usize,
     rule: String,
     message: String,
     source: String,
+    doubt: bool,
     #[serde(default)]
     options: Vec<String>,
 }
@@ -62,46 +78,47 @@ impl Cache {
         Self { folder: data_folder.join("pleamar-lint") }
     }
 
-    /// The doubts of the result of `key`, which had no fault, made by some of `rules`. `None` when nothing
-    /// was kept or what was kept cannot be read back whole: the rules must look again.
+    /// The result of `key`, made by some of `rules`. `None` when nothing was kept or what was kept cannot
+    /// be read back whole: the rules must look again.
     #[must_use]
-    pub fn doubts(&self, key: &str, rules: &[&'static str]) -> Option<Vec<Finding>> {
-        let body = self.checked("clean", key)?;
+    pub fn result(&self, key: &str, rules: &[&'static str]) -> Option<KeptResult> {
+        let body = self.checked(RESULTS, key)?;
         if body.is_empty() {
-            return Some(Vec::new());
+            return Some(KeptResult::default());
         }
-        let kept: KeptDoubts = toml::from_str(&body).ok()?;
-        let read = |one: KeptDoubt| {
-            let rule = rules.iter().copied().find(|rule| *rule == one.rule)?;
-            let KeptDoubt { path, line, message, source, options, .. } = one;
-            Some(Finding { path, line, rule, message, source, doubt: true, options })
+        let written: WrittenResult = toml::from_str(&body).ok()?;
+        let read = |one: WrittenFinding| {
+            let mut names = rules.iter().copied().chain([exception::RULE]);
+            let rule = names.find(|rule| *rule == one.rule)?;
+            let WrittenFinding { path, line, message, source, doubt, options, .. } = one;
+            Some(Finding { path, line, rule, message, source, doubt, options })
         };
-        kept.doubts.into_iter().map(read).collect()
+        let findings = written.findings.into_iter().map(read).collect::<Option<_>>()?;
+        Some(KeptResult { findings, asked: written.asked })
     }
 
-    /// Remembers the result of `key` when `findings` holds no fault: the doubts are kept to be shown again.
-    pub fn remember_faultless(&self, key: &str, findings: &[Finding]) {
-        if findings.iter().any(|finding| !finding.doubt) {
-            return;
-        }
-        let kept = |finding: &Finding| KeptDoubt {
+    /// Remembers `result` as the one of `key`.
+    pub fn remember(&self, key: &str, result: &KeptResult) {
+        let write = |finding: &Finding| WrittenFinding {
             path: finding.path.clone(),
             line: finding.line,
             rule: finding.rule.to_owned(),
             message: finding.message.clone(),
             source: finding.source.clone(),
+            doubt: finding.doubt,
             options: finding.options.clone(),
         };
-        let body = if findings.is_empty() {
+        let body = if *result == KeptResult::default() {
             String::new()
         } else {
-            let Ok(body) = toml::to_string(&KeptDoubts { doubts: findings.iter().map(kept).collect() }) else {
+            let findings = result.findings.iter().map(write).collect();
+            let Ok(body) = toml::to_string(&WrittenResult { asked: result.asked.clone(), findings }) else {
                 // Nothing to do: the next run checks again.
                 return;
             };
             body
         };
-        self.keep("clean", key, &body);
+        self.keep(RESULTS, key, &body);
     }
 
     /// What a tool said for `key`, even when it found faults; `None` when nothing was kept or what was
@@ -207,11 +224,11 @@ impl Cache {
         Some(last)
     }
 
-    /// Records `last` as the last run. Forgets the clean results once they pile up.
+    /// Records `last` as the last run. Forgets the results once they pile up.
     pub fn record(&self, last: &LastRun) {
         for (folder, limit) in [
-            ("clean", CLEAN_LIMIT),
-            ("output", CLEAN_LIMIT),
+            (RESULTS, RESULT_LIMIT),
+            ("output", RESULT_LIMIT),
             ("definitions", DEFINITIONS_LIMIT),
             ("programs", DEFINITIONS_LIMIT),
         ] {

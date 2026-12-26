@@ -38,8 +38,8 @@ This covers the rules of a project (`docs/project-rules.md`) too: their binary r
 - An entry for an `exception` finding that was fixed is not reported as stale: the exceptions are judged in every file, not
   by a rule that read it, so the baseline cannot tell. Remove such an entry by hand, or write the baseline again.
 - The name `baseline` is reserved (like `exception`): no rule may have it.
-- The baseline is read at each run, so editing it takes effect on the next one. A file whose faults are all noted is
-  not clean, hence never cached as clean ([scope.md](scope.md)). Changing `.pleamar-lint/` since `LINT_BASE`
+- The baseline is read at each run and applied after the cache ([scope.md](scope.md)), so editing it takes effect on the next one.
+  Changing `.pleamar-lint/` since `LINT_BASE`
   makes the scope everything, as for the configuration.
 - A normal run never writes the file.
 

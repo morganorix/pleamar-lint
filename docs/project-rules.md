@@ -27,7 +27,7 @@ binary): do not run it on a project you do not trust.
   built, a run costs the same as without project rules.
 - A crate that does not build stops the run: one line `pleamar-lint: error: project rules: build failed: ...`
   (the first error of cargo), exit code 2.
-- The binary contains the program: a changed crate changes it, so the cache of clean results is not reused and the
+- The binary contains the program: a changed crate changes it, so the cache of results is not reused and the
   scope is everything for that run ([scope.md](scope.md)).
 
 ## The crate
@@ -73,8 +73,8 @@ field: it has private fields.
 
 ## Cache of a rule comparing several files
 
-A rule that checks one file is remembered clean per file content. A rule comparing several files
-(`several_files`) is remembered clean only if it **asks for it**: `fn cache_inputs(&self) -> Option<Vec<String>>`
+The result of a rule that checks one file is remembered per file content. A rule comparing several files
+(`several_files`) is remembered only if it **asks for it**: `fn cache_inputs(&self) -> Option<Vec<String>>`
 returns `None` by default, which means "I may read anything" (a program, a variable, the clock), so the rule runs at
 every pass. Returning `Some(parts)` promises that the result depends only on the files it is given, its references,
 its options and these `parts` (one text per other input: the content or version of the external program, the value

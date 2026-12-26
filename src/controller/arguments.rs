@@ -105,7 +105,7 @@ pub struct Request {
     pub added: Vec<String>,
     /// Only write the files of the scope (`--scope`).
     pub list_only: bool,
-    /// Whether clean results are remembered (off with `LINT_CACHE=0`).
+    /// Whether results are remembered (off with `LINT_CACHE=0`).
     pub cache: bool,
     /// Only run the rules that failed last time (`LINT_FAILURES=1`).
     pub failures_only: bool,

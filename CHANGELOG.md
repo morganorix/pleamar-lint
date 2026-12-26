@@ -11,6 +11,9 @@ All notable changes to this project are written here. The format follows
 - `--structure`, step 5: a new `pages/` folder is written like the other folders of the project, not like its files.
 - `--structure` keeps its answer under git's folder and gives it back at once while nothing that can change it has
   changed. `LINT_CACHE=0` turns it off.
+- Results with faults are remembered like the others, and so are those of `file-dependency` and `unused-permission`,
+  which are used again only while each file they asked about is still there, or still absent. A run where nothing changed
+  is faster; its output is the same.
 - A run reads each file once and cuts it once, whatever the number of rules; `layer-call`, `redrawn-shape` and
   `redrawn-motion` share one map when they judge the same files. No output changes.
 - `--structure` judges the scenes and the components side by side, and `--all` no longer holds every rule comparing

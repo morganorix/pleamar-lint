@@ -164,7 +164,7 @@ impl<'files> Dependencies<'_, 'files> {
         let mut found = self.of_folders(&links, "require", &circles, &[]);
         let is_unread = |one: &Missing<'_>| {
             let mut files = one.folders.iter().filter_map(|folder| module_file(folder, one.module));
-            files.any(|file| self.maps.is_unread_file(NAME, &file))
+            files.any(|file| self.maps.is_unread_file(&file))
         };
         let missing = requires.missing.iter().filter(|one| !is_unread(one));
         found.extend(missing.map(|one| (one.file, LineFinding::new(one.line, not_found(one)))));

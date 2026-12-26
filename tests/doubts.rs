@@ -353,12 +353,12 @@ fn kept_doubts_come_back_whole_without_running_the_rule_until_something_changes(
     assert_eq!(counted(&project), (Vec::new(), Vec::new(), [1, 1]));
     assert_eq!(counted(&project), (Vec::new(), Vec::new(), [0, 0]));
 
-    // With a fault beside it, nothing is kept: a fault is always looked for again.
-    project.write("a.sh", "# TODO\n# BAD\n");
-    for _ in 0..2 {
-        let (faults, doubts, ran) = counted(&project);
-        assert_eq!((faults.len(), doubts.len(), ran), (2, 2, [1, 1]));
-    }
+    // Faults and exceptions come back whole too, doubts beside them, and no rule runs.
+    project.write("a.sh", "# TODO\n# BAD\n# pleamar-lint: allow counting -- nothing here\ntrue\n");
+    let (faults, doubts, ran) = counted(&project);
+    assert_eq!((faults.len(), doubts.len(), ran), (3, 2, [1, 1]), "{faults:?}");
+    assert!(faults.iter().any(|fault| fault.rule == "exception"), "{faults:?}");
+    assert_eq!(counted(&project), (faults, doubts, [0, 0]));
 }
 
 #[test]

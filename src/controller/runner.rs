@@ -22,7 +22,7 @@ use crate::model::rules::{
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::source::Source;
 use crate::model::tool::ToolRule;
-use crate::service::cache::{Cache, LastRun};
+use crate::service::cache::{Cache, KeptResult, LastRun};
 use crate::service::cores::spare_a_core;
 use crate::service::files::{
     is_folder, listed_files, read_text, read_text_if_present, running_program, write_text_atomically,
@@ -54,7 +54,7 @@ pub enum Outcome {
         total: usize,
     },
     /// Some rule's program failed: the findings of the other rules, then why those did not run.
-    /// Nothing was kept as clean for the failed rules, and no baseline was written.
+    /// Nothing was kept for the failed rules, and no baseline was written.
     Incomplete {
         /// Findings and counts, of the rules that ran.
         report: Report,
@@ -194,13 +194,13 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     }
 
     let usable = cache.as_ref().filter(|_| request.cache && program.is_some() && !request.plan);
-    // Definitions need a folder even without git; outputs are kept only where clean results are.
+    // Definitions need a folder even without git; outputs are kept only where results are.
     let storage = match &cache {
         Some(cache) => cache.clone(),
         None => Cache::new(&project_rules::user_cache_folder()?),
     };
     let remembered = Remembered {
-        clean: usable.map(|cache| (cache, &current)),
+        results: usable.map(|cache| (cache, &current)),
         storage: &storage,
         outputs: request.cache && cache.is_some() && !request.plan,
         every_rule: retried.is_none() && !request.write_baseline,
@@ -377,18 +377,18 @@ fn listed(scope: Option<Scope>, summary: Summary, project: Vec<String>) -> Outco
 
 /// What earlier runs left that this one may use.
 struct Remembered<'run> {
-    /// Clean results, with the state of this run.
-    clean: Option<(&'run Cache, &'run LastRun)>,
+    /// The results of the rules, with the state of this run.
+    results: Option<(&'run Cache, &'run LastRun)>,
     /// Where the outputs of tools and the definitions are kept.
     storage: &'run Cache,
     /// Whether the outputs kept may be used.
     outputs: bool,
-    /// Whether every rule runs, so that a file found without fault may be remembered.
+    /// Whether every rule runs, so that what they find may be remembered.
     every_rule: bool,
 }
 
-/// Checks each file with the rules that read it in this scope. A file whose rules comparing one
-/// file found no fault on the same contents is not checked again by them: their doubts come from the cache.
+/// Checks each file with the rules that read it in this scope. What the rules comparing one file found on
+/// the same contents comes from the cache.
 fn check(
     request: &Request,
     project: &[String],
@@ -398,7 +398,7 @@ fn check(
     remembered: &Remembered<'_>,
     texts: &mut BTreeMap<String, String>,
 ) -> Result<Checking, Error> {
-    let Remembered { clean: cache, every_rule, .. } = *remembered;
+    let Remembered { results: cache, every_rule, .. } = *remembered;
     let known_rules: &[&str] = &configuration.names();
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
@@ -438,7 +438,7 @@ fn check(
     // Texts of the files read by a rule comparing several files, checked together at the end.
     let mut together: BTreeMap<&str, &str> = BTreeMap::new();
     let mut report = Report { rule_count: rules.len(), ..Report::default() };
-    // `(rule, file)` of each file a rule read whole in this run, known clean or not.
+    // `(rule, file)` of each file a rule read whole in this run, kept or not.
     let judged: BTreeSet<(String, String)> = files
         .iter()
         .flat_map(|(path, file_rules)| file_rules.iter().map(|rule| (rule.name().to_owned(), (*path).to_owned())))
@@ -451,7 +451,7 @@ fn check(
         let key = cache.map(|(cache, current)| {
             let mut parts = vec![current.binary.clone(), current.configuration.clone(), relative_path.to_owned()];
             parts.push(fingerprint(text.as_bytes()));
-            // Clean only for the rules that judged it: in another scope, others may read it.
+            // The result of the rules that judged it: in another scope, others may read it.
             for rule in file_rules.iter().filter(|rule| !rule.rule().several_files()) {
                 parts.push(rule.name().to_owned());
                 parts.extend(written_inputs(rule));
@@ -465,16 +465,17 @@ fn check(
         });
         let known = key.as_ref().and_then(|(cache, key)| {
             let names: Vec<&'static str> = file_rules.iter().map(ActiveRule::name).collect();
-            cache.doubts(key, &names)
+            cache.result(key, &names).map(|kept| kept.findings)
         });
         // `check_file` leaves the rules comparing several files out: their findings come later.
         let found = known.unwrap_or_else(|| {
             let findings = check_read_file(&ReadFile::new(relative_path, text), file_rules, context);
+            let result = KeptResult { findings, ..KeptResult::default() };
             // A run of the failed rules only says nothing of the others.
             if let Some((cache, key)) = key.filter(|_| every_rule) {
-                cache.remember_faultless(&key, &findings);
+                cache.remember(&key, &result);
             }
-            findings
+            result.findings
         });
         let kept = file_rules.iter().any(|rule| rule.rule().several_files()).then_some((relative_path, text));
         (found, kept)
@@ -497,7 +498,7 @@ fn check(
         maps: Maps::beside(|path| request.root.join(path).is_file()),
         references: &references,
         known_rules,
-        clean: cache,
+        results: cache,
         every_rule,
     };
     let (findings, errors) = comparison.findings(rules);
@@ -522,7 +523,7 @@ fn sort_out(report: &mut Report, rules: &[ActiveRule]) {
 /// What `check` gives.
 struct Checking {
     report: Report,
-    /// `(rule, file)` of each file a rule read whole, known clean or not.
+    /// `(rule, file)` of each file a rule read whole, kept or not.
     judged: BTreeSet<(String, String)>,
     /// The rules whose program failed.
     errors: Vec<Error>,
@@ -541,7 +542,7 @@ struct Comparison<'run> {
     /// Fingerprint of each reference file.
     references: &'run BTreeMap<&'run str, String>,
     known_rules: &'run [&'run str],
-    clean: Option<(&'run Cache, &'run LastRun)>,
+    results: Option<(&'run Cache, &'run LastRun)>,
     every_rule: bool,
 }
 
@@ -590,26 +591,30 @@ impl<'run> Comparison<'run> {
         (findings, errors)
     }
 
-    /// The findings of `rule`: those of the cache, only doubts, when its files had no fault on the same contents.
+    /// The findings of `rule`: those of the cache when it judged the same contents, and when what it asked of
+    /// the disk still has the same answers.
     fn findings_of(&self, rule: &ActiveRule, definitions: Option<&Definitions>) -> Result<Vec<Finding>, Error> {
         let files = self.files_of(rule);
-        let key = self.clean.and_then(|(cache, current)| {
+        let key = self.results.and_then(|(cache, current)| {
             several_key(rule, &files, current, self.references).map(|key| (cache, fingerprint(key.as_bytes())))
         });
-        if let Some(doubts) = key.as_ref().and_then(|(cache, key)| cache.doubts(key, &[rule.name()])) {
-            return Ok(doubts);
+        let holds = |kept: &KeptResult| kept.asked.iter().all(|(path, &is_there)| self.maps.is_file(path) == is_there);
+        let kept = key.as_ref().and_then(|(cache, key)| cache.result(key, &[rule.name()]));
+        if let Some(kept) = kept.filter(holds) {
+            return Ok(kept.findings);
         }
+        let maps = self.maps.for_one_rule();
         let findings = if let Some(tool) = rule.rule().tool() {
             let found = tools::run(rule.name(), tool, &self.environment, &files, definitions)?;
             check_found(rule, &files, &found, self.known_rules)
         } else {
-            check_read_together(rule, &files, self.known_rules, &self.maps)
+            check_read_together(rule, &files, self.known_rules, &maps)
         };
-        let is_whole = self.every_rule && !self.maps.has_looked_beyond(rule.name());
-        if let Some((cache, key)) = key.filter(|_| is_whole) {
-            cache.remember_faultless(&key, &findings);
+        let result = KeptResult { findings, asked: maps.asked() };
+        if let Some((cache, key)) = key.filter(|_| self.every_rule) {
+            cache.remember(&key, &result);
         }
-        Ok(findings)
+        Ok(result.findings)
     }
 
     /// The files that `rule` reads in this scope: all of its files, or those the scope gives it. A file
@@ -631,7 +636,7 @@ fn written_inputs(rule: &ActiveRule) -> Vec<String> {
     written
 }
 
-/// What a clean result of a rule comparing several files depends on: the program, the
+/// What the result of a rule comparing several files depends on: the program, the
 /// configuration (so the options), the rule, what it declares reading besides its files, and the
 /// path and fingerprint of each file it is given and of each reference. `None` when the rule does
 /// not declare its inputs: it is not cached.

@@ -155,7 +155,7 @@ impl<'run, 'files> Project<'run, 'files> {
             if let Some(start) = self.links.number(&path) {
                 let next = |file: usize| self.requires.get(&file).into_iter().flatten().copied();
                 reached.logics.extend(self.links.follow(start, next));
-            } else if self.maps.is_unread_file(NAME, &path) {
+            } else if self.maps.is_unread_file(&path) {
                 reached.unread = Some(self.path(host));
             }
         }

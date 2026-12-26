@@ -5,7 +5,7 @@
 //! The entries are one list in the order of the text, each naming its parent: nothing here goes down a
 //! level by calling itself, so a block opened thousands of times cannot end the program.
 
-use super::{Cut, Kind, Token, is_mark, lex, name_of, split_tokens};
+use super::{Cut, Kind, Token, is_mark, lex, name_of};
 use std::ops::Range;
 
 /// What an entry is; the ranges are positions in [`Tree::words`].
@@ -102,32 +102,20 @@ impl<'text> Tree<'text> {
         (line, column + 1)
     }
 
-    /// The words as [`split_tokens`] cuts them, from the words already read: only those the two
-    /// cuts see differently (`$`, `.7`, `].x`, holes, refused characters) are cut again.
+    /// The words with what is written of each, and with the ends of line that [`Self::words`] leaves out,
+    /// one [`Kind::Line`] for those between two words: for a reader that counts on the lines.
     #[must_use]
-    pub fn split_words(&self) -> Vec<Token> {
-        let mut found = Vec::with_capacity(self.words.len());
+    pub fn words_by_line(&self) -> Vec<(Token, &'text str)> {
+        let mut found: Vec<(Token, &'text str)> = Vec::with_capacity(self.words.len());
         for (word, span) in self.words.iter().zip(&self.spans) {
-            let differs = match &word.kind {
-                Kind::Name(name) => name.starts_with('.') || name.contains('$'),
-                Kind::Number(number) => number.starts_with('.'),
-                Kind::Text { written, .. } => written.contains('{'),
-                Kind::Other(_) => true,
-                Kind::Colour(_) | Kind::Mark(_) | Kind::Line => false,
-            };
-            if !differs {
-                found.push(word.clone());
-                continue;
+            if let Some((before, _)) = found.last()
+                && before.kind != Kind::Line
+                && before.line < word.line
+            {
+                let line = before.line;
+                found.push((Token { kind: Kind::Line, line }, "\n"));
             }
-            for mut token in split_tokens(self.text.get(span.clone()).unwrap_or_default()) {
-                token.line = word.line;
-                if let Kind::Text { holes, .. } = &mut token.kind {
-                    for hole in holes {
-                        hole.line = word.line;
-                    }
-                }
-                found.push(token);
-            }
+            found.push((word.clone(), self.text.get(span.clone()).unwrap_or_default()));
         }
         found
     }
@@ -275,6 +263,15 @@ mod tests {
     #[test]
     fn a_line_in_parentheses_ends_nothing() {
         assert_eq!(outline("let a = (1,\n 2)\nb: 3"), ["0 let a = ( 1 , 2 )", "0 b = 3"]);
+    }
+
+    #[test]
+    fn the_ends_of_line_left_out_come_back_once() {
+        let kinds = |text: &str| {
+            let tree = Tree::read(text);
+            tree.words_by_line().iter().map(|(_, written)| (*written).to_owned()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(kinds("f(\n\n a: 1, // why\n b)\nbox\n\n{ }"), "f ( \n a : 1 , \n b ) \n box \n { }");
     }
 
     #[test]

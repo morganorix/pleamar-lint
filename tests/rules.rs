@@ -1447,6 +1447,12 @@ fn undeclared_write_hints_are_a_model() {
     assert_eq!(scene_lines("undeclared-write", "", scene, logic), [4]);
 }
 
+#[test]
+fn undeclared_write_block_on_the_next_line_gives_the_engine_no_name() {
+    let logic = "fact[\"w.count\"] = 1\nfact[\"skip.a\"] = 1\n";
+    assert_eq!(scene_lines("undeclared-write", "", "fact b = 1\nwindows as w\n{ skip: x }\n", logic), [2]);
+}
+
 /// Faults then doubts of `unused-name` on the files.
 fn unused(files: &[(&str, &str)]) -> (Places, Places) {
     faults_and_doubts("unused-name", files)
@@ -1522,6 +1528,20 @@ fn unused_name_cited_through_a_surname_or_a_library_is_silent() {
     assert_eq!(unused_lines("let x = 1\nrepeat i in 0..2 { Row($i) }\n", ""), (vec![1], vec![]));
     // Nor is the key of a property.
     assert_eq!(unused_lines("let size = 1\nbox { size: 4 }\n", ""), (vec![1], vec![]));
+}
+
+#[test]
+fn unused_name_counts_on_the_ends_of_line_inside_parentheses() {
+    // On its own line, `size:` is a key, not the name.
+    assert_eq!(unused_lines("let size = 3\nRow(\n    size: 4\n)\n", ""), (vec![1], vec![]));
+    assert_eq!(unused_lines("let size = 3\nRow(\n    size\n)\n", ""), silent());
+}
+
+#[test]
+fn unused_name_cited_as_the_member_of_a_row_is_silent() {
+    for citation in ["text \"{rows[i].label}\" { }", "box { w: rows[i].label }"] {
+        assert_eq!(unused_lines(&format!("let label = 1\n{citation}\n"), ""), silent(), "{citation}");
+    }
 }
 
 #[test]

@@ -106,6 +106,11 @@ pub(in crate::model) struct Said {
     pub cited: Vec<(String, usize)>,
 }
 
+/// `name` without the dot of a member: the engine reads the `.label` of `rows[i].label` as one word.
+fn plain(name: &str) -> &str {
+    name.trim_start_matches('.')
+}
+
 /// Whether a statement can start after `previous`.
 fn starts_statement(previous: Option<&Token>) -> bool {
     previous.is_none_or(|token| matches!(token.kind, Kind::Line | Kind::Mark(";" | "{" | "}")))
@@ -155,7 +160,9 @@ fn block_end(found: &[Token], from: usize) -> usize {
 impl Said {
     /// What the scene of `tree` says.
     pub(in crate::model) fn read(tree: &Tree<'_>) -> Self {
-        let found = tree.words.as_slice();
+        // An end of line inside parentheses or before a `{` still tells a name from a property.
+        let words: Vec<Token> = tree.words_by_line().into_iter().map(|(word, _)| word).collect();
+        let found = words.as_slice();
         let mut said = Self::default();
         let mut depth = 0_usize;
         for (position, token) in found.iter().enumerate() {
@@ -182,11 +189,11 @@ impl Said {
         match found.get(position).map(|token| &token.kind) {
             // `size: 4` names a property, not the `let size`.
             Some(Kind::Name(name)) if !(starts && is_mark(found.get(position + 1), ":")) => {
-                self.cited.push((name.trim_start_matches('.').to_owned(), position));
+                self.cited.push((plain(name).to_owned(), position));
             }
             Some(Kind::Text { holes, .. }) => {
                 let names = holes.iter().filter_map(|hole| name_of(Some(hole)));
-                self.cited.extend(names.map(|name| (name.to_owned(), position)));
+                self.cited.extend(names.map(|name| (plain(name).to_owned(), position)));
             }
             _ => {}
         }
@@ -257,7 +264,8 @@ impl Said {
                     self.note_mounts(found.get(position + 1..).unwrap_or_default());
                 }
                 let rest = found.iter().skip(position + 1).take_while(|next| next.kind != Kind::Line);
-                self.engine_owned.extend(rest.filter_map(|next| name_of(Some(next))).map(str::to_owned));
+                self.engine_owned
+                    .extend(rest.filter_map(|next| name_of(Some(next))).map(|name| plain(name).to_owned()));
             }
             _ => {}
         }

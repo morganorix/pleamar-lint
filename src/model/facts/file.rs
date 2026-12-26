@@ -3,7 +3,7 @@
 
 use crate::core::{luau, plm};
 use crate::model::facts::said::Said;
-use crate::model::facts::statements::{Statement, statements};
+use crate::model::facts::statements::{Statement, split_words, statements};
 use crate::model::source::Source;
 use std::sync::OnceLock;
 
@@ -43,7 +43,7 @@ impl<'text> ReadFile<'text> {
 
     /// The statements of the scene, from the words of its tree.
     pub(in crate::model) fn statements(&self) -> &[Statement] {
-        self.statements.get_or_init(|| statements(&self.scene().split_words()))
+        self.statements.get_or_init(|| statements(&split_words(self.scene())))
     }
 
     /// What the scene declares, cites and links.

@@ -9,7 +9,7 @@
 use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::maps::Maps;
+use crate::model::maps::{Maps, logic};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::function_names;
 use crate::model::source::Source;
@@ -103,10 +103,11 @@ impl Rule for UnsentEvent {
 
 impl ReadingRule for UnsentEvent {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
-        let scene = SceneNames::read(&maps.read(files));
+        let reads = maps.cut(files);
+        let scene = SceneNames::read(&reads);
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        for (index, file) in maps.logic(files) {
+        for (index, file) in logic(&reads) {
             for (line, name) in file.code().named_calls(&self.listeners) {
                 if scene.is_unsent(name) {
                     let message = format!(

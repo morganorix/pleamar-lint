@@ -15,7 +15,7 @@ use crate::model::facts::luau_project::{Place, Project};
 use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::maps::Maps;
+use crate::model::maps::{Maps, logic};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::function_names;
 use crate::model::source::Source;
@@ -111,10 +111,11 @@ impl Rule for UndeclaredWrite {
 
 impl ReadingRule for UndeclaredWrite {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
-        let scene = SceneNames::read(&maps.read(files));
+        let reads = maps.cut(files);
+        let scene = SceneNames::read(&reads);
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        let logic = maps.logic(files);
+        let logic = logic(&reads);
         let project = Project::new(logic.iter().map(|(_, file)| (file.code(), file.script())).collect());
         // What is said of a followed name, once for the place where the logic holds it.
         let mut followed = BTreeSet::new();

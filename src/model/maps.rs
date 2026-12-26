@@ -2,11 +2,11 @@
 //! what is read on it. Above `structure`, which builds them.
 
 use crate::core::parallel::map_all;
-use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::files::Files;
 use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -44,14 +44,14 @@ impl<'files> Maps<'files> {
         sources.iter().map(of).collect()
     }
 
-    /// The Luau files of `sources` with their index, their words cut side by side.
-    pub(in crate::model) fn logic(&self, sources: &[Source<'files>]) -> Vec<(usize, Arc<ReadFile<'files>>)> {
-        let mut logic: Vec<_> = self.read(sources).into_iter().enumerate().collect();
-        logic.retain(|(_, file)| extension(file.source().path) == Some("luau"));
-        map_all(&logic, |(_, file)| {
-            file.code();
-        });
-        logic
+    /// The files `sources` as read, the scenes and the Luau cut side by side. The longest first: begun
+    /// last, it would run alone while the other cores wait.
+    pub(in crate::model) fn cut(&self, sources: &[Source<'files>]) -> Vec<Arc<ReadFile<'files>>> {
+        let reads = self.read(sources);
+        let mut longest_first: Vec<&Arc<ReadFile<'files>>> = reads.iter().collect();
+        longest_first.sort_by_key(|file| Reverse(file.source().text.len()));
+        map_all(&longest_first, |file| file.cut());
+        reads
     }
 
     /// What is built from `sources`, paths and contents, and `libraries`.
@@ -84,4 +84,11 @@ impl<'files> Mapped<'files> {
     pub(in crate::model) fn files(&self) -> &Files<'files> {
         self.files.get_or_init(|| Files::new(&self.reads, self.map()))
     }
+}
+
+/// The Luau files among `reads`, with their index.
+pub(in crate::model) fn logic<'reads, 'files>(
+    reads: &'reads [Arc<ReadFile<'files>>],
+) -> Vec<(usize, &'reads ReadFile<'files>)> {
+    reads.iter().map(Arc::as_ref).enumerate().filter(|(_, file)| file.is_logic()).collect()
 }

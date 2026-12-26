@@ -18,7 +18,7 @@ use crate::model::facts::names::{SceneNames, can_make};
 use crate::model::facts::said::{HOLE, KINDS};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::maps::Maps;
+use crate::model::maps::{Maps, logic};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::source::Source;
 use serde::Deserialize;
@@ -240,7 +240,7 @@ impl Rule for UnusedName {
 
 impl ReadingRule for UnusedName {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
-        let reads = maps.read(files);
+        let reads = maps.cut(files);
         let scenes: Vec<Scene<'_, '_>> = reads
             .iter()
             .enumerate()
@@ -250,7 +250,7 @@ impl ReadingRule for UnusedName {
         let declared = Declared::read(&scenes);
         let cited = declared.cited(&scenes);
         let names = SceneNames::read(&reads);
-        let logic = maps.logic(files);
+        let logic = logic(&reads);
         let codes = || logic.iter().map(|(_, file)| file.code());
         let words: String = codes().map(LuauCode::cited_text).collect();
         let built: Vec<(&str, &str)> = codes().flat_map(LuauCode::built_parts).collect();

@@ -1,6 +1,7 @@
 //! One file as a run read it: its path, its text, and its trees, each cut when first asked for
 //! and kept, so that the rules that judge the same file share them.
 
+use crate::core::path::extension;
 use crate::core::{luau, plm};
 use crate::model::facts::luau_code::LuauCode;
 use crate::model::facts::outline::{Step, outline};
@@ -67,6 +68,20 @@ impl<'text> ReadFile<'text> {
     /// The words of the Luau, and what binds them.
     pub(in crate::model) fn code(&self) -> &LuauCode<'text> {
         self.code.get_or_init(|| LuauCode::new(self.source.text, self.script()))
+    }
+
+    /// Whether it is a Luau file.
+    pub(in crate::model) fn is_logic(&self) -> bool {
+        extension(self.source.path) == Some("luau")
+    }
+
+    /// Reads now what the rules on names take from it, so that several files are read side by side.
+    pub(in crate::model) fn cut(&self) {
+        if self.is_logic() {
+            self.code();
+        } else if extension(self.source.path) == Some("plm") {
+            self.said();
+        }
     }
 
     /// Whether some rule asked for the scene tree.

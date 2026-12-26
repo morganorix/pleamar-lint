@@ -4,6 +4,7 @@
 use crate::core::list::first_of;
 use crate::model::instruction::Advice;
 use crate::model::layers::{Folder, layers};
+use crate::model::practices::UNRESOLVED_ANSWER;
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
 use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
@@ -184,9 +185,7 @@ pub(super) fn lines_with_layers(
     let (unresolved, of_the_engine) = (map.doubts_of(DoubtKind::Unresolved), map.doubts_of(DoubtKind::OfTheEngine));
     let mut lines = vec![
         format!("summary: {}", totals(map)),
-        format!(
-            "summary: {unresolved} unresolved calls and missing files, {of_the_engine} names that may be of the engine's library"
-        ),
+        format!("summary: {unresolved} {UNRESOLVED_ANSWER}, {of_the_engine} names that may be of the engine's library"),
         summary(&advice.judgement),
         ANSWER_WORDS.to_owned(),
         drawing_summary(&advice.drawings),
@@ -223,7 +222,7 @@ pub(super) fn lines_with_layers(
     lines.extend(layer_lines(folders));
     lines.push(format!("total: {}", totals(map)));
     let titles = [
-        (DoubtKind::Unresolved, "unresolved calls and missing files", unresolved),
+        (DoubtKind::Unresolved, UNRESOLVED_ANSWER, unresolved),
         (DoubtKind::OfTheEngine, "names that may be of the engine's library", of_the_engine),
     ];
     for (kind, title, number) in titles {

@@ -1,6 +1,6 @@
 step 5: finishing
 goal: each movement or drawing written several times is written once in a component
-reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified
+reference: written-once (ISO/IEC 5055:2021, CWE-1041). Following this step does not make a project conform or certified
 before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator
 scene App (app.plm)
   1. animation ~quick: 3 places

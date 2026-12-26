@@ -1,6 +1,6 @@
 step 3: assemble a piece
 goal: each sequence of calls written several times becomes one component that the places call
-reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified
+reference: written-once (ISO/IEC 5055:2021, CWE-1041); generic-to-specific (Atomic Design, chapter 2, meaning extended here; Feature-Sliced Design, Layers, meaning extended here). Following this step does not make a project conform or certified
 before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator
 scene App (app.plm)
   1. Glyph + Caption: 3 places

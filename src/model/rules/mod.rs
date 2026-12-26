@@ -72,6 +72,12 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (whitespace::NAME, ConfiguredRule::load::<whitespace::Whitespace>),
 ];
 
+/// The names of every kind of rule of the program.
+#[must_use]
+pub fn kind_names() -> BTreeSet<&'static str> {
+    TABLE.iter().map(|(name, _)| *name).collect()
+}
+
 impl Configuration {
     /// Reads a configuration from its TOML `text`, with the rules of the program.
     ///

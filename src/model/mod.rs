@@ -23,6 +23,7 @@ pub mod maps;
 pub mod pages;
 pub mod phrases;
 pub mod plan;
+pub mod practices;
 pub mod proof;
 pub mod rename;
 pub mod review;

@@ -5,9 +5,10 @@
 use crate::model::answer::Answer;
 use crate::model::instruction::{Advice, LaterStep, Task, TaskKind};
 use crate::model::phrases::folded_note;
+use crate::model::practices::{GENERIC_TO_SPECIFIC, Practice, SEPARATE_PARTS, WRITTEN_ONCE};
 use crate::model::sequence::Sequence;
 use crate::model::stages::Stages;
-use crate::view::common::{BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines};
+use crate::view::common::{BEFORE, PROJECT_CHECKS, counted, image_lines, reference_line, spot_lines};
 use std::collections::BTreeSet;
 
 /// How many folded cuts are named in their line.
@@ -288,9 +289,18 @@ fn question_lines(kind: TaskKind, lines: &mut Vec<String>) {
     );
 }
 
+/// The practices that a step of this kind is about.
+fn practices(kind: TaskKind) -> &'static [Practice] {
+    match kind {
+        TaskKind::Assembly => &[WRITTEN_ONCE, GENERIC_TO_SPECIFIC],
+        TaskKind::Page => &[SEPARATE_PARTS, GENERIC_TO_SPECIFIC],
+        TaskKind::Finishing => &[WRITTEN_ONCE],
+    }
+}
+
 fn step_lines(step: &LaterStep) -> Vec<String> {
     let mut lines: Vec<String> = goal(step.kind).iter().map(|line| (*line).to_owned()).collect();
-    lines.push(REFERENCE.to_owned());
+    lines.push(reference_line(practices(step.kind)));
     lines.push(BEFORE.to_owned());
     lines.extend(step.left.iter().map(|why| format!("left as it is: {why}")));
     if step.scenes.is_empty() {

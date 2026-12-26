@@ -2,8 +2,9 @@
 //! can follow it. The rules of the language it tells were tried with `pleamar --check`.
 
 use crate::model::instruction::{Called, ComponentStep, Home, Piece, Refused, SceneStep, Skipped, Unseen, Why};
+use crate::model::practices::{SEPARATE_PARTS, WRITTEN_ONCE};
 use crate::view::common::{
-    ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, image_lines, spot_lines, unchecked_files,
+    ASIDE, BEFORE, PROJECT_CHECKS, counted, image_lines, reference_line, spot_lines, unchecked_files,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -357,7 +358,7 @@ pub fn component_lines(step: &ComponentStep) -> Vec<String> {
         "instruction, step 2: make a component of each copied drawing".to_owned(),
         BEFORE.to_owned(),
         "goal: a drawing written three times or more is written once, in a component, so that it changes in one place; what looks the same on screen before and after".to_owned(),
-        REFERENCE.to_owned(),
+        reference_line(&[WRITTEN_ONCE, SEPARATE_PARTS]),
     ];
     file_lines(step, &mut lines);
     step.scenes.iter().for_each(|scene| scene_lines(scene, &mut lines));

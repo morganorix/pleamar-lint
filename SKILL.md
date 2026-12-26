@@ -117,6 +117,8 @@ itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it ch
 
 ## More
 
+The practices behind the rules and the steps, with their sources: `docs/practices.md`.
+
 - `docs/start.md`: first use on a machine and on a project.
 - `docs/fix.md`: `--fix`, what it corrects and what it never does.
 - `docs/output.md`: `--format json` and `--format github`.

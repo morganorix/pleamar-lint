@@ -5,9 +5,10 @@ use crate::core::list::first_of;
 use crate::model::answer::Answer;
 use crate::model::arrangement::by_place;
 use crate::model::instruction::{Advice, Entry, Instruction, Target};
+use crate::model::practices::NAMED_VALUES;
 use crate::model::values::{Judgement, Local, Place, SceneReport, Sort, SortReport};
 use crate::view::common::{
-    ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, counted_line, image_lines, unchecked_files,
+    ASIDE, BEFORE, PROJECT_CHECKS, counted, counted_line, image_lines, reference_line, unchecked_files,
 };
 use crate::view::components::component_lines;
 use crate::view::drawings::drawing_lines;
@@ -316,7 +317,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
         } else {
             "goal: each repeated value has one name in one place, so that it changes in one place".to_owned()
         },
-        REFERENCE.to_owned(),
+        reference_line(&[NAMED_VALUES]),
     ];
     if !step.entries.is_empty() {
         lines.push("files".to_owned());

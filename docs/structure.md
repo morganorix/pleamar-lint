@@ -153,8 +153,9 @@ language that matter, the questions of meaning each with its default answer, and
   includes a file the step changes, has its `pleamar --check` line (a name added to a library may clash there). A file
   of the step that a scene to check reads too is said so.
 
-The references given (ISO/IEC 5055:2021, CWE-1041; ISO/IEC 25010:2023) say what the step is about: neither the linter
-nor a project that follows it is certified or conform.
+The `reference:` line of a step names the practices it is about, with their sources
+([practices.md](practices.md)). It says what the step is about: neither the linter nor a project that follows it is
+certified or conform.
 
 ## Drawings and animations
 

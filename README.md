@@ -45,6 +45,8 @@ Rules written for your project in Rust still need Rust.
 
 ## What it checks
 
+The norms and good practices behind it, and what checks each one today: [docs/practices.md](docs/practices.md).
+
 - Types of the logic against the real names of the scene (luau-lsp), and shell scripts (ShellCheck).
 - Global variables, numbers outside `let`, stray spaces ([docs/rules.md](docs/rules.md)).
 - The conventions of your project, described in its configuration ([docs/config.md](docs/config.md)) or written as small

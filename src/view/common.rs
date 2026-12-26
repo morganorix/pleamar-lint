@@ -3,6 +3,7 @@
 use crate::core::quote::quoted;
 use crate::model::arrangement::by_place;
 use crate::model::drawings::Spot;
+use crate::model::practices::{Practice, Reference};
 use std::collections::BTreeMap;
 
 /// The places, one line for each file: `path:line,line`.
@@ -20,8 +21,23 @@ pub const ASIDE: &str = "test, example or prototype";
 /// What to do before touching anything.
 pub(super) const BEFORE: &str = "before anything: search the whole repository for what embeds, copies or generates each file below; never edit a file marked as generated, fix its generator";
 
-/// The reference of the steps.
-pub(super) const REFERENCE: &str = "reference: ISO/IEC 5055:2021, CWE-1041 (redundant code); ISO/IEC 25010:2023, maintainability. Following this step does not make a project conform or certified";
+/// The reference line of a step: the practices it is about, with their sources.
+pub(super) fn reference_line(practices: &[Practice]) -> String {
+    let each: Vec<String> = practices.iter().map(cited).collect();
+    format!("reference: {}. Following this step does not make a project conform or certified", each.join("; "))
+}
+
+/// One practice and its sources.
+fn cited(practice: &Practice) -> String {
+    let sources: Vec<String> = practice.references.iter().map(source).collect();
+    format!("{} ({})", practice.id, sources.join("; "))
+}
+
+/// The name and part of a source, and whether we take it further than it goes.
+fn source(reference: &Reference) -> String {
+    let further = if reference.extension.is_some() { ", meaning extended here" } else { "" };
+    format!("{}, {}{further}", reference.name, reference.part)
+}
 
 /// The checks that no linter knows.
 pub(super) const PROJECT_CHECKS: &str = "- the checks that the project documents (this linter does not know them)";

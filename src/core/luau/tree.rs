@@ -24,6 +24,10 @@ use std::fmt::Display;
 /// 2 MiB of an ordinary thread.
 const STACK: usize = 16 << 20;
 
+/// The place of a word that the library made up to go on after a mistake, such as a missing `end`:
+/// past any text, so that the block it closes goes on to the end of the file.
+const NOWHERE: usize = usize::MAX;
+
 /// The outermost function around a block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outermost {
@@ -112,6 +116,7 @@ pub struct Function {
     pub parameters: Vec<usize>,
     /// The `)` that closes its parameters.
     pub closing: usize,
+    /// Its `end`; past the text when it is missing.
     pub end: usize,
 }
 
@@ -196,7 +201,8 @@ impl Tree {
         if errors.is_empty() {
             reader.visit_ast(parsed.ast());
         }
-        let mut outline = OutlineReader { shift: text.len() - code.len(), ..OutlineReader::default() };
+        let first = parsed.ast().tokens().next();
+        let mut outline = OutlineReader { shift: text.len() - code.len(), first, ..OutlineReader::default() };
         outline.visit_ast(parsed.ast());
         let outline = outline.finish();
         Self { errors, blocks: reader.blocks, lines: lines(code, code.len() != text.len()), outline }
@@ -427,9 +433,11 @@ impl Visitor for BlockReader {
 
 /// Collects the [`Outline`] as the tree is walked.
 #[derive(Default)]
-struct OutlineReader {
+struct OutlineReader<'ast> {
     /// How many bytes of the text come before what the library read.
     shift: usize,
+    /// The first word of the file.
+    first: Option<&'ast TokenReference>,
     outline: Outline,
     /// The words that open and close each block.
     scopes: Vec<Span>,
@@ -437,15 +445,18 @@ struct OutlineReader {
     locals: Vec<usize>,
 }
 
-impl OutlineReader {
+impl OutlineReader<'_> {
+    /// Where `token` starts. The library gives the start of the file to the words it makes up.
     fn at(&self, token: &TokenReference) -> usize {
-        byte(token) + self.shift
+        let is_first = || self.first.is_some_and(|first| std::ptr::eq(first, token));
+        if byte(token) == 0 && !is_first() { NOWHERE } else { byte(token) + self.shift }
     }
 
     /// Where the first and the last word of `node` start. The library does not give the two brackets
     /// of a pair at their places, hence the search.
     fn span(&self, node: &impl Node) -> Option<Span> {
-        node.tokens().map(|token| self.at(token)).fold(None, |found, at| match found {
+        let places = node.tokens().map(|token| self.at(token)).filter(|&at| at != NOWHERE);
+        places.fold(None, |found, at| match found {
             Some((first, last)) if at < first => Some((at, last)),
             Some((first, last)) if at > last => Some((first, at)),
             Some(span) => Some(span),
@@ -525,7 +536,7 @@ impl OutlineReader {
 
     fn local(&mut self, name: &TokenReference, from: usize, origin: Origin) {
         self.locals.push(self.outline.bindings.len());
-        self.bind(name, from, !0, origin);
+        self.bind(name, from, NOWHERE, origin);
     }
 
     fn declare(
@@ -572,13 +583,13 @@ impl OutlineReader {
             let Some(binding) = self.outline.bindings.get_mut(number) else { continue };
             let from = binding.from;
             let around = self.scopes.iter().rfind(|&&(open, close)| open < from && from < close);
-            binding.to = around.map_or(!0, |found| found.1);
+            binding.to = around.map_or(NOWHERE, |found| found.1);
         }
         self.outline
     }
 }
 
-impl Visitor for OutlineReader {
+impl Visitor for OutlineReader<'_> {
     fn visit_expression(&mut self, node: &ast::Expression) {
         let ast::Expression::BinaryOperator { lhs, binop, rhs } = node else { return };
         let (ast::Expression::Var(left), ast::BinOp::TwoEqual(_) | ast::BinOp::TildeEqual(_)) = (&**lhs, binop) else {
@@ -965,6 +976,21 @@ mod tests {
                 functions.iter().map(|one| text.get(one.closing..).unwrap().chars().take(3).collect::<String>());
             assert_eq!(after.collect::<Vec<_>>(), [")\n ", ") e"]);
         }
+    }
+
+    #[test]
+    fn a_missing_word_is_past_the_text() {
+        let text = "local t = { f = function(a, b) local z = a";
+        let outline = Tree::read(text).outline().clone();
+        assert_eq!(outline.functions.len(), 1, "{outline:?}");
+        assert_eq!(outline.functions[0].end, NOWHERE);
+        assert!(outline.bindings.iter().all(|one| one.to == NOWHERE), "{outline:?}");
+        let values = outline.declarations.iter().filter_map(|one| one.values);
+        assert!(values.clone().count() > 0 && values.clone().all(|(first, _)| first > 0), "{outline:?}");
+
+        // The first word of a file is a real one.
+        let outline = Tree::read("function f() end").outline().clone();
+        assert_eq!((outline.functions[0].keyword, outline.functions[0].end), (0, 13));
     }
 
     #[test]

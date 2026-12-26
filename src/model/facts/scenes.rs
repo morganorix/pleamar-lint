@@ -48,7 +48,7 @@ const NAMING: &[&str] = &[
 const WORDED: &[&str] = &["agent", "align", "anchor", "fit", "mode", "role", "shape"];
 
 /// The shapes a `zone` or a `clip` takes, each with or without a name.
-const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
+pub(in crate::model) const SHAPES: &[&str] = &["arc", "box", "ellipse", "line", "path"];
 
 /// The words after `on` that are not the name of an event (`TRIGGERS` in the engine).
 const TRIGGERS: &[&str] = &[

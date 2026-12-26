@@ -82,6 +82,47 @@ fn what_is_called_does_not_move_when_it_reads_what_stays_above() {
     assert_eq!(kinds("ways-hole", &[("v/high/card.plm", card)]), (false, true, true));
 }
 
+/// `Card`, whose body is `body`, and a scene that declares `declared` with names that the body uses too.
+fn is_moved(name: &str, parameters: &str, body: &str, declared: &str) -> bool {
+    let card = format!("library Cards {{\n    component Card({parameters}) {{\n        {body}\n    }}\n}}\n");
+    let scene = SCENE.replace("    Row(", &format!("    {declared}\n    Row("));
+    kinds(name, &[("v/high/card.plm", &card), ("s.plm", &scene)]).0
+}
+
+#[test]
+fn a_name_that_the_component_declares_first_is_its_own() {
+    let drawn = "box { size: size, size; at: x, 0 }";
+    assert!(is_moved("ways-parameter", "size, x = 0", drawn, "fact x = 3"));
+    assert!(is_moved("ways-let", "size", &format!("let x = 2\n        {drawn}"), "fact x = 3"));
+    assert!(is_moved("ways-prop", "size", &format!("prop x = 2\n        {drawn}"), "fact x = 3"));
+    assert!(is_moved("ways-turn", "size", &format!("repeat x in 0..2 {{ {drawn} }}"), "fact x = 3"));
+}
+
+#[test]
+fn a_name_read_before_or_after_the_component_has_it_may_come_from_outside() {
+    let drawn = "box { size: size, size; at: x, 0 }";
+    assert!(!is_moved("ways-before", "size", &format!("{drawn}\n        let x = 2"), "fact x = 3"));
+    assert!(!is_moved("ways-itself", "size", &format!("let x = x + 2\n        {drawn}"), "fact x = 3"));
+    assert!(!is_moved("ways-default-word", "size, y = on", "box { size: y, size }", "fact on = 3"));
+    assert!(!is_moved("ways-default", "size, y = x", "let x = y\n        box { size: x, size }", "fact x = 3"));
+    let turn = format!("repeat x in 0..2 {{ box {{ size: x, size }} }}\n        {drawn}");
+    assert!(!is_moved("ways-after-turn", "size", &turn, "fact x = 3"));
+}
+
+#[test]
+fn a_word_of_the_language_is_no_name_of_the_scene() {
+    let drawn = "zone box touch { size: size, size }\n        box { size: max(size, 2), size }";
+    assert!(is_moved("ways-shape", "size", drawn, "zone box hit { size: 9, 9 }"));
+    assert!(is_moved("ways-function", "size", drawn, "text max(1, 2) { at: 0, 0; size: 9 }"));
+    let drawn = "zone box hit { size: size, size }\n        on press hit { emit sent }";
+    assert!(is_moved("ways-head", "size, sent: event", drawn, "fact on = false"));
+    let drawn = "box { size: if(on, size, 0), size }";
+    assert!(!is_moved("ways-read-word", "size", drawn, "fact on = false"));
+    // The name after the shape is one.
+    let drawn = "box { size: hit, size }";
+    assert!(!is_moved("ways-zone", "size", drawn, "zone box hit { size: 9, 9 }"));
+}
+
 #[test]
 fn what_is_called_does_not_move_with_a_path_that_it_writes() {
     let card = "library Cards {\n    component Card(size) {\n        image logo = file \"logo.svg\"\n        box { size: size, size }\n    }\n}\n";

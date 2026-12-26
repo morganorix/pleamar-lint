@@ -4,10 +4,12 @@
 //! change, must say nothing new. In doubt a way is not told.
 
 use crate::core::path::path_from;
-use crate::core::plm::{Token, is_mark, name_of};
+use crate::core::plm::{Kind, Token, is_mark, name_of};
 use crate::model::ReadFile;
+use crate::model::facts::language::SCENE_WORDS;
 use crate::model::facts::outline::{Sentence, Step};
-use crate::model::facts::scenes::{WRITING_BLOCKS, names_in, root_of};
+use crate::model::facts::said::{Declaring, declaring};
+use crate::model::facts::scenes::{SHAPES, WRITING_BLOCKS, root_of};
 use crate::model::files::Files;
 use crate::model::layers::{FileLink, Folder, rank_against, stages};
 use crate::model::orders::Order;
@@ -18,6 +20,9 @@ use std::sync::Arc;
 
 /// The words whose second word is no declaration.
 const SPEAKING: &[&str] = &["emit", "impulse", "include", "on"];
+
+/// The words whose name may be followed by what it carries: elsewhere `text if(…)` calls a function.
+const CARRYING: &[&str] = &["component", "event", "gesture"];
 
 /// The words followed by a path, which is read from the file that writes it.
 const LOCATING: &[&str] = &["file", "include", "mount", "share"];
@@ -41,7 +46,8 @@ pub(super) type Judge = fn(&[FileLink<'_>], &[Order]) -> BTreeSet<Fault>;
 /// What a component writes.
 #[derive(Default)]
 struct Body {
-    /// Every name in it that may come from outside.
+    /// Every name in it that may come from outside: not those it has already declared itself, which
+    /// the engine finds first.
     names: BTreeSet<String>,
     /// Those it declares.
     own: BTreeSet<String>,
@@ -56,18 +62,63 @@ struct Names {
     components: BTreeMap<String, Body>,
 }
 
-/// The name that `sentence` declares.
-fn declared_by(sentence: &Sentence) -> Option<&str> {
-    let head = name_of(sentence.words.first()).filter(|head| !SPEAKING.contains(head))?;
-    // `import "path" as surname`.
-    let place = if head == "import" || head == "uses" { sentence.words.len().checked_sub(1)? } else { 1 };
-    name_of(sentence.words.get(place)).filter(|_| place > 0 && !sentence.is_property)
+/// The place in `sentence` of the name that it declares.
+fn naming_place(sentence: &Sentence) -> Option<usize> {
+    let words = sentence.words.as_slice();
+    let head = name_of(words.first()).filter(|head| !SPEAKING.contains(head) && !sentence.is_property)?;
+    let place = match head {
+        // `import "path" as surname`.
+        "import" | "uses" => words.len().checked_sub(1).filter(|last| *last > 0)?,
+        // `zone box name`: the name follows the shape.
+        "zone" | "clip" => {
+            words.iter().position(|word| name_of(Some(word)).is_some_and(|word| SHAPES.contains(&word)))? + 1
+        }
+        // `text name { … }` shows the text called `name`.
+        "text" if words.len() == 2 => return None,
+        _ => 1,
+    };
+    name_of(words.get(place))?;
+    // `line x, y`, `text if(…)`: what follows makes it a value.
+    let after = words.get(place + 1);
+    let is_value = [",", "+", "-", "*", "/"].iter().any(|mark| is_mark(after, mark))
+        || (is_mark(after, "(") && !CARRYING.contains(&head));
+    (!is_value).then_some(place)
 }
 
-/// The parameters written in the header `words`.
-fn parameters(words: &[Token]) -> BTreeSet<String> {
+/// The name that `sentence` declares, without the parts after its first dot.
+fn declared_by(sentence: &Sentence) -> Option<&str> {
+    name_of(sentence.words.get(naming_place(sentence)?)).map(root_of)
+}
+
+/// The place of the name that `sentence`, inside a component, declares for all that follows it there:
+/// from then on the engine finds it before any name from outside.
+fn binding_place(sentence: &Sentence) -> Option<usize> {
+    let head = name_of(sentence.words.first())?;
+    let place = naming_place(sentence)?;
+    let is_binding = match declaring(head) {
+        Some(Declaring::Written | Declaring::List | Declaring::Scene) => true,
+        Some(Declaring::Assigned) => is_mark(sentence.words.get(place + 1), "="),
+        Some(Declaring::Owner) => false,
+        None => matches!(head, "for" | "let" | "repeat" | "zone"),
+    };
+    // `pose look.y = 0` moves a part of `look`, which may come from outside.
+    let is_whole = name_of(sentence.words.get(place)).is_some_and(|name| !name.contains('.'));
+    (is_binding && is_whole).then_some(place)
+}
+
+/// Whether the first of `words` is a word of the language that starts a statement, as in `on press`: `on = 3`
+/// writes a name.
+fn is_statement_word(words: &[Token]) -> bool {
+    let is_written = ["=", "+", "-", "*", "/", "[", ":"].iter().any(|mark| is_mark(words.get(1), mark));
+    !is_written && name_of(words.first()).is_some_and(|name| SCENE_WORDS.contains(&name))
+}
+
+/// The parameters written in the header `words`, and their default values, each after its `=`.
+fn parameters(words: &[Token]) -> (BTreeSet<String>, Vec<Token>) {
     let mut depth = 0_usize;
     let mut found = BTreeSet::new();
+    let mut defaults = Vec::new();
+    let mut is_default = false;
     for pair in words.windows(2) {
         let [mark, after] = pair else { continue };
         if is_mark(Some(mark), "(") {
@@ -76,66 +127,98 @@ fn parameters(words: &[Token]) -> BTreeSet<String> {
             depth = depth.saturating_sub(1);
         }
         if depth == 1 && (is_mark(Some(mark), "(") || is_mark(Some(mark), ",")) {
+            // The `(` of a default value closes at the depth where it opened, so this one starts a parameter.
+            is_default = false;
             found.extend(name_of(Some(after)).map(str::to_owned));
+        } else if depth == 1 && is_mark(Some(mark), "=") {
+            is_default = true;
+        }
+        if is_default {
+            defaults.push(mark.clone());
         }
     }
-    found
+    (found, defaults)
 }
 
 impl Body {
-    /// Adds `sentence`; `is_writing` when its block writes states.
-    fn add(&mut self, sentence: &Sentence, is_writing: bool) {
-        let names = names_in(&sentence.words);
-        self.has_path |= names.iter().any(|name| LOCATING.contains(&name.as_str()));
+    /// Adds the names that `words` read, but those of `bound`; `is_writing` when their block writes states.
+    fn add(&mut self, words: &[Token], bound: &[String], is_writing: bool) {
+        for word in words {
+            if let Kind::Text { holes, .. } = &word.kind {
+                self.add_names(holes, bound, |_| false);
+            }
+        }
         // `size: 3` gives a value to a property, not to a name of the scene.
-        let keys = sentence.words.windows(2).enumerate().filter_map(|(place, pair)| {
-            let key = name_of(pair.first()).filter(|_| is_mark(pair.get(1), ":"))?;
-            (place > 0 || !is_writing).then_some(key)
-        });
-        let keys: BTreeSet<&str> = keys.collect();
-        let reads = |name: &str| {
-            sentence.words.windows(2).any(|pair| name_of(pair.first()) == Some(name) && !is_mark(pair.get(1), ":"))
-                || name_of(sentence.words.last()) == Some(name)
-        };
-        let used = names.iter().filter(|name| !keys.contains(name.as_str()) || reads(name));
-        self.names.extend(used.map(|name| root_of(name).to_owned()));
-        self.own.extend(declared_by(sentence).map(str::to_owned));
+        let is_key = |place: usize| is_mark(words.get(place + 1), ":") && (place > 0 || !is_writing);
+        self.add_names(words, bound, |place| is_key(place) || (place == 0 && is_statement_word(words)));
+    }
+
+    /// Adds the names of `words`, but those of `bound` and those at a place that `is_skipped`.
+    fn add_names(&mut self, words: &[Token], bound: &[String], is_skipped: impl Fn(usize) -> bool) {
+        for (place, word) in words.iter().enumerate() {
+            let Some(name) = name_of(Some(word)) else { continue };
+            self.has_path |= LOCATING.contains(&name);
+            // `max(a, b)` calls a function of the language, whatever the scene calls `max`.
+            let is_function = is_mark(words.get(place + 1), "(") && SCENE_WORDS.contains(&name);
+            let name = root_of(name);
+            if !is_function && !is_skipped(place) && !bound.iter().any(|one| one == name) {
+                self.names.insert(name.to_owned());
+            }
+        }
     }
 }
 
 impl Names {
     fn read(file: &ReadFile<'_>) -> Self {
         let mut found = Self::default();
-        let mut blocks: Vec<String> = Vec::new();
+        // The open blocks; a `repeat` or a `for` with how many names were bound before it.
+        let mut blocks: Vec<(String, Option<usize>)> = Vec::new();
         // The component being read, and how many blocks are around it.
         let mut inside: Option<(String, usize)> = None;
+        // The names that it has declared so far, for all that follows.
+        let mut bound: Vec<String> = Vec::new();
         for step in file.outline() {
             let sentence = match step {
                 Step::Written(sentence) => sentence,
                 Step::Closed(_) => {
-                    blocks.pop();
+                    if let Some((_, Some(length))) = blocks.pop() {
+                        bound.truncate(length);
+                    }
                     inside = inside.filter(|(_, depth)| blocks.len() > *depth);
                     continue;
                 }
             };
             let head = name_of(sentence.words.first()).unwrap_or_default();
             let declared = declared_by(sentence);
+            let kept = matches!(head, "for" | "repeat").then_some(bound.len());
             if let Some((name, _)) = &inside {
-                let is_writing = blocks.last().is_some_and(|block| WRITING_BLOCKS.contains(&block.as_str()));
-                found.components.entry(name.clone()).or_default().add(sentence, is_writing);
+                let is_writing = blocks.last().is_some_and(|(block, _)| WRITING_BLOCKS.contains(&block.as_str()));
+                let body = found.components.entry(name.clone()).or_default();
+                body.own.extend(declared.map(str::to_owned));
+                if let Some(place) = binding_place(sentence) {
+                    // Its value is read before the name exists.
+                    let (before, named) = sentence.words.split_at(place);
+                    body.add(before, &bound, is_writing);
+                    body.add(named.get(1..).unwrap_or_default(), &bound, is_writing);
+                    bound.extend(declared.map(str::to_owned));
+                } else {
+                    body.add(&sentence.words, &bound, is_writing);
+                }
             } else {
                 found.outside.extend(declared.map(str::to_owned));
                 if let Some(name) = declared.filter(|_| head == "component") {
                     let body = found.components.entry(name.to_owned()).or_default();
-                    body.add(sentence, false);
-                    body.own.extend(parameters(&sentence.words));
+                    let (own, defaults) = parameters(&sentence.words);
+                    body.add(&defaults, &[], false);
+                    bound = own.iter().cloned().collect();
+                    body.own.extend(own);
                     if sentence.opens {
                         inside = Some((name.to_owned(), blocks.len()));
                     }
                 }
             }
             if sentence.opens {
-                blocks.push(head.to_owned());
+                blocks.push((head.to_owned(), kept));
             }
         }
         found

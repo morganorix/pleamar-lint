@@ -116,8 +116,8 @@ impl ReadingRule for UndeclaredWrite {
         let mut unread = UnreadNames::default();
         let (indexes, codes): (Vec<usize>, Vec<_>) = luau_codes(files, maps).unzip();
         let read = maps.read(files);
-        let trees = indexes.iter().filter_map(|&index| Some(read.get(index)?.script()));
-        let project = Project::new(codes.iter().zip(trees).collect());
+        let logic = indexes.iter().zip(&codes).filter_map(|(&index, code)| Some((code, read.get(index)?.script())));
+        let project = Project::new(logic.collect());
         // What is said of a followed name, once for the place where the logic holds it.
         let mut followed = BTreeSet::new();
         for (file, (&index, code)) in indexes.iter().zip(&codes).enumerate() {

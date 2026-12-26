@@ -265,7 +265,7 @@ impl<'text> Project<'_, 'text> {
             return Values::gather(entries.iter().map(|entry| self.follow(entry.place, trail)))
                 .map(|values| values.surely(is_sure));
         }
-        if last == from || code.target_start(to) != Some(from) {
+        if last == from || code.path_start(last) != Some(from) {
             return None;
         }
         let owner = Place { to: last - 1, ..place };
@@ -340,7 +340,7 @@ impl<'text> Project<'_, 'text> {
             let entries = self.indexed(&lists, whole, last)?;
             return self.all_tables(entries.iter().map(|entry| entry.place), is_sure, trail);
         }
-        if code.target_start(to) != Some(from) {
+        if code.path_start(last) != Some(from) {
             return None;
         }
         let owner = Place { to: last - 1, ..place };

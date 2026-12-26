@@ -1,13 +1,13 @@
 //! The words of a Luau file, for the rules that look for the names it gives to the scene: which
 //! calls name what, which names are bound, and which are constants.
 
-use crate::core::luau::tree::Tree;
+use crate::core::luau::tree::{Outline, Span, Tree};
 use crate::core::luau::{Piece, constant_declarations, runs};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
 use crate::model::maps::Maps;
 use crate::model::source::Source;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The marks of several characters, the longest first.
 const MARKS: &[&str] =
@@ -118,6 +118,23 @@ fn words(text: &str) -> Vec<Word<'_>> {
     found
 }
 
+/// The two words of each pair of brackets, each with the other one.
+fn pairs(words: &[Word<'_>]) -> HashMap<usize, usize> {
+    let (mut open, mut found) = (Vec::new(), HashMap::new());
+    for (index, word) in words.iter().enumerate() {
+        match word.text {
+            "(" | "[" | "{" => open.push(index),
+            ")" | "]" | "}" => {
+                if let Some(opening) = open.pop() {
+                    found.extend([(opening, index), (index, opening)]);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// The name that a write gives to the scene.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::model) enum Written<'text> {
@@ -130,6 +147,9 @@ pub(in crate::model) enum Written<'text> {
     Built { words: (usize, usize), start: String, end: String },
 }
 
+/// Some words: the first one, and the one after the last.
+pub(in crate::model) type Words = (usize, usize);
+
 /// A file of Luau.
 #[derive(Debug)]
 pub(in crate::model) struct LuauCode<'text> {
@@ -137,12 +157,14 @@ pub(in crate::model) struct LuauCode<'text> {
     words: Vec<Word<'text>>,
     /// The word of the other bracket, for each of the two words of a pair.
     pairs: HashMap<usize, usize>,
-    /// The word after the expression that starts at each word.
-    value_ends: HashMap<usize, usize>,
-    /// The words between which a declaration names what it declares.
-    heads: Vec<(usize, usize)>,
-    /// Where each function starts and ends.
-    bodies: Vec<(usize, usize)>,
+    /// The word that starts the path of each name of `a.b[1].c`.
+    path_starts: HashMap<usize, usize>,
+    /// The targets of the assignments, those that follow a call left out: the word after each, by its first one.
+    targets: HashMap<usize, usize>,
+    /// The names whose content is written: `name[…] = …`.
+    filled: HashSet<usize>,
+    /// The names that are the key of a value of a table.
+    keys: HashSet<usize>,
     /// How many times each name is bound or written.
     bindings: BTreeMap<&'text str, usize>,
     /// The names that are a `local` text, never written again.
@@ -165,29 +187,30 @@ pub(in crate::model) fn luau_codes<'text>(
 impl<'text> LuauCode<'text> {
     /// The code of `text`, whose tree is `tree`.
     pub(in crate::model) fn new(text: &'text str, tree: &Tree) -> Self {
+        let words = words(text);
         let mut code = Self {
             source: text,
-            words: words(text),
-            pairs: HashMap::new(),
-            value_ends: HashMap::new(),
-            heads: Vec::new(),
-            bodies: Vec::new(),
+            pairs: pairs(&words),
+            words,
+            path_starts: HashMap::new(),
+            targets: HashMap::new(),
+            filled: HashSet::new(),
+            keys: HashSet::new(),
             bindings: BTreeMap::new(),
             constants: BTreeMap::new(),
             fields: BTreeMap::new(),
         };
         let outline = tree.outline();
         let word = |at: usize| code.word_at(at);
-        let pairs = outline.pairs.iter().filter_map(|&(open, close)| Some((word(open)?, word(close)?)));
-        let pairs = pairs.flat_map(|(open, close)| [(open, close), (close, open)]).collect();
-        let ends = outline.expression_ends.iter().filter_map(|(&first, &last)| Some((word(first)?, word(last)? + 1)));
-        let value_ends = ends.collect();
-        let heads = outline.heads.iter().map(|&(from, to)| (code.words_before(from), code.words_before(to))).collect();
-        (code.pairs, code.value_ends, code.heads) = (pairs, value_ends, heads);
-        let bodies = outline.functions.iter().filter_map(|&(from, to)| Some((code.word_at(from)?, code.word_at(to)?)));
-        code.bodies = bodies.collect();
-        code.bind();
-        code.bind_fields();
+        let path_starts = outline.path_names.iter().filter_map(|&(name, start)| Some((word(name)?, word(start)?)));
+        let path_starts = path_starts.collect();
+        let targets = outline.assignments.iter().flat_map(|one| &one.targets).flatten();
+        let targets = targets.filter_map(|&target| code.words_of(target)).collect();
+        let filled = outline.filled.iter().filter_map(|&at| word(at)).collect();
+        let keys = outline.keys.iter().filter_map(|&at| word(at)).collect();
+        (code.path_starts, code.targets, code.filled, code.keys) = (path_starts, targets, filled, keys);
+        code.bind(outline);
+        code.bind_fields(outline);
         code
     }
 
@@ -202,19 +225,15 @@ impl<'text> LuauCode<'text> {
         self.words.get(index).filter(|word| word.start == at).map(|_| index)
     }
 
+    /// The words of the piece of code that `span` bounds; nothing when it is inside a text.
+    pub(in crate::model) fn words_of(&self, (first, last): Span) -> Option<Words> {
+        // The last word may be inside a text between backquotes, which is one word here.
+        Some((self.word_at(first)?, self.words_before(last + 1)))
+    }
+
     /// The word after the bracket that closes the one at `index`, or after the word itself.
     pub(in crate::model) fn skip(&self, index: usize) -> usize {
         self.pairs.get(&index).filter(|&&close| close > index).map_or(index, |&close| close) + 1
-    }
-
-    /// The position after the value that starts at `from`; the end of the file when none is read there.
-    pub(in crate::model) fn value_end(&self, from: usize) -> usize {
-        self.value_ends.get(&from).copied().unwrap_or(self.words.len())
-    }
-
-    /// Whether the word at `index` is one of the names or types that a `local` or a `for` declares.
-    pub(in crate::model) fn is_declared(&self, index: usize) -> bool {
-        self.heads.iter().any(|&(from, to)| from < index && index < to)
     }
 
     pub(in crate::model) fn text(&self, index: usize) -> &'text str {
@@ -274,9 +293,7 @@ impl<'text> LuauCode<'text> {
     /// Whether the table whose name, or last field, is at `index` is changed there: `name[…] = …`,
     /// `table.insert(name, …)` or `rawset(name, …)`.
     pub(in crate::model) fn is_changed(&self, index: usize) -> bool {
-        let is_filled = self.text(index + 1) == "["
-            && self.target_end(index).is_some_and(|end| ASSIGNING.contains(&self.text(end)));
-        is_filled || self.is_argument_of(index, &["insert", "remove", "clear", "move", "rawset"])
+        self.filled.contains(&index) || self.is_argument_of(index, &["insert", "remove", "clear", "move", "rawset"])
     }
 
     /// Whether the table at `index` is put in another order there: `table.sort(name)`.
@@ -286,7 +303,7 @@ impl<'text> LuauCode<'text> {
 
     /// Whether the table at `index` is the first argument of one of `functions`.
     fn is_argument_of(&self, index: usize, functions: &[&str]) -> bool {
-        let given = self.target_start(index + 1).and_then(|start| start.checked_sub(2));
+        let given = self.path_start(index).and_then(|start| start.checked_sub(2));
         self.text(index + 1) != "."
             && given.is_some_and(|function| self.text(function + 1) == "(" && functions.contains(&self.text(function)))
     }
@@ -331,112 +348,35 @@ impl<'text> LuauCode<'text> {
         self.pairs.get(&index).copied().filter(|&open| open < index)
     }
 
-    /// The first word of the target (`a`, `a.b`, `a[1].c`) that ends before `end`.
-    pub(in crate::model) fn target_start(&self, end: usize) -> Option<usize> {
-        let mut position = end.checked_sub(1)?;
-        loop {
-            if self.text(position) == "]" {
-                position = self.opening_of(position)?.checked_sub(1)?;
-            } else if !is_name(self.text(position)) {
-                return None;
-            } else if self.before(position) == "." {
-                position = position.checked_sub(2)?;
-            } else {
-                return Some(position);
-            }
-        }
+    /// The first word of the path (`a`, `a.b`, `a[1].c`) whose word at `index` is a name.
+    pub(in crate::model) fn path_start(&self, index: usize) -> Option<usize> {
+        self.path_starts.get(&index).copied()
     }
 
-    /// The position after the target that starts at `start`.
-    fn target_end(&self, start: usize) -> Option<usize> {
-        if !is_name(self.text(start)) {
-            return None;
-        }
-        let mut position = start + 1;
-        loop {
-            match self.text(position) {
-                "[" => position = self.skip(position),
-                "" => return None,
-                "." => position += 2,
-                _ => return Some(position),
-            }
-        }
+    /// Whether the word at `index` is the key of a value of a table: `{ name = … }`.
+    pub(in crate::model) fn is_key(&self, index: usize) -> bool {
+        self.keys.contains(&index)
     }
 
-    /// Whether the word at `index` is directly in a table, where `a, b = 1` is a value and a key: in
-    /// `{ f = function() … end }`, the words of the function are not.
-    pub(in crate::model) fn is_in_table(&self, index: usize) -> bool {
-        let mut position = index;
-        let open = loop {
-            let Some(previous) = position.checked_sub(1) else { break None };
-            position = match self.text(previous) {
-                "}" | ")" | "]" => self.opening_of(previous).unwrap_or(previous),
-                "{" | "(" | "[" => break Some(previous),
-                _ => previous,
-            };
-        };
-        open.is_some_and(|open| {
-            self.text(open) == "{" && !self.bodies.iter().any(|&(from, to)| open < from && from < index && index < to)
-        })
-    }
-
-    /// Whether the target from `start` to `end` is written: alone, or among the targets of one
-    /// assignment, which a list of a call or of a table is not.
+    /// Whether the path from `start` to `end` is written. What an `=` follows (a key, the name of a
+    /// `for`) counts too when no list holds it, which is only a doubt more.
     pub(in crate::model) fn is_written(&self, start: usize, end: usize) -> bool {
-        let mut after = end;
-        while self.text(after) == "," {
-            let Some(next) = self.target_end(after + 1) else { return false };
-            after = next;
-        }
-        if after > end && self.is_in_table(start) {
-            return false;
-        }
-        if !ASSIGNING.contains(&self.text(after)) {
-            return false;
-        }
-        if after == end && self.before(start) != "," {
-            return true;
-        }
-        let mut first = start;
-        while self.before(first) == "," {
-            let Some(previous) = self.target_start(first - 1) else { return false };
-            first = previous;
-        }
-        !matches!(self.before(first), "{" | "(" | "[" | "=" | "local")
+        self.targets.get(&start) == Some(&end) || self.before(start) != "," && ASSIGNING.contains(&self.text(end))
     }
 
     /// Counts what `local`, `for`, the parameters and the assignments bind, then keeps the constants.
-    fn bind(&mut self) {
-        let mut bound: Vec<&'text str> = Vec::new();
-        let mut texts: Vec<(&'text str, &'text str)> = Vec::new();
-        let mut brackets: Vec<&str> = Vec::new();
-        for index in 0..self.words.len() {
-            let text = self.text(index);
-            match text {
-                "(" | "[" | "{" => brackets.push(text),
-                ")" | "]" | "}" => {
-                    brackets.pop();
-                }
-                "local" if self.text(index + 1) == "function" => bound.push(self.text(index + 2)),
-                "local" => {
-                    self.bound_list(index + 1, &mut bound);
-                    texts.extend(self.constant_at(index + 1));
-                }
-                "for" => self.bound_list(index + 1, &mut bound),
-                "function" => {
-                    self.parameters(index + 1, &mut bound);
-                }
-                _ if is_name(text) && !self.is_field(index) && self.before(index) != "local" => {
-                    let is_key = brackets.last() == Some(&"{")
-                        && matches!(self.before(index), "{" | "," | ";")
-                        && self.text(index + 1) == "=";
-                    if !is_key && self.is_written(index, index + 1) {
-                        bound.push(text);
-                    }
-                }
-                _ => {}
-            }
-        }
+    fn bind(&mut self, outline: &Outline) {
+        let names = outline.bindings.iter().filter_map(|binding| self.word_at(binding.name));
+        let written = (0..self.count()).filter(|&index| {
+            is_name(self.text(index))
+                && !self.is_field(index)
+                && self.before(index) != "local"
+                && !self.is_key(index)
+                && self.is_written(index, index + 1)
+        });
+        let bound: Vec<&'text str> = names.chain(written).map(|index| self.text(index)).collect();
+        let first_names = outline.declarations.iter().filter_map(|one| self.word_at(*one.names.first()?));
+        let texts: Vec<_> = first_names.filter_map(|index| self.constant_at(index)).collect();
         for name in bound {
             *self.bindings.entry(name).or_default() += 1;
         }
@@ -446,12 +386,10 @@ impl<'text> LuauCode<'text> {
 
     /// Keeps the fields `Class.NAME = "value"` written once, where `Class` is a `local` bound once and
     /// none of its fields is written through `Class[…]`.
-    fn bind_fields(&mut self) {
-        let mut locals: Vec<&'text str> = Vec::new();
-        for index in (0..self.words.len()).filter(|&index| self.text(index) == "local") {
-            self.bound_list(index + 1, &mut locals);
-        }
-        let classes: BTreeSet<&str> = locals.into_iter().filter(|name| self.bindings.get(name) == Some(&1)).collect();
+    fn bind_fields(&mut self, outline: &Outline) {
+        let locals = outline.declarations.iter().flat_map(|one| &one.names).filter_map(|&at| self.word_at(at));
+        let locals = locals.map(|index| self.text(index));
+        let classes: BTreeSet<&str> = locals.filter(|name| self.bindings.get(name) == Some(&1)).collect();
         let mut opened: BTreeSet<&str> = BTreeSet::new();
         let mut written: BTreeMap<(&'text str, &'text str), Vec<Option<&'text str>>> = BTreeMap::new();
         for index in 0..self.words.len() {
@@ -459,15 +397,15 @@ impl<'text> LuauCode<'text> {
             if !classes.contains(class) || self.is_field(index) {
                 continue;
             }
-            let Some(end) = self.target_end(index) else { continue };
             let is_function = self.before(index) == "function";
-            if !is_function && !self.is_written(index, end) {
+            let end = self.targets.get(&index).copied();
+            if !is_function && end.is_none() {
                 continue;
             }
             if self.text(index + 1) == "[" {
                 opened.insert(class);
             } else if matches!(self.text(index + 1), "." | ":") {
-                let value = self.constant_at(index + 2).filter(|_| !is_function && end == index + 3);
+                let value = self.constant_at(index + 2).filter(|_| !is_function && end == Some(index + 3));
                 written.entry((class, self.text(index + 2))).or_default().push(value.map(|(_, value)| value));
             }
         }
@@ -486,52 +424,6 @@ impl<'text> LuauCode<'text> {
         let equals = if self.text(index + 1) == ":" { index + 3 } else { index + 1 };
         let value = content(self.text(equals + 1))?;
         (self.text(equals) == "=" && !JOINING.contains(&self.text(equals + 2))).then(|| (self.text(index), value))
-    }
-
-    /// The names of the list after `local` or `for`, their types skipped.
-    pub(in crate::model) fn bound_list(&self, from: usize, bound: &mut Vec<&'text str>) {
-        let mut index = from;
-        while is_name(self.text(index)) {
-            bound.push(self.text(index));
-            index += 1;
-            if self.text(index) == ":" {
-                let mut depth = 0_usize;
-                index += 1;
-                while index < self.words.len() {
-                    match self.text(index) {
-                        "(" | "{" | "[" | "<" => depth += 1,
-                        ")" | "}" | "]" | ">" => depth = depth.saturating_sub(1),
-                        "," | "=" | "in" if depth == 0 => break,
-                        _ if depth == 0 && self.line(index) != self.line(index - 1) => break,
-                        _ => {}
-                    }
-                    index += 1;
-                }
-            }
-            if self.text(index) != "," {
-                return;
-            }
-            index += 1;
-        }
-    }
-
-    /// Adds to `bound` the parameters of the function whose name, if any, starts at `from`; gives the
-    /// position of the `)` that closes them.
-    pub(in crate::model) fn parameters(&self, from: usize, bound: &mut Vec<&'text str>) -> Option<usize> {
-        let opening = (from..self.words.len()).find(|&index| self.text(index) == "(")?;
-        let mut depth = 0_usize;
-        for index in opening..self.words.len() {
-            match self.text(index) {
-                "(" | "{" | "[" | "<" => depth += 1,
-                ")" | "}" | "]" | ">" => depth = depth.saturating_sub(1),
-                text if depth == 1 && is_name(text) && matches!(self.before(index), "(" | ",") => bound.push(text),
-                _ => {}
-            }
-            if depth == 0 {
-                return Some(index);
-            }
-        }
-        None
     }
 
     /// The line and the name of each call of one of `functions` whose first argument is a name.
@@ -662,7 +554,8 @@ impl<'text> LuauCode<'text> {
         found.into_iter().map(|(_, ends)| ends).collect()
     }
 
-    /// The position of the first word of `name` or `Class.NAME` that ends before `index`.
+    /// The first word of the `name` or `Class.NAME` written right before the `..` at `index`. A call or
+    /// a bracket is no name: its last word is given, about which nothing is known.
     fn operand_start(&self, index: usize) -> usize {
         let mut first = index.saturating_sub(1);
         while first > 1 && self.before(first) == "." {
@@ -671,7 +564,7 @@ impl<'text> LuauCode<'text> {
         first
     }
 
-    /// The position after `name` or `Class.NAME` that starts at `first`.
+    /// The position after the `name` or `Class.NAME` written from `first`, right after a `..`.
     fn operand_end(&self, first: usize) -> usize {
         let mut after = first + 1;
         while self.text(after) == "." {

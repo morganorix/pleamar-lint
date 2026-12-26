@@ -8,9 +8,10 @@
 //!
 //! Options: `unused_parameters` (default `false`).
 
+use crate::core::luau::tree::{Assignment, Comparison};
 use crate::model::ReadFile;
 use crate::model::facts::luau_blocks::Blocks;
-use crate::model::facts::luau_code::{LuauCode, is_name};
+use crate::model::facts::luau_code::{LuauCode, Words, is_name};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
@@ -19,24 +20,11 @@ use serde::Deserialize;
 /// Name of the kind of rule.
 pub const NAME: &str = "suspicious-code";
 
-/// Words that are values: `true == true` compares no variable.
-const LITERALS: &[&str] = &["nil", "true", "false"];
-
 /// Words that are no name of a function that is called: `not (a)` calls nothing.
 const KEYWORDS: &[&str] = &[
     "and", "break", "do", "else", "elseif", "end", "for", "function", "if", "in", "local", "not", "or", "repeat",
     "return", "then", "until", "while",
 ];
-
-/// What, before an operand, takes it before the comparison does.
-const BINDING_TIGHTER_BEFORE: &[&str] =
-    &["+", "-", "*", "/", "//", "%", "^", "..", "==", "~=", "<", "<=", ">", ">=", "not", "#", ".", ":", "::"];
-
-/// What, after an operand, takes it before the comparison does, or goes on with it.
-const BINDING_TIGHTER_AFTER: &[&str] = &["+", "-", "*", "/", "//", "%", "^", "..", ".", ":", "::", "(", "[", "{"];
-
-/// Words that go on with an expression, besides the marks.
-const JOINING_WORDS: &[&str] = &["and", "or"];
 
 /// Options of `suspicious-code`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -73,13 +61,18 @@ impl Rule for SuspiciousCode {
 
 impl ReadingRule for SuspiciousCode {
     fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        let outline = file.script().outline();
         let code = LuauCode::new(file.source().text, file.script());
         let blocks = Blocks::read(&code, file.script());
         let mut found = Vec::new();
+        for assignment in outline.assignments.iter().filter(|one| !one.is_compound) {
+            self_assignments(&code, assignment, &mut found);
+        }
+        for comparison in &outline.comparisons {
+            self_comparison(&code, comparison, &mut found);
+        }
         for index in 0..code.count() {
             match code.text(index) {
-                "=" => self_assignments(&code, index, &mut found),
-                "==" | "~=" => self_comparison(&code, index, &mut found),
                 "/" | "//" | "%" | "/=" | "//=" | "%=" => division_by_zero(&code, index, &mut found),
                 "then" | "else" | "do" | "repeat" => empty_block(&code, &blocks, index, &mut found),
                 "function" if self.unused_parameters && blocks.is_whole => {
@@ -98,7 +91,7 @@ fn gives_arguments(code: &LuauCode<'_>, index: usize) -> bool {
 }
 
 /// Whether the words from `from` to `to` hold a call.
-fn holds_call(code: &LuauCode<'_>, from: usize, to: usize) -> bool {
+fn holds_call(code: &LuauCode<'_>, (from, to): Words) -> bool {
     (from + 1..to).any(|index| {
         let before = code.before(index);
         let is_value = is_name(before) && !KEYWORDS.contains(&before) || matches!(before, ")" | "]");
@@ -111,65 +104,32 @@ fn repeats(code: &LuauCode<'_>, (from, to): (usize, usize), first: usize) -> boo
     (from..to).zip(first..).all(|(one, other)| code.text(one) == code.text(other))
 }
 
-/// Whether an expression cannot go on with the word at `index`.
-fn ends_value(code: &LuauCode<'_>, index: usize) -> bool {
-    let text = code.text(index);
-    matches!(text, "" | "," | ";") || is_name(text) && !JOINING_WORDS.contains(&text)
+/// Whether the words of `value` are those of `target`, which calls nothing.
+fn is_same(code: &LuauCode<'_>, target: Words, value: Words) -> bool {
+    value.1 - value.0 == target.1 - target.0 && repeats(code, target, value.0) && !holds_call(code, target)
 }
 
-/// The targets of the assignment whose `=` is at `equals`, in order; nothing for a declaration, a
-/// key of a table or the variable of a `for`.
-fn targets(code: &LuauCode<'_>, equals: usize) -> Option<Vec<(usize, usize)>> {
-    let mut end = equals;
-    let mut found = Vec::new();
-    loop {
-        let start = code.target_start(end)?;
-        found.push((start, end));
-        if code.before(start) != "," {
-            break;
+fn self_assignments(code: &LuauCode<'_>, assignment: &Assignment, found: &mut Vec<LineFinding>) {
+    // A target that follows a call leaves the whole assignment unread.
+    let Some(targets) = assignment.targets.iter().copied().collect::<Option<Vec<_>>>() else { return };
+    for (target, value) in targets.into_iter().zip(&assignment.values) {
+        let (Some(target), Some(value)) = (code.words_of(target), code.words_of(*value)) else { continue };
+        if is_same(code, target, value) {
+            let name = code.expression(target.0, target.1);
+            found.push(LineFinding::new(code.line(target.0), format!("`{name}` is assigned to itself")));
         }
-        end = start - 1;
-    }
-    found.reverse();
-    let &(first, _) = found.first()?;
-    let is_type = matches!(code.before(first), "type" | "<" | "{");
-    (!is_type && !code.is_declared(first) && !code.is_in_table(first)).then_some(found)
-}
-
-/// The position of the value after the one that starts at `from`, in the same statement.
-fn next_value(code: &LuauCode<'_>, from: usize) -> Option<usize> {
-    let end = code.value_end(from);
-    (code.text(end) == ",").then_some(end + 1)
-}
-
-fn self_assignments(code: &LuauCode<'_>, equals: usize, found: &mut Vec<LineFinding>) {
-    let Some(targets) = targets(code, equals) else { return };
-    let mut value = equals + 1;
-    for (from, to) in targets {
-        let after = value + (to - from);
-        if repeats(code, (from, to), value) && ends_value(code, after) && !holds_call(code, from, to) {
-            let name = code.expression(from, to);
-            found.push(LineFinding::new(code.line(from), format!("`{name}` is assigned to itself")));
-        }
-        let Some(next) = next_value(code, value) else { return };
-        value = next;
     }
 }
 
-fn self_comparison(code: &LuauCode<'_>, mark: usize, found: &mut Vec<LineFinding>) {
-    let Some(from) = code.target_start(mark) else { return };
-    let after = mark + 1 + (mark - from);
-    let is_whole = !BINDING_TIGHTER_BEFORE.contains(&code.before(from))
-        && !BINDING_TIGHTER_AFTER.contains(&code.text(after))
-        && !gives_arguments(code, after);
-    let is_variable = !(mark == from + 1 && LITERALS.contains(&code.text(from)));
-    if is_whole && is_variable && repeats(code, (from, mark), mark + 1) && !holds_call(code, from, mark) {
-        let comparison = code.expression(from, after);
+fn self_comparison(code: &LuauCode<'_>, comparison: &Comparison, found: &mut Vec<LineFinding>) {
+    let (Some(left), Some(right)) = (code.words_of(comparison.left), code.words_of(comparison.right)) else { return };
+    if is_same(code, left, right) {
+        let comparison = code.expression(left.0, right.1);
         let message = format!(
             "`{comparison}` compares a value with itself: is it the test of \"not a number\" (then say it with \
              `-- pleamar-lint: allow {NAME} -- …`)?"
         );
-        found.push(LineFinding::doubt(code.line(mark), message));
+        found.push(LineFinding::doubt(code.line(left.1), message));
     }
 }
 
@@ -196,22 +156,9 @@ fn division_by_zero(code: &LuauCode<'_>, mark: usize, found: &mut Vec<LineFindin
 fn empty_block(code: &LuauCode<'_>, blocks: &Blocks<'_>, opening: usize, found: &mut Vec<LineFinding>) {
     let next = code.text(opening + 1);
     let kind = match code.text(opening) {
-        "then" if matches!(next, "end" | "else" | "elseif") => {
-            // The conditions may hold `if … then … else`, whose `then` are passed over.
-            let mut inner = 0_usize;
-            let branch = (0..opening).rfind(|&index| match code.text(index) {
-                "then" => {
-                    inner += 1;
-                    false
-                }
-                "if" | "elseif" if inner > 0 => {
-                    inner -= 1;
-                    false
-                }
-                text => matches!(text, "if" | "elseif"),
-            });
-            branch.map_or("if", |index| code.text(index))
-        }
+        "then" if !matches!(next, "end" | "else" | "elseif") => return,
+        "then" if blocks.else_if_words.contains(&opening) => "elseif",
+        "then" => "if",
         "else" if next == "end" => "else",
         "repeat" if next == "until" => "repeat",
         "do" if next == "end" && blocks.loop_words.contains(&opening) => "loop",
@@ -231,41 +178,24 @@ fn reads(code: &LuauCode<'_>, blocks: &Blocks<'_>, function: usize, name: &str, 
     if code.text(index) != name || code.is_field(index) {
         return false;
     }
-    let is_key =
-        matches!(code.before(index), "{" | "," | ";") && code.text(index + 1) == "=" && code.is_in_table(index);
     let is_written = matches!(code.text(index + 1), "=" | ",") && code.is_written(index, index + 1);
-    if is_key || is_written {
+    if code.is_key(index) || is_written {
         return false;
     }
     match blocks.bound_at(code, index) {
         Some(from) if from == function => true,
         // `local x = x or 1`: the value still reads the parameter that the new name hides.
-        Some(from) => code.text(from) == "local" && is_in_value(code, from, index),
+        Some(from) => blocks.is_in_value(from, index),
         None => false,
     }
 }
 
-/// Whether the word at `index` is in one of the values of the `local` at `local`.
-fn is_in_value(code: &LuauCode<'_>, local: usize, index: usize) -> bool {
-    let Some(equals) = (local..index).find(|&word| code.text(word) == "=") else { return false };
-    let mut value = Some(equals + 1);
-    while let Some(from) = value.filter(|&from| from <= index) {
-        if index < code.value_end(from) {
-            return true;
-        }
-        value = next_value(code, from);
-    }
-    false
-}
-
 fn unused_parameters(code: &LuauCode<'_>, blocks: &Blocks<'_>, function: usize, found: &mut Vec<LineFinding>) {
-    let mut names = Vec::new();
-    let closing = code.parameters(function + 1, &mut names);
-    let (Some(end), Some(closing)) = (blocks.end_of_function(function), closing) else { return };
-    let is_read: Vec<bool> =
-        names.iter().map(|&name| (closing + 1..end).any(|index| reads(code, blocks, function, name, index))).collect();
+    let Some(read) = blocks.function_at(function) else { return };
+    let is_read = |&name: &&str| (read.closing + 1..read.end).any(|index| reads(code, blocks, function, name, index));
+    let is_read: Vec<bool> = read.parameters.iter().map(is_read).collect();
     let after_used = is_read.iter().rposition(|&used| used).map_or(0, |last| last + 1);
-    for name in names.iter().skip(after_used).filter(|name| !name.starts_with('_')) {
+    for name in read.parameters.iter().skip(after_used).filter(|name| !name.starts_with('_')) {
         let message = format!("parameter `{name}` is never read: remove it, or name it `_{name}`");
         found.push(LineFinding::new(code.line(function), message));
     }

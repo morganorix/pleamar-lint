@@ -114,7 +114,7 @@ impl<'code, 'text> Project<'code, 'text> {
         loop {
             match code.text(index) {
                 "" => return None,
-                "function" => index = blocks.end_of_function(index)? + 1,
+                "function" => index = blocks.function_at(index)?.end + 1,
                 mark @ (")" | "]" | "}" | "," | ";") => {
                     if index > from {
                         found.push(Place { file, from, to: index });
@@ -229,7 +229,7 @@ impl<'code, 'text> Project<'code, 'text> {
         let count = code.map_or(0, LuauCode::count);
         (1..count).filter_map(move |index| {
             let code = code.filter(|code| code.text(index) == name && code.before(index) == ".")?;
-            let start = code.target_start(index + 1)?;
+            let start = code.path_start(index)?;
             (code.is_written(start, index + 1) || code.is_changed(index)).then_some((start, index + 1))
         })
     }

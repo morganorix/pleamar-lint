@@ -1,7 +1,7 @@
 //! The blocks of a Luau file: what each name is bound to where it is read, and the functions.
 
-use crate::core::luau::tree::{Origin as Read, Tree};
-use crate::model::facts::luau_code::{LuauCode, is_name};
+use crate::core::luau::tree::{self, Origin as Read, Tree};
+use crate::model::facts::luau_code::{LuauCode, Words, is_name};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a name is bound to.
@@ -41,6 +41,10 @@ pub(in crate::model) struct Function<'text> {
     pub is_local: bool,
     /// Whether it is written `Class:name`, without its `self`.
     pub is_method: bool,
+    /// The names of its parameters, `...` left out.
+    pub parameters: Vec<&'text str>,
+    /// The position of the `)` that closes them.
+    pub closing: usize,
     /// The position of its last word, its `end`.
     pub end: usize,
 }
@@ -54,6 +58,10 @@ pub(in crate::model) struct Blocks<'text> {
     bindings: Vec<Binding<'text>>,
     /// The positions of the `do` of the `for` and `while`.
     pub loop_words: BTreeSet<usize>,
+    /// The positions of the `then` of the `elseif`.
+    pub else_if_words: BTreeSet<usize>,
+    /// The words of the values of each declaration, by the position of its `local`.
+    values: BTreeMap<usize, Words>,
     /// The number of each function, by the position of its `function`.
     numbers: BTreeMap<usize, usize>,
 }
@@ -65,12 +73,12 @@ impl<'text> Blocks<'text> {
         let outline = tree.outline();
         // The functions written in an interpolated text are no words of the code.
         let mut numbers = Vec::new();
-        for &(keyword, end) in &outline.functions {
-            let words = code.word_at(keyword).zip(code.word_at(end));
-            numbers.push(words.map(|_| blocks.functions.len()));
-            if let Some((keyword, end)) = words {
-                blocks.numbers.insert(keyword, blocks.functions.len());
-                blocks.functions.push(function_at(code, keyword, end));
+        for function in &outline.functions {
+            let read = code.word_at(function.keyword).and_then(|keyword| function_at(code, keyword, function));
+            numbers.push(read.as_ref().map(|_| blocks.functions.len()));
+            if let Some(read) = read {
+                blocks.numbers.extend(code.word_at(function.keyword).map(|keyword| (keyword, blocks.functions.len())));
+                blocks.functions.push(read);
             }
         }
         for bound in &outline.bindings {
@@ -91,13 +99,23 @@ impl<'text> Blocks<'text> {
             let Some(name) = code.word_at(bound.name).map(|word| code.text(word)) else { continue };
             blocks.bindings.push(Binding { name, from, to, origin: origin.unwrap_or(Origin::Other) });
         }
-        blocks.loop_words = outline.loop_words.iter().filter_map(|&at| code.word_at(at)).collect();
+        let words = |places: &[usize]| places.iter().filter_map(|&at| code.word_at(at)).collect();
+        blocks.loop_words = words(&outline.loop_words);
+        blocks.else_if_words = words(&outline.else_if_words);
+        let values = outline.declarations.iter();
+        let values = values.filter_map(|one| Some((code.word_at(one.keyword)?, code.words_of(one.values?)?)));
+        blocks.values = values.collect();
         blocks
     }
 
-    /// The position of the `end` of the function whose `function` is at `index`.
-    pub(in crate::model) fn end_of_function(&self, index: usize) -> Option<usize> {
-        Some(self.functions.get(*self.numbers.get(&index)?)?.end)
+    /// Whether the word at `index` is in one of the values of the declaration whose `local` is at `local`.
+    pub(in crate::model) fn is_in_value(&self, local: usize, index: usize) -> bool {
+        self.values.get(&local).is_some_and(|&(first, after)| first <= index && index < after)
+    }
+
+    /// The function whose `function` is at `index`.
+    pub(in crate::model) fn function_at(&self, index: usize) -> Option<&Function<'text>> {
+        self.functions.get(*self.numbers.get(&index)?)
     }
 
     /// The word from which the name read at `index` is bound: its `function` for a parameter.
@@ -147,9 +165,12 @@ impl<'text> Blocks<'text> {
     }
 }
 
-/// The function whose `function` is the word `index` and whose `end` is the word `end`, named as written.
-fn function_at<'text>(code: &LuauCode<'text>, index: usize, end: usize) -> Function<'text> {
-    let mut function = Function { name: None, word: index, is_local: false, is_method: false, end };
+/// The function `read` in the tree, whose `function` is the word `index`, named as written.
+fn function_at<'text>(code: &LuauCode<'text>, index: usize, read: &tree::Function) -> Option<Function<'text>> {
+    let parameters = read.parameters.iter().filter_map(|&at| Some(code.text(code.word_at(at)?))).collect();
+    let (closing, end) = code.word_at(read.closing).zip(code.word_at(read.end))?;
+    let mut function =
+        Function { name: None, word: index, is_local: false, is_method: false, parameters, closing, end };
     if is_name(code.text(index + 1)) {
         let mut word = index + 1;
         while matches!(code.text(word + 1), "." | ":") {
@@ -167,5 +188,5 @@ fn function_at<'text>(code: &LuauCode<'text>, index: usize, end: usize) -> Funct
         function.name = is_held.then(|| code.text(word));
         function.word = word;
     }
-    function
+    Some(function)
 }

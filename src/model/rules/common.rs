@@ -1,6 +1,6 @@
 //! What the rules and the other readers of a source line share: options, patterns, comments.
 
-use crate::core::luau::without_long_texts;
+use crate::model::facts::luau_text::code_lines;
 use crate::model::finding::LineFinding;
 use crate::model::source::Source;
 use regex::Regex;
@@ -61,7 +61,7 @@ pub(crate) const LUAU_COMMENT: &str = "--";
 /// `text` as the rules read it line by line: for Luau (`comment` is [`LUAU_COMMENT`]), without its long
 /// strings and its comments. Lines keep their numbers.
 pub(crate) fn readable<'text>(text: &'text str, comment: Option<&str>) -> Cow<'text, str> {
-    if comment == Some(LUAU_COMMENT) { Cow::Owned(without_long_texts(text)) } else { Cow::Borrowed(text) }
+    if comment == Some(LUAU_COMMENT) { Cow::Owned(code_lines(text)) } else { Cow::Borrowed(text) }
 }
 
 /// The code of `line`: the text before `comment`, or the whole line without `comment`.

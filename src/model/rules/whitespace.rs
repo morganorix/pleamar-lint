@@ -5,8 +5,8 @@
 //!
 //! Options: `tabs` (default false): tabulations are allowed, except at the end of a line.
 
-use crate::core::luau::without_long_text_values;
 use crate::core::path::extension;
+use crate::model::facts::luau_text::lines_without_values;
 use crate::model::finding::LineFinding;
 use crate::model::fix::Fixer;
 use crate::model::level::Level;
@@ -55,7 +55,7 @@ impl Rule for Whitespace {
 
     fn check_source(&self, source: Source<'_>, _: &[Source<'_>]) -> Vec<LineFinding> {
         if extension(source.path) == Some("luau") {
-            self.faults(source.text, &without_long_text_values(source.text))
+            self.faults(source.text, &lines_without_values(source.text))
         } else {
             self.check(source.text)
         }

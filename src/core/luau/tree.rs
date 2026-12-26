@@ -11,7 +11,8 @@
 //! it does not depend on the errors.
 
 use super::starts_name;
-use full_moon::ast::{self, luau};
+use full_moon::ast::punctuated::Punctuated;
+use full_moon::ast::{self, CompoundAssignment, luau};
 use full_moon::node::Node;
 use full_moon::tokenizer::{Lexer, LexerResult, Symbol, Token, TokenReference, TokenType};
 use full_moon::visitors::Visitor;
@@ -100,21 +101,69 @@ pub struct Binding {
     pub origin: Origin,
 }
 
-/// What bounds the pieces of a file, told by the bytes of the text where their words start.
+/// The bytes where the first and the last word of a piece of code start.
+pub type Span = (usize, usize);
+
+/// A `function`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Function {
+    pub keyword: usize,
+    /// The names of its parameters, `...` left out.
+    pub parameters: Vec<usize>,
+    /// The `)` that closes its parameters.
+    pub closing: usize,
+    pub end: usize,
+}
+
+/// A `local` or `const` that declares names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    pub keyword: usize,
+    pub names: Vec<usize>,
+    /// From the first word of the first value to the last word of the last one.
+    pub values: Option<Span>,
+}
+
+/// `a, b = 1, 2` or `a += 1`.
+///
+/// A target is a path when it is a name followed by nothing but fields and indexes: `a`, `a.b[1]`,
+/// not `f().a`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assignment {
+    /// The bounds of each target, nothing for one that is no path.
+    pub targets: Vec<Option<Span>>,
+    pub values: Vec<Span>,
+    /// `a += b`: the value is worked out from the target.
+    pub is_compound: bool,
+}
+
+/// `a == b` or `a ~= b`, where the left side is a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    pub left: Span,
+    pub right: Span,
+}
+
+/// The pieces of a file, told by the bytes of the text where their words start.
 #[derive(Debug, Clone, Default)]
 pub struct Outline {
-    /// The `function` and the `end` of each function, in the order they open.
-    pub functions: Vec<(usize, usize)>,
+    /// In the order they open.
+    pub functions: Vec<Function>,
     /// The names, in the order they are declared.
     pub bindings: Vec<Binding>,
+    pub declarations: Vec<Declaration>,
+    pub assignments: Vec<Assignment>,
+    pub comparisons: Vec<Comparison>,
+    /// Each name of a path, and the name that starts the path.
+    pub path_names: Vec<(usize, usize)>,
+    /// The names whose content a target writes: `a` and `c` in `a[1].c[2] = 3`.
+    pub filled: Vec<usize>,
+    /// The `name` of each `{ name = … }`.
+    pub keys: Vec<usize>,
     /// The `do` of each `for` and `while`.
     pub loop_words: Vec<usize>,
-    /// The two brackets of each pair.
-    pub pairs: Vec<(usize, usize)>,
-    /// The last word of the widest expression starting at each byte.
-    pub expression_ends: HashMap<usize, usize>,
-    /// From the `local`, `const` or `for` of a declaration to the word that ends its names and types.
-    pub heads: Vec<(usize, usize)>,
+    /// The `then` of each `elseif` that is no expression.
+    pub else_if_words: Vec<usize>,
 }
 
 /// A Luau file, read.
@@ -147,10 +196,9 @@ impl Tree {
         if errors.is_empty() {
             reader.visit_ast(parsed.ast());
         }
-        let mut outline = OutlineReader::default();
+        let mut outline = OutlineReader { shift: text.len() - code.len(), ..OutlineReader::default() };
         outline.visit_ast(parsed.ast());
-        outline.outline.pairs = pairs(code);
-        let outline = outline.finish(text.len() - code.len());
+        let outline = outline.finish();
         Self { errors, blocks: reader.blocks, lines: lines(code, code.len() != text.len()), outline }
     }
 
@@ -377,50 +425,101 @@ impl Visitor for BlockReader {
     }
 }
 
-/// The first and the last byte where a word of `node` starts. The library does not give the two
-/// brackets of a pair at their places, hence the search.
-fn bounds(node: &impl Node) -> Option<(usize, usize)> {
-    node.tokens().map(byte).fold(None, |found, at| {
-        let (first, last) = found.unwrap_or((at, at));
-        Some((first.min(at), if at > last { at } else { last }))
-    })
-}
-
-/// The brackets of `code` two by two. The library keeps the pairs in its nodes but its walk does not
-/// give them, so they are matched among its words.
-fn pairs(code: &str) -> Vec<(usize, usize)> {
-    let (mut open, mut found) = (Vec::new(), Vec::new());
-    for token in significant(code) {
-        let TokenType::Symbol { symbol } = token.token_type() else { continue };
-        let at = token.start_position().bytes();
-        match symbol {
-            Symbol::LeftParen | Symbol::LeftBrace | Symbol::LeftBracket => open.push(at),
-            Symbol::RightParen | Symbol::RightBrace | Symbol::RightBracket => {
-                found.extend(open.pop().map(|opening| (opening, at)));
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
 /// Collects the [`Outline`] as the tree is walked.
 #[derive(Default)]
 struct OutlineReader {
+    /// How many bytes of the text come before what the library read.
+    shift: usize,
     outline: Outline,
-    /// The bytes of the words that open and close each block.
-    scopes: Vec<(usize, usize)>,
+    /// The words that open and close each block.
+    scopes: Vec<Span>,
     /// The places, among the bindings, of those that end with the block they are declared in.
     locals: Vec<usize>,
 }
 
 impl OutlineReader {
+    fn at(&self, token: &TokenReference) -> usize {
+        byte(token) + self.shift
+    }
+
+    /// Where the first and the last word of `node` start. The library does not give the two brackets
+    /// of a pair at their places, hence the search.
+    fn span(&self, node: &impl Node) -> Option<Span> {
+        node.tokens().map(|token| self.at(token)).fold(None, |found, at| match found {
+            Some((first, last)) if at < first => Some((at, last)),
+            Some((first, last)) if at > last => Some((first, at)),
+            Some(span) => Some(span),
+            None => Some((at, at)),
+        })
+    }
+
+    /// The bounds of `target` when it is a path.
+    fn path(&self, target: &ast::Var) -> Option<Span> {
+        let (name, suffixes) = match target {
+            ast::Var::Name(name) => return Some((self.at(name), self.at(name))),
+            ast::Var::Expression(expression) => match expression.prefix() {
+                ast::Prefix::Name(name) => (name, expression.suffixes()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let mut last = self.at(name);
+        for suffix in suffixes {
+            last = match suffix {
+                ast::Suffix::Index(ast::Index::Dot { name, .. }) => self.at(name),
+                ast::Suffix::Index(ast::Index::Brackets { brackets, .. }) => self.at(brackets.tokens().1),
+                _ => return None,
+            };
+        }
+        Some((self.at(name), last))
+    }
+
+    /// Keeps the names of the path that starts with `prefix`, up to the first call.
+    fn path_names<'ast>(&mut self, prefix: &ast::Prefix, suffixes: impl Iterator<Item = &'ast ast::Suffix>) {
+        let ast::Prefix::Name(name) = prefix else { return };
+        let start = self.at(name);
+        self.outline.path_names.push((start, start));
+        for suffix in suffixes {
+            match suffix {
+                ast::Suffix::Index(ast::Index::Dot { name, .. }) => {
+                    self.outline.path_names.push((self.at(name), start));
+                }
+                ast::Suffix::Index(_) => {}
+                _ => break,
+            }
+        }
+    }
+
+    /// The bounds of `target` when it is a path; keeps the names whose content it writes, those
+    /// before a call left out.
+    fn target(&mut self, target: &ast::Var) -> Option<Span> {
+        if let ast::Var::Expression(expression) = target {
+            let mut name = match expression.prefix() {
+                ast::Prefix::Name(name) => Some(self.at(name)),
+                _ => None,
+            };
+            let mut filled = Vec::new();
+            for suffix in expression.suffixes() {
+                match suffix {
+                    ast::Suffix::Index(ast::Index::Dot { name: field, .. }) => name = Some(self.at(field)),
+                    ast::Suffix::Index(_) => filled.extend(name.take()),
+                    _ => {
+                        filled.clear();
+                        name = None;
+                    }
+                }
+            }
+            self.outline.filled.append(&mut filled);
+        }
+        self.path(target)
+    }
+
     fn scope(&mut self, opening: &TokenReference, closing: &TokenReference) {
-        self.scopes.push((byte(opening), byte(closing)));
+        self.scopes.push((self.at(opening), self.at(closing)));
     }
 
     fn bind(&mut self, name: &TokenReference, from: usize, to: usize, origin: Origin) {
-        let name = byte(name);
+        let name = self.at(name);
         self.outline.bindings.push(Binding { name, from, to, origin });
     }
 
@@ -429,43 +528,45 @@ impl OutlineReader {
         self.bind(name, from, !0, origin);
     }
 
-    fn declaration<'ast>(
+    fn declare(
         &mut self,
         keyword: &TokenReference,
-        names: impl Iterator<Item = &'ast TokenReference>,
+        names: &Punctuated<TokenReference>,
         has_type: bool,
-        equals: Option<&TokenReference>,
-        value: Option<&ast::Expression>,
-        last: Option<usize>,
+        values: &Punctuated<ast::Expression>,
     ) {
-        let from = byte(keyword);
-        let value = value.and_then(bounds).map(|found| found.0).filter(|_| !has_type);
-        for (rank, name) in names.enumerate() {
+        let keyword = self.at(keyword);
+        let first = values.iter().next().and_then(|value| self.span(value));
+        let last = values.iter().last().and_then(|value| self.span(value));
+        let value = first.map(|found| found.0).filter(|_| !has_type);
+        for (rank, name) in names.iter().enumerate() {
             let origin = value.filter(|_| rank == 0).map_or(Origin::Other, Origin::Value);
-            self.local(name, from, origin);
+            self.local(name, keyword, origin);
         }
-        // Without `=`, the last word of the declaration is still one of its names or types.
-        if let Some(end) = equals.map(byte).or_else(|| last.map(|at| at + 1)) {
-            self.outline.heads.push((from, end));
-        }
+        let names = names.iter().map(|name| self.at(name)).collect();
+        let values = first.zip(last).map(|(first, last)| (first.0, last.1));
+        self.outline.declarations.push(Declaration { keyword, names, values });
     }
 
     fn function(&mut self, keyword: &TokenReference, body: &ast::FunctionBody) {
-        let (from, to) = (byte(keyword), byte(body.end_token()));
-        let function = self.outline.functions.len();
-        self.outline.functions.push((from, to));
+        let (from, to) = (self.at(keyword), self.at(body.end_token()));
         self.scopes.push((from, to));
         let names = body.parameters().iter().filter_map(|parameter| match parameter {
             ast::Parameter::Name(name) => Some(name),
             _ => None,
         });
+        let function = self.outline.functions.len();
+        let mut parameters = Vec::new();
         for (position, name) in names.enumerate() {
+            parameters.push(self.at(name));
             self.bind(name, from, to, Origin::Parameter { function, position });
         }
+        let closing = self.at(body.parameters_parentheses().tokens().1);
+        self.outline.functions.push(Function { keyword: from, parameters, closing, end: to });
     }
 
-    /// Gives to each local the end of the narrowest block around it, and adds `shift` to every byte.
-    fn finish(mut self, shift: usize) -> Outline {
+    /// Gives to each local the end of the narrowest block around it.
+    fn finish(mut self) -> Outline {
         self.scopes.sort_unstable();
         for &number in &self.locals {
             let Some(binding) = self.outline.bindings.get_mut(number) else { continue };
@@ -473,58 +574,67 @@ impl OutlineReader {
             let around = self.scopes.iter().rfind(|&&(open, close)| open < from && from < close);
             binding.to = around.map_or(!0, |found| found.1);
         }
-        let mut outline = self.outline;
-        let moved = |at: usize| at.saturating_add(shift);
-        for pair in outline.functions.iter_mut().chain(&mut outline.pairs).chain(&mut outline.heads) {
-            *pair = (moved(pair.0), moved(pair.1));
-        }
-        for binding in &mut outline.bindings {
-            (binding.name, binding.from, binding.to) = (moved(binding.name), moved(binding.from), moved(binding.to));
-            binding.origin = match binding.origin {
-                Origin::Value(at) => Origin::Value(moved(at)),
-                Origin::Element(at, body) => Origin::Element(moved(at), moved(body)),
-                Origin::Key(at, body) => Origin::Key(moved(at), moved(body)),
-                Origin::Count(at, body) => Origin::Count(moved(at), moved(body)),
-                other => other,
-            };
-        }
-        for at in &mut outline.loop_words {
-            *at = moved(*at);
-        }
-        outline.expression_ends =
-            outline.expression_ends.into_iter().map(|(first, last)| (moved(first), moved(last))).collect();
-        outline
+        self.outline
     }
 }
 
 impl Visitor for OutlineReader {
     fn visit_expression(&mut self, node: &ast::Expression) {
-        if let Some((first, last)) = bounds(node) {
-            self.outline.expression_ends.entry(first).or_insert(last);
+        let ast::Expression::BinaryOperator { lhs, binop, rhs } = node else { return };
+        let (ast::Expression::Var(left), ast::BinOp::TwoEqual(_) | ast::BinOp::TildeEqual(_)) = (&**lhs, binop) else {
+            return;
+        };
+        if let (Some(left), Some(right)) = (self.path(left), self.span(rhs)) {
+            self.outline.comparisons.push(Comparison { left, right });
+        }
+    }
+
+    fn visit_var(&mut self, node: &ast::Var) {
+        match node {
+            ast::Var::Name(name) => self.outline.path_names.push((self.at(name), self.at(name))),
+            ast::Var::Expression(expression) => self.path_names(expression.prefix(), expression.suffixes()),
+            _ => {}
+        }
+    }
+
+    fn visit_function_call(&mut self, node: &ast::FunctionCall) {
+        self.path_names(node.prefix(), node.suffixes());
+    }
+
+    fn visit_assignment(&mut self, node: &ast::Assignment) {
+        let targets = node.variables().iter().map(|target| self.target(target)).collect();
+        let values = node.expressions().iter().filter_map(|value| self.span(value)).collect();
+        self.outline.assignments.push(Assignment { targets, values, is_compound: false });
+    }
+
+    fn visit_compound_assignment(&mut self, node: &CompoundAssignment) {
+        let (targets, values) = (vec![self.target(node.lhs())], self.span(node.rhs()).into_iter().collect());
+        self.outline.assignments.push(Assignment { targets, values, is_compound: true });
+    }
+
+    fn visit_field(&mut self, node: &ast::Field) {
+        if let ast::Field::NameKey { key, .. } = node {
+            self.outline.keys.push(self.at(key));
         }
     }
 
     fn visit_local_assignment(&mut self, node: &ast::LocalAssignment) {
         let has_type = node.type_specifiers().any(|one| one.is_some());
-        let value = node.expressions().iter().next();
-        let last = bounds(node).map(|found| found.1);
-        self.declaration(node.local_token(), node.names().iter(), has_type, node.equal_token(), value, last);
+        self.declare(node.local_token(), node.names(), has_type, node.expressions());
     }
 
     fn visit_const_assignment(&mut self, node: &luau::ConstAssignment) {
         let has_type = node.type_specifiers().any(|one| one.is_some());
-        let value = node.expressions().iter().next();
-        let last = bounds(node).map(|found| found.1);
-        self.declaration(node.const_token(), node.names().iter(), has_type, node.equal_token(), value, last);
+        self.declare(node.const_token(), node.names(), has_type, node.expressions());
     }
 
     fn visit_local_function(&mut self, node: &ast::LocalFunction) {
-        self.local(node.name(), byte(node.local_token()), Origin::Other);
+        self.local(node.name(), self.at(node.local_token()), Origin::Other);
         self.function(node.function_token(), node.body());
     }
 
     fn visit_const_function(&mut self, node: &luau::ConstFunction) {
-        self.local(node.name(), byte(node.const_token()), Origin::Other);
+        self.local(node.name(), self.at(node.const_token()), Origin::Other);
         self.function(node.function_token(), node.body());
     }
 
@@ -549,7 +659,7 @@ impl Visitor for OutlineReader {
     }
 
     fn visit_while(&mut self, node: &ast::While) {
-        self.outline.loop_words.push(byte(node.do_token()));
+        self.outline.loop_words.push(self.at(node.do_token()));
         self.scope(node.do_token(), node.end_token());
     }
 
@@ -563,6 +673,7 @@ impl Visitor for OutlineReader {
         for branch in branches {
             self.scope(opening, branch.else_if_token());
             opening = branch.then_token();
+            self.outline.else_if_words.push(self.at(opening));
         }
         if let Some(other) = node.else_token() {
             self.scope(opening, other);
@@ -572,20 +683,18 @@ impl Visitor for OutlineReader {
     }
 
     fn visit_numeric_for(&mut self, node: &ast::NumericFor) {
-        let (body, end) = (byte(node.do_token()), byte(node.end_token()));
+        let (body, end) = (self.at(node.do_token()), self.at(node.end_token()));
         self.outline.loop_words.push(body);
         self.scopes.push((body, end));
-        self.outline.heads.push((byte(node.for_token()), byte(node.equal_token())));
-        let origin = bounds(node.start()).map_or(Origin::Other, |found| Origin::Count(found.0, body));
+        let origin = self.span(node.start()).map_or(Origin::Other, |found| Origin::Count(found.0, body));
         self.bind(node.index_variable(), body, end, origin);
     }
 
     fn visit_generic_for(&mut self, node: &ast::GenericFor) {
-        let (body, end) = (byte(node.do_token()), byte(node.end_token()));
+        let (body, end) = (self.at(node.do_token()), self.at(node.end_token()));
         self.outline.loop_words.push(body);
         self.scopes.push((body, end));
-        self.outline.heads.push((byte(node.for_token()), byte(node.in_token())));
-        let list = node.expressions().iter().next().and_then(bounds).map(|found| found.0);
+        let list = node.expressions().iter().next().and_then(|value| self.span(value)).map(|found| found.0);
         for (rank, name) in node.names().iter().enumerate() {
             let origin = match (rank, list) {
                 (0, Some(list)) => Origin::Key(list, body),
@@ -821,5 +930,102 @@ mod tests {
         assert_eq!(tree.lines()[&10].declared, ["j"]);
         assert!(tree.lines()[&12].uses_global_table);
         assert!(!tree.lines().contains_key(&13));
+    }
+
+    /// The words of `text` that `outline` bounds with `span`.
+    fn cut(text: &str, (first, last): Span) -> &str {
+        let after = text.get(last..).unwrap();
+        let end = match after.find(|letter: char| !letter.is_alphanumeric()) {
+            // A mark is one letter long.
+            Some(0) => last + 1,
+            Some(length) => last + length,
+            None => text.len(),
+        };
+        text.get(first..end).unwrap()
+    }
+
+    /// The word of `text` at the byte `at`.
+    fn word(text: &str, at: usize) -> &str {
+        cut(text, (at, at))
+    }
+
+    #[test]
+    fn an_outline_bounds_each_function_and_its_parameters() {
+        for mark in ["", "\u{feff}"] {
+            let text = format!("{mark}local function f(a: (x: n) -> y, b)\n  return function(c, ...) end\nend\n");
+            let tree = Tree::read(&text);
+            let functions = &tree.outline().functions;
+            let names =
+                functions.iter().map(|one| one.parameters.iter().map(|&at| word(&text, at)).collect::<Vec<_>>());
+            assert_eq!(names.collect::<Vec<_>>(), [vec!["a", "b"], vec!["c"]]);
+            assert!(
+                functions.iter().all(|one| word(&text, one.keyword) == "function" && word(&text, one.end) == "end")
+            );
+            let after =
+                functions.iter().map(|one| text.get(one.closing..).unwrap().chars().take(3).collect::<String>());
+            assert_eq!(after.collect::<Vec<_>>(), [")\n ", ") e"]);
+        }
+    }
+
+    #[test]
+    fn an_outline_bounds_targets_and_values() {
+        let text = "a, b.c[1].d = f(x), -- note\n  g + h\nf().i, j = 1, 2\nk[l] += (m)\nlocal n = 1\n";
+        let tree = Tree::read(text);
+        let told: Vec<(Vec<&str>, Vec<&str>)> = tree
+            .outline()
+            .assignments
+            .iter()
+            .map(|one| {
+                let targets = one.targets.iter().map(|target| target.map_or("", |span| cut(text, span)));
+                (targets.collect(), one.values.iter().map(|&span| cut(text, span)).collect())
+            })
+            .collect();
+        let first = (vec!["a", "b.c[1].d"], vec!["f(x)", "g + h"]);
+        assert_eq!(told, [first, (vec!["", "j"], vec!["1", "2"]), (vec!["k[l]"], vec!["(m)"])]);
+        assert!(tree.outline().assignments.iter().map(|one| one.is_compound).eq([false, false, true]));
+        let filled: Vec<&str> = tree.outline().filled.iter().map(|&at| word(text, at)).collect();
+        assert_eq!(filled, ["c", "k"]);
+    }
+
+    #[test]
+    fn an_outline_tells_where_a_path_starts() {
+        let text = "a.b[c.d].e = f.g(h).i\nj:k(l.m)\n(n).o = p\n";
+        let tree = Tree::read(text);
+        let mut told: Vec<(&str, &str)> =
+            tree.outline().path_names.iter().map(|&(at, start)| (word(text, at), word(text, start))).collect();
+        told.sort_unstable();
+        let expected = "aa ba cc dc ea ff gf hh jj ll ml nn pp";
+        assert_eq!(told.iter().map(|(name, start)| format!("{name}{start}")).collect::<Vec<_>>().join(" "), expected);
+    }
+
+    #[test]
+    fn an_outline_bounds_declarations_and_keys() {
+        let text = "local a, b: n = { c = 1, [d] = 2 },\n  e\nconst f = 3\nlocal g\n";
+        let tree = Tree::read(text);
+        let declarations = tree.outline().declarations.iter();
+        let told: Vec<(Vec<&str>, Option<&str>)> = declarations
+            .map(|one| (one.names.iter().map(|&at| word(text, at)).collect(), one.values.map(|span| cut(text, span))))
+            .collect();
+        let first = (vec!["a", "b"], Some("{ c = 1, [d] = 2 },\n  e"));
+        assert_eq!(told, [first, (vec!["f"], Some("3")), (vec!["g"], None)]);
+        assert_eq!(tree.outline().keys.iter().map(|&at| word(text, at)).collect::<Vec<_>>(), ["c"]);
+    }
+
+    #[test]
+    fn an_outline_bounds_comparisons_of_a_path() {
+        let text = "x = a.b == c + 1 or not d == d\ny = e + f ~= f\nz = g == h == i\n";
+        let tree = Tree::read(text);
+        let comparisons = tree.outline().comparisons.iter();
+        let told: Vec<(&str, &str)> = comparisons.map(|one| (cut(text, one.left), cut(text, one.right))).collect();
+        assert_eq!(told, [("a.b", "c + 1"), ("g", "h")]);
+    }
+
+    #[test]
+    fn an_outline_tells_the_branches_and_the_loops() {
+        let text = "if a then\nelseif if b then c else d then\nend\nwhile e do end\nfor f in g do end\ndo end\n";
+        let outline = &Tree::read(text).outline;
+        assert_eq!(outline.else_if_words, [text.rfind("then").unwrap()]);
+        let loops = [text.find("do").unwrap(), text.find("g do").unwrap() + 2];
+        assert_eq!(outline.loop_words, loops);
     }
 }

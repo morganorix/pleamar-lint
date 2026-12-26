@@ -1782,6 +1782,31 @@ fn suspicious_code_list_of_values_stops_with_its_statement() {
 }
 
 #[test]
+fn suspicious_code_values_that_end_with_an_interpolated_text_are_bounded() {
+    let text = "a, b = `{x}`, b\na, b = `v {f(`{y}`)} é`, b\na, b = b .. `{x}`, c\n";
+    assert_eq!(suspicious("", text), faults(&[1, 2]));
+    let hidden = "local function f(p) local p = `{1}` print(p) end\n";
+    assert_eq!(suspicious(PARAMETERS, hidden), faults(&[1]));
+    let read =
+        "local function f(p) local p = `{p}` print(p) end\nlocal function g(q) local q = `{1}`, q print(q) end\n";
+    assert_eq!(suspicious(PARAMETERS, read), []);
+}
+
+#[test]
+fn suspicious_code_reads_through_line_breaks_and_comments() {
+    let text = "a.b -- first\n  .c = a\n  .b --[[ second ]] .c\nd,\n  e = f(function() e = 1 end), -- third\n  e\n\
+                if g[1]\n  ==\n  g[1] then h() end\n";
+    assert_eq!(suspicious("", text), [(1, false), (5, false), (8, true)]);
+}
+
+#[test]
+fn suspicious_code_reads_what_is_nested() {
+    let text = "local t = { f = function() local u = { v = function(w) w.x, y = w.x, 1 end } end }\n\
+                local z = { [a == a] = b, c = { d ~= d } }\nf()[1], e = 2, e\n";
+    assert_eq!(suspicious("", text), [(1, false), (2, true), (2, true)]);
+}
+
+#[test]
 fn whitespace_tabs_inside_a_luau_long_text_are_its_content() {
     let text = "local css = [[\nbody {\n\tcolor: red;\n}\n]]\nlocal t = [==[\n\ta\t]==]\nreturn css, t\n";
     assert_eq!(found("menu.luau", text), []);

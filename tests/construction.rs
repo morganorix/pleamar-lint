@@ -373,10 +373,16 @@ fn name_rules_do_not_cut_scenes() {
 fn logic_rules_do_not_cut_luau() {
     let rules = source().join("model/rules");
     assert!(!rules.join("luau_blocks.rs").exists());
-    for name in ["suspicious_code", "unsent_event", "undeclared_write", "unused_name"] {
-        let text = fs::read_to_string(rules.join(format!("{name}.rs"))).unwrap();
-        for cut in ["core::luau::{", "core::luau::pieces", "code_only", "constant_declarations"] {
-            assert!(!text.contains(cut), "{name} cuts Luau with {cut}");
+    let mut files = Vec::new();
+    rust_files(&rules, &mut files);
+    // The list of the rules is no rule.
+    files.retain(|path| *path != rules.join("mod.rs"));
+    assert!(files.len() > 20, "only {} rules read", files.len());
+    for path in files {
+        let text = fs::read_to_string(&path).unwrap();
+        for line in text.lines().filter(|line| line.contains("core::luau")) {
+            let is_allowed = line.contains("core::luau::tree::") || line.contains("core::luau_mode");
+            assert!(is_allowed, "{} cuts Luau: {line}", path.display());
         }
     }
 }

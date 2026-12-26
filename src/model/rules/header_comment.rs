@@ -5,7 +5,7 @@
 //! that starts a comment: with `--`, a block comment counts as a comment, and long strings and
 //! comments are not read as code).
 
-use crate::core::luau::{Piece, is_block_comment, pieces};
+use crate::model::facts::luau_text::covered_lines;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
@@ -13,7 +13,6 @@ use crate::model::rules::common::{ConfiguredPattern, LUAU_COMMENT, optional_comm
 use crate::model::source::numbered_lines;
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "header-comment";
@@ -56,27 +55,6 @@ impl Configurable for HeaderComment {
         let luau = optional_comment(options.comment_token, "comment_token")?.as_deref() == Some(LUAU_COMMENT);
         Ok(Self { declaration, comment, skip: options.skip.map(|skip| skip.0), message, luau })
     }
-}
-
-/// The lines of `text` that its block comments cover, then those that are neither a comment nor code:
-/// the lines of its long strings, and of the block comments opened after code.
-fn covered_lines(text: &str) -> (BTreeSet<usize>, BTreeSet<usize>) {
-    let (mut comments, mut others) = (BTreeSet::new(), BTreeSet::new());
-    let mut line = 1;
-    let mut after_code = false;
-    for (kind, piece) in pieces(text) {
-        let last = line + piece.matches('\n').count();
-        match kind {
-            Piece::Comment if is_block_comment(piece) && !after_code => comments.extend(line..=last),
-            Piece::Comment if is_block_comment(piece) => others.extend(line..=last),
-            Piece::LongText => others.extend(line..=last),
-            Piece::Comment | Piece::QuotedText | Piece::Code => {}
-        }
-        let end = piece.rsplit('\n').next().unwrap_or_default();
-        after_code = (after_code && last == line) || (kind != Piece::Comment && !end.trim().is_empty());
-        line = last;
-    }
-    (comments, others)
 }
 
 impl Rule for HeaderComment {

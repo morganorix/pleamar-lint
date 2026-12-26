@@ -3,6 +3,7 @@
 
 mod components;
 mod destination;
+mod foundation;
 mod later;
 mod measures;
 mod project;
@@ -12,9 +13,11 @@ use crate::model::answer::Answer;
 use crate::model::drawings::{Drawings, drawings};
 use crate::model::files::Files;
 use crate::model::folders::FolderReview;
+use crate::model::layers::{Folder, layers};
 use crate::model::stages::{Stages, stages};
 use crate::model::structure::Construction;
 use crate::model::values::{Judgement, Local, Place, Sort, Value, judgement};
+use foundation::Known;
 use project::Placement;
 use std::sync::Arc;
 
@@ -22,6 +25,9 @@ pub use components::{
     Called, ComponentStep, Home, Moved, NoLibrary, Parameter, Piece, Refused, Repeat, SceneStep, Skipped, Why,
 };
 pub use destination::{Entry, SameName, Target};
+pub use foundation::{
+    Aim, CallOrder, Cause, Displaced, FirstStep, Foundation, Goal, Reproach, SceneVerdict, Stage, StageRole, Verdict,
+};
 pub use later::{LaterStep, Task, TaskKind};
 pub use measures::{Taken, Unseen};
 use std::collections::{BTreeMap, BTreeSet};
@@ -217,8 +223,12 @@ pub struct Advice {
     pub later: Option<LaterStep>,
     /// The first stage that is `to check` and stops the next ones, when nothing else is proposed.
     pub to_check_first: Option<&'static str>,
-    /// What the folders and their names tell; empty until every file of the project is known.
+    /// What the folders and their names tell.
     pub folders: FolderReview,
+    /// The order of the folders, deduced from the calls.
+    pub layers: Vec<Folder>,
+    /// What the foundation is worth, and what to aim at.
+    pub foundation: Foundation,
 }
 
 /// What finishing is made of, for each main scene: what it is, its places and the state it reads.
@@ -246,8 +256,9 @@ fn left_of(drawn: &Drawings) -> Vec<later::Drawn> {
 }
 
 /// The judgement of the project and, when something is to be done, the first step: one at a time.
+/// `folders` is what the folders and their names tell.
 #[must_use]
-pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction) -> Advice {
+pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction, folders: FolderReview) -> Advice {
     let files = Files::new(reads, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
@@ -258,11 +269,27 @@ pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction) -> Advice {
     let components = (step.is_none() && is_settled && is_wanted).then(|| project.components(&drawn));
     let found = stages(reads, &project.files, map, &drawn);
     let is_open = step.is_none() && is_settled && matches!(drawn.answer, Answer::Present | Answer::NotNeeded);
-    let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
     let to_check_first = if step.is_none() && judgement.answer == Answer::ToCheck {
         Some("values")
     } else if step.is_none() && drawn.answer == Answer::ToCheck {
         Some("generic components")
+    } else {
+        None
+    };
+    let layers = layers(map);
+    let foundation = project.foundation(&Known {
+        drawn: &drawn,
+        layers: &layers,
+        targets: step.as_ref().map(|step| step.targets.as_slice()),
+        components: components.as_ref(),
+        has_folder_faults: !folders.faults.is_empty(),
+        to_check_first,
+    });
+    // One step at a time: the calls between folders come before the last three stages.
+    let is_open = is_open && !foundation.starts_with_calls();
+    let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
+    let to_check_first = if to_check_first.is_some() {
+        to_check_first
     } else {
         let is_stuck = is_open && later.as_ref().is_none_or(|one| one.scenes.is_empty());
         is_stuck.then(|| found.to_check_first()).flatten()
@@ -294,6 +321,8 @@ pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction) -> Advice {
         stages: found,
         later,
         to_check_first,
-        folders: FolderReview::default(),
+        folders,
+        layers,
+        foundation,
     }
 }

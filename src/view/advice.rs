@@ -375,8 +375,19 @@ fn to_check_line(is_skewed: bool) -> String {
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
 pub fn advice_lines(advice: &Advice) -> Vec<String> {
-    let Advice { judgement, is_skewed, step, components, drawings, stages: _, later, to_check_first, folders: _ } =
-        advice;
+    let Advice {
+        judgement,
+        is_skewed,
+        step,
+        components,
+        drawings,
+        stages: _,
+        later,
+        to_check_first,
+        folders: _,
+        layers: _,
+        foundation,
+    } = advice;
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
     if *is_skewed {
@@ -389,7 +400,7 @@ pub fn advice_lines(advice: &Advice) -> Vec<String> {
     } else if let Some(stage) = to_check_first {
         lines.push(format!("nothing to propose until {stage}, `to check`, is checked"));
         lines.push(to_check_line(*is_skewed));
-    } else if later.is_none() {
+    } else if later.is_none() && !foundation.starts_with_calls() {
         lines.push("nothing to propose".to_owned());
         if judgement.sorts.iter().any(|report| report.answer == Answer::ToCheck) {
             lines.push(to_check_line(*is_skewed));

@@ -7,7 +7,7 @@ use crate::model::instruction::{
     Advice, Called, ComponentStep, Entry, Home, Instruction, LaterStep, Moved, Piece, Refused, Repeat, SameName,
     Skipped, Target, Task, TaskKind, Why,
 };
-use crate::model::layers::{Folder, layers};
+use crate::model::layers::Folder;
 use crate::model::pages::LongFile;
 use crate::model::review::Review;
 use crate::model::sequence::{Near, Sequence};
@@ -17,7 +17,8 @@ use crate::model::triage::LeftOnPurpose;
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::common::{json_list, json_optional, json_place, json_strings};
 use crate::view::folders::folder_json;
-use crate::view::structure::{lines_with_layers, said};
+use crate::view::foundation::foundation_json;
+use crate::view::structure::{said, structure_lines};
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
 const FORMAT_VERSION: u32 = 1;
@@ -581,16 +582,17 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         later: step_later,
         to_check_first,
         folders: in_folders,
+        layers,
+        foundation,
     } = advice;
     let step = step.as_ref();
     let unnameable =
         judgement.unnameable.iter().map(|one| format!("{{\"value\":{},\"count\":{}}}", quoted(&one.text), one.count));
-    let folders = layers(map);
-    let lines = lines_with_layers(map, advice, review, &folders);
+    let lines = structure_lines(map, advice, review);
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"layers\":{},\"folders\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"foundation\":{},\"layers\":{},\"folders\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         json_list(judgement.sorts.iter().map(sort)),
@@ -606,7 +608,8 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         component_instruction(second.as_ref()),
         configuration(review),
         later(stages, step_later.as_ref(), *to_check_first),
-        json_list(folders.iter().map(folder)),
+        foundation_json(foundation),
+        json_list(layers.iter().map(folder)),
         folder_json(in_folders),
     )
 }

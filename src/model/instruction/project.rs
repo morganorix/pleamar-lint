@@ -1,5 +1,6 @@
 //! What both steps need to know of the project: folders, who sees what and who has to import it.
 
+use crate::core::path::parent_folder;
 use crate::model::files::Files;
 use crate::model::structure::{Construction, is_aside};
 use crate::model::values::{Judgement, Value};
@@ -12,6 +13,16 @@ pub(super) struct Placement<'files> {
     pub judgement: &'files Judgement,
     /// The files of each group of scenes (`Construction::groups`).
     pub groups: Vec<BTreeSet<&'files str>>,
+}
+
+/// `word`, with a capital when most of `names` start with one.
+fn cased_like<'name>(word: &str, names: impl Iterator<Item = &'name str> + Clone) -> String {
+    let capitals = names.clone().filter(|name| name.starts_with(char::is_uppercase)).count();
+    let mut letters = word.chars();
+    match letters.next() {
+        Some(first) if capitals * 2 > names.count() => first.to_uppercase().chain(letters).collect(),
+        _ => word.to_owned(),
+    }
 }
 
 /// The folder of `path`, with its last `/`; empty at the root.
@@ -144,13 +155,16 @@ impl Placement<'_> {
 
     /// `word`, with a capital when most files of the project start with one.
     pub(super) fn cased(&self, word: &str) -> String {
-        let names = self.files.by_path.keys().filter_map(|path| path.rsplit('/').next());
-        let capitals = names.clone().filter(|name| name.starts_with(char::is_uppercase)).count();
-        let mut letters = word.chars();
-        match letters.next() {
-            Some(first) if capitals * 2 > names.count() => first.to_uppercase().chain(letters).collect(),
-            _ => word.to_owned(),
-        }
+        cased_like(word, self.files.by_path.keys().filter_map(|path| path.rsplit('/').next()))
+    }
+
+    /// The name of a new folder: `word`, with a capital when most folders of the project start with one. Without
+    /// any folder, the files tell.
+    pub(super) fn cased_folder(&self, word: &str) -> String {
+        let folders: BTreeSet<&str> = self.files.by_path.keys().map(|path| parent_folder(path)).collect();
+        let names = folders.iter().flat_map(|folder| folder.split('/')).filter(|name| !name.is_empty());
+        let names: BTreeSet<&str> = names.collect();
+        if names.is_empty() { self.cased(word) } else { cased_like(word, names.iter().copied()) }
     }
 
     /// Whether some file of `places` that does not see `library` is imported by it.

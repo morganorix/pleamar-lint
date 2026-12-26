@@ -254,14 +254,20 @@ struct Held {
     pieces: usize,
 }
 
-/// What each folder holds.
-fn held(map: &Construction) -> BTreeMap<&str, Held> {
+/// The folders of the files that call each unit, by its number.
+pub(in crate::model) fn calling_folders(map: &Construction) -> BTreeMap<usize, BTreeSet<&str>> {
     let mut callers: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     for call in map.calls.iter().filter(|call| !call.is_ambiguous && map.is_judged(&call.path)) {
         if let Some(unit) = call.unit {
             callers.entry(unit).or_default().insert(parent_folder(&call.path));
         }
     }
+    callers
+}
+
+/// What each folder holds.
+fn held(map: &Construction) -> BTreeMap<&str, Held> {
+    let callers = calling_folders(map);
     let mut held: BTreeMap<&str, Held> = BTreeMap::new();
     for (number, unit) in map.units.iter().enumerate().filter(|(_, unit)| map.is_judged(&unit.path)) {
         let folder = parent_folder(&unit.path);

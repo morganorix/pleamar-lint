@@ -213,7 +213,7 @@ impl Placement<'_> {
         let mut found = paths.filter(|path| self.is_editable(path) && self.is_of_group(path, group)).map(folder_of);
         found
             .find(|folder| is_pages(folder))
-            .map_or_else(|| format!("{}{}/", folder_of(file), self.cased(default_name::PAGES)), str::to_owned)
+            .map_or_else(|| format!("{}{}/", folder_of(file), self.cased_folder(default_name::PAGES)), str::to_owned)
     }
 
     fn assembly_task(&self, one: &Sequence) -> Result<Task, String> {

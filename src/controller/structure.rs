@@ -221,7 +221,7 @@ fn answer(inputs: Inputs) -> Report {
         leave_out(&mut review_start, &mut map, &full, &left_out);
     }
 
-    let advice = Advice { folders: folder_review(&files, &map), ..advice(&reads, &map) };
+    let advice = advice(&reads, &map, folder_review(&files, &map));
     let mut baseline = Vec::new();
     if let Some(text) = baseline_text {
         if let Ok(found) = Baseline::parse(&text) {

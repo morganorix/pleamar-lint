@@ -3,7 +3,7 @@
 
 use crate::core::list::first_of;
 use crate::model::instruction::Advice;
-use crate::model::layers::{Folder, layers};
+use crate::model::layers::Folder;
 use crate::model::practices::UNRESOLVED_ANSWER;
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
@@ -11,6 +11,7 @@ use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
 use crate::view::common::{ASIDE, counted};
 use crate::view::drawings::drawing_summary;
 use crate::view::folders::folder_lines;
+use crate::view::foundation::foundation_lines;
 use crate::view::later::later_lines;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -172,16 +173,6 @@ fn layer_lines(folders: &[Folder]) -> Vec<String> {
 /// that several scenes reach is told under the first one.
 #[must_use]
 pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> Vec<String> {
-    lines_with_layers(map, advice, review, &layers(map))
-}
-
-/// Like [`structure_lines`], with the `folders` of the layers already deduced.
-pub(super) fn lines_with_layers(
-    map: &Construction,
-    advice: &Advice,
-    review: &Review,
-    folders: &[Folder],
-) -> Vec<String> {
     let repeated = map.repeated_names();
     let (unresolved, of_the_engine) = (map.doubts_of(DoubtKind::Unresolved), map.doubts_of(DoubtKind::OfTheEngine));
     let mut lines = vec![
@@ -198,6 +189,7 @@ pub(super) fn lines_with_layers(
             review.reached.len()
         ));
     }
+    lines.extend(foundation_lines(&advice.foundation));
     // After the steps, before the last three stages.
     lines.extend(advice_lines(advice));
     lines.extend(review_lines(review));
@@ -220,7 +212,7 @@ pub(super) fn lines_with_layers(
         lines.push("files no scene reaches".to_owned());
         grouped(map, &repeated, &map.unreached, &mut lines);
     }
-    lines.extend(layer_lines(folders));
+    lines.extend(layer_lines(&advice.layers));
     lines.extend(folder_lines(&advice.folders));
     lines.push(format!("total: {}", totals(map)));
     let titles = [

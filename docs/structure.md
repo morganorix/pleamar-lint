@@ -6,7 +6,8 @@ pleamar-lint --structure [ROOT] [--format json]
 
 It tells whether the common values of a project (colours, durations, text sizes) have names, tells which drawings and
 animations are written several times, which pieces are assembled the same way several times and which files hold
-several pages, gives one step to take (the values first, then the components, then the last three), then shows which
+several pages, says whether the project stands on a [good foundation](#the-foundation), gives one step to take (the
+values first, then the components, then the last three), then shows which
 pieces the project has, who calls them and which are generic. It is not a
 check: it adds no rule and writes nothing in the project. Exit code 0 whatever the answers, 2 for a wrong command
 line or a file that cannot be read.
@@ -20,7 +21,8 @@ forgotten. Without a repository nothing is kept.
 It needs no `config.toml`. When there is one, `[project] ignore` is respected, and the file itself is judged ([The configuration](#the-configuration)). `--structure` goes with no other
 action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
 
-The output is, in this order: the summary, the answers about the values, the step to take or `nothing to propose`,
+The output is, in this order: the summary, the verdict on [the foundation](#the-foundation), the answers about the
+values, the step to take or `nothing to propose`,
 the drawings and animations written several times, what is said of the [configuration](#the-configuration),
 [the last three stages](#the-last-three-stages-assembled-pieces-pages-finishing), then the map.
 
@@ -444,6 +446,48 @@ A **note** is a fact worth knowing, not a fault:
 No note is given when the configuration ignores a file that a scene reaches: calls would be missing. With nothing to
 tell: `folders: nothing to say of their names and of what they hold`. In JSON, `folders` holds `faults` and `notes`; each has a
 `kind`, its `folder` (`""` for the root) and every name.
+
+## The foundation
+
+Right after the summary, a `foundation` block gathers the answers about the values, the drawings, the calls between
+folders and the names into one verdict. It asks nothing new and gives no mark:
+
+```
+foundation: to rebuild (3 main scenes: 2 to rebuild, 0 to improve, 1 sound, 0 to check)
+  to rebuild: 17 repeated text sizes on 427 lines, and no text size has a name; 2 scenes (Bar, Draw); practice named-values
+  what to aim at, from the bottom up: a proposal, in the order of generic-to-specific; the calls between folders go one way (see `layers`), which does not make that order right
+    values: `common/theme.plm` (new)
+    generic components: `components/` (new)
+    scenes and their own pieces, where they are: `./`, `scene/`
+  first: step 1 below, and nothing else; then run again
+```
+
+| Verdict | Of a main scene | Of the project |
+|---|---|---|
+| to rebuild | a sort of values or the generic components are `absent`, or it uses a folder that is in a circle of calls, or one of two folders that call each other as often both ways | more than half of the scenes that could be judged are |
+| to check | none of this, and an answer is `to check` | the scenes that could not be judged may change the verdict, or there is no scene |
+| to improve | none of this, and an answer is `bypassed` | a scene is `to rebuild` or `to improve`, or a folder or file has a fault of writing |
+| sound | none of this | none of this |
+
+Each fault is told once with what is seen, its scenes and [the practice](practices.md) it goes against; the missing,
+ignored and generated files that leave a scene `to check` are named. The notes about folders change no verdict.
+
+**What to aim at** is only told when the project is `to rebuild`: the files or folders of each stage, `(new)` when they
+do not exist, and the components to move there because pieces of two other folders or more call them. A stage with
+nothing to hold is left out. The order is that of the practice `generic-to-specific`, given as a proposal: calls that
+all go one way show what the project does, not that it is right, and calls that contradict each other give no order.
+A role goes to the folder that already holds it for more than half of its pieces, else to one with the usual name,
+else to a new one. The linter writes nothing.
+
+Only the first step is told: the values, then the components, then the calls that go back up, with their places; the
+last three stages wait for those calls. Files that require each other in a circle are not seen here: the rule
+[`file-dependency`](rules.md#file-dependency) tells them, and the engine refuses a circle of `import`.
+
+In JSON, `foundation` has `verdict`, `scenes` (`name`, `path`, `verdict`), `reproaches` (`kind`, `verdict`, `sort` for
+values, `folders` for calls, `repeated`, `lines`, `scenes`, `practice`), `folder_faults`, `to_check` and `target`:
+`null`, or `practice`, `calls` (`none`, `one way`, `contradicted`), `stages` (`role`, `places` with `path` and `new`,
+`pieces` with `name`, `path`, `line` and `to`) and `first` (`step`: 1, 2 or `null`; `calls`: the places to undo), `null`
+when something has to be checked before. Every name is there.
 
 ## How a role is deduced
 

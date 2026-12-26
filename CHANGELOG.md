@@ -8,6 +8,7 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `--structure`, step 5: a new `pages/` folder is written like the other folders of the project, not like its files.
 - `--structure` keeps its answer under git's folder and gives it back at once while nothing that can change it has
   changed. `LINT_CACHE=0` turns it off.
 - A run reads each file once and cuts it once, whatever the number of rules; `layer-call`, `redrawn-shape` and
@@ -20,6 +21,9 @@ All notable changes to this project are written here. The format follows
 - `body-shape-property` and `literal-outside-let` read the scene as the engine does, not line by line.
   `literal-outside-let` now judges what follows a `let` on its line (`let a = 1; box { width: 12 }`) and leaves a
   `let` written over several lines in parentheses whole.
+- `--structure` gives a verdict on the foundation of the project (`to rebuild`, `to improve`, `sound` or `to check`),
+  with the facts and the practice behind each fault; when it is to rebuild, it proposes what to aim at and the first
+  step only. Its JSON has a new `foundation` field.
 - `--structure` tells, after the layers, the folders whose names are not written alike and those whose pieces do not
   match their place; its JSON has a new `folders` field.
 - The `reference:` line of each step of `--structure` names the practices the step is about, with their sources, taken

@@ -1,6 +1,7 @@
 //! What each file of a project writes, read once: what the steps that judge the values, the
 //! drawings and the instruction share.
 
+use crate::core::parallel::map_all;
 use crate::model::ReadFile;
 use crate::model::drawings::{Drawn, drawn_by};
 use crate::model::facts::links::Links;
@@ -28,11 +29,11 @@ impl<'files> Files<'files> {
             .filter(|unit| matches!(unit.kind, UnitKind::Component(_)))
             .map(|unit| unit.name.as_str())
             .collect();
+        let each = map_all(reads, |read| (written_by(read, &components), drawn_by(read)));
         let (mut by_path, mut drawn) = (BTreeMap::new(), BTreeMap::new());
-        for read in reads {
-            let source = read.source();
-            by_path.insert(source.path, written_by(read, &components));
-            drawn.insert(source.path, drawn_by(read));
+        for (read, (values, shapes)) in reads.iter().zip(each) {
+            by_path.insert(read.source().path, values);
+            drawn.insert(read.source().path, shapes);
         }
         let sources: Vec<Source<'files>> = reads.iter().map(|read| read.source()).collect();
         Self { by_path, drawn, links: Links::new(&sources), mounted: map.mounted.clone() }

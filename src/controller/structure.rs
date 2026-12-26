@@ -103,10 +103,10 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     Ok(Report { map, advice, review })
 }
 
-/// The scene `path`, already cut: every step reads it.
+/// The scene `path`, already read: every step takes it.
 fn read_scene<'text>(&(path, text): &(&'text str, &'text str)) -> Arc<ReadFile<'text>> {
     let read = ReadFile::new(path, text);
-    read.scene();
+    read.prepare();
     Arc::new(read)
 }
 

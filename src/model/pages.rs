@@ -5,6 +5,7 @@
 //! a `surface` or `popup` block that draws something itself (§6, §8). A block shown according to
 //! a value may be a page too: that is only a doubt.
 
+use crate::core::parallel::map_all;
 use crate::core::plm::tree::Tree;
 use crate::core::plm::{is_mark, name_of};
 use crate::model::ReadFile;
@@ -154,8 +155,8 @@ fn has_pieces(map: &Construction, scene: &SceneMap) -> bool {
 
 /// The long files of each scene, in the order of the map.
 pub(in crate::model) fn pages(reads: &[Arc<ReadFile<'_>>], files: &Files<'_>, map: &Construction) -> Vec<ScenePages> {
-    let read: BTreeMap<&str, Read> =
-        reads.iter().map(|one| (one.source().path, read(one.scene(), one.outline()))).collect();
+    let each = map_all(reads, |one| read(one.scene(), one.outline()));
+    let read: BTreeMap<&str, Read> = reads.iter().map(|one| one.source().path).zip(each).collect();
     let scenes = map.scenes.iter().filter_map(|scene| {
         let unit = map.units.get(scene.scene)?;
         let (mut long, mut doubts, mut is_hidden) = (Vec::new(), Vec::new(), false);

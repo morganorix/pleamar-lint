@@ -46,6 +46,11 @@ impl<'text> ReadFile<'text> {
         self.outline.get_or_init(|| outline(self.scene()))
     }
 
+    /// Reads now what every step of `--structure` takes, so that several files are read side by side.
+    pub fn prepare(&self) {
+        self.outline();
+    }
+
     /// What the scene declares, cites and links.
     pub(in crate::model) fn said(&self) -> &Said {
         self.said.get_or_init(|| Said::read(self.scene()))

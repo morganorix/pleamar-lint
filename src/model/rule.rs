@@ -73,18 +73,18 @@ pub trait Rule: Send + Sync {
 }
 
 /// A rule of the program that judges files as the run read them, to share their trees and maps
-/// with the other rules. A rule implements the method that matches [`Rule::several_files`].
+/// with the other rules. A rule implements the method that matches [`Rule::several_files`]; the
+/// other one judges as the rule does alone.
 pub(crate) trait ReadingRule: Rule {
     /// [`Rule::check`] on a file already read.
     fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
-        let _ = file;
-        Vec::new()
+        self.check_source(file.source(), &[])
     }
 
     /// [`Rule::check_files`] with the maps of the run.
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
-        let _ = (files, maps);
-        Vec::new()
+        let _ = maps;
+        self.check_files(files)
     }
 }
 

@@ -1,7 +1,7 @@
 //! `--structure`: reads the scene files of a project and asks the model for its map.
 
 use crate::controller::reading::{read_each, read_into};
-use crate::core::parallel::{map_all, use_real_cores};
+use crate::core::parallel::map_all;
 use crate::core::path::extension;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Ignored;
@@ -11,7 +11,7 @@ use crate::model::review::{Facts, Review, leave_out, review};
 use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::configuration::written_at;
-use crate::service::cores::real_cores;
+use crate::service::cores::spare_a_core;
 use crate::service::files::{listed_files, listed_readable_files, read_text_if_present};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -38,9 +38,7 @@ pub struct Report {
 /// [`Error::Read`] when a folder or a file cannot be read, [`Error::Configuration`] when the
 /// configuration is refused.
 pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
-    if let Some(count) = real_cores() {
-        use_real_cores(count);
-    }
+    spare_a_core();
     let read = written_at(configuration)?;
     let (ignored, written) =
         read.map_or_else(|| (Ignored::default(), None), |(ignored, written)| (ignored, Some(written)));
@@ -76,7 +74,7 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
         wanted.push((every, libraries_of(&all_files)));
     }
     let mut built = map_all(&wanted, |(sources, libraries)| construction(sources, libraries)).into_iter();
-    let mut map = built.next().unwrap_or_else(|| construction(&sources, &libraries_of(&files)));
+    let mut map = built.next().unwrap_or_default();
     if let Some(full) = built.next() {
         leave_out(&mut review_start, &mut map, &full, &left_out);
     }

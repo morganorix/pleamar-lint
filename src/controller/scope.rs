@@ -2,13 +2,14 @@
 //! dependents.
 
 use crate::controller::arguments::{Reach, Request};
+use crate::controller::reading::read_present;
+use crate::core::parallel::map_all;
 use crate::model::configuration::{Configuration, Link};
 use crate::model::error::Error;
 use crate::model::scope::{Scope, Sought, Summary, linked};
 use crate::service::cache::LastRun;
-use crate::service::files::read_text;
 use crate::service::git::Repository;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Folder of the configuration of a project: a change there changes what the rules say.
 const CONFIGURATION_FOLDER: &str = ".pleamar-lint/";
@@ -24,7 +25,7 @@ fn all(reason: String) -> Decision {
 }
 
 /// Decides the scope of `request`. `current` is what this run would record, `last` what the
-/// previous one recorded; `project` the files of the project.
+/// previous one recorded; `project` the files of the project. The files read to decide are added to `texts`.
 ///
 /// # Errors
 ///
@@ -36,6 +37,7 @@ pub(super) fn decide(
     last: Option<&LastRun>,
     configuration: &Configuration,
     project: &[String],
+    texts: &mut BTreeMap<String, String>,
 ) -> Result<Decision, Error> {
     if request.reach == Reach::All {
         return Ok(Decision { scope: None, summary: Summary::Asked });
@@ -68,7 +70,7 @@ pub(super) fn decide(
     }
     changed.retain(|path| !configuration.ignored().contains(path));
     files.retain(|path| !configuration.ignored().contains(path));
-    match targeted(request, repository, &changed, &files, configuration.links(), project) {
+    match targeted(request, repository, &changed, &files, configuration.links(), project, texts) {
         Ok(found) => found,
         Err(reason) => Ok(all(reason)),
     }
@@ -82,18 +84,20 @@ fn targeted(
     files: &BTreeSet<String>,
     links: &[Link],
     project: &[String],
+    texts: &mut BTreeMap<String, String>,
 ) -> Result<Result<Decision, Error>, String> {
     let mut sought = Sought::default();
     let mut hunks = repository.changed_lines(&request.base)?;
+    read_present(&request.root, changed.iter().map(String::as_str), texts);
     for path in changed {
         let numbered = hunks.remove(path);
         if let Some(text) = repository.content_in(&request.base, path)? {
             let old = numbered.as_ref().map_or_else(|| every_line(&text), |(old, _)| old.clone());
             sought.add(path, &text, &old);
         }
-        if let Ok(text) = read_text(&request.root.join(path)) {
-            let new = numbered.map_or_else(|| every_line(&text), |(_, new)| new);
-            sought.add(path, &text, &new);
+        if let Some(text) = texts.get(path) {
+            let new = numbered.map_or_else(|| every_line(text), |(_, new)| new);
+            sought.add(path, text, &new);
         }
     }
     let exists: BTreeSet<&str> = project.iter().map(String::as_str).collect();
@@ -106,12 +110,12 @@ fn targeted(
         }
     };
     if !sought.is_empty() {
-        for path in files.iter().filter(|path| exists.contains(path.as_str())) {
-            // A file that cannot be read cites nothing; if a rule reads it, the run will say so.
-            if read_text(&request.root.join(path)).is_ok_and(|text| sought.concerns(path, &text)) {
-                dependents.insert(path);
-            }
-        }
+        let present: Vec<&str> = files.iter().map(String::as_str).filter(|path| exists.contains(path)).collect();
+        // A file that cannot be read cites nothing; if a rule reads it, the run will say so.
+        read_present(&request.root, present.iter().copied(), texts);
+        let concerned = map_all(&present, |path| texts.get(*path).is_some_and(|text| sought.concerns(path, text)));
+        dependents
+            .extend(present.iter().zip(concerned).filter_map(|(&path, is_concerned)| is_concerned.then_some(path)));
     }
     dependents.retain(|path| !present.contains(path));
     let mut selected: BTreeSet<String> = present.iter().chain(&dependents).map(|&path| path.to_owned()).collect();

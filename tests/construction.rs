@@ -280,6 +280,22 @@ fn no_file_depends_on_itself() {
     assert!(found.iter().any(|group| group[..] == EXCEPTION), "the loop {EXCEPTION:?} is gone: remove the exception");
 }
 
+/// The judged files are read in one place, on several cores and once. The two others named here read
+/// the configuration and the map given to `--rename`.
+#[test]
+fn one_file_reads_the_judged_files() {
+    let mut files = Vec::new();
+    rust_files(&source().join("controller"), &mut files);
+    let mut naming: Vec<String> = files
+        .iter()
+        .filter(|path| fs::read_to_string(path).unwrap().contains("read_text("))
+        .map(|path| path.strip_prefix(source()).unwrap().display().to_string())
+        .collect();
+    naming.sort();
+    assert_eq!(naming, ["controller/reading.rs", "controller/rename.rs", "controller/runner.rs"]);
+    assert_eq!(fs::read_to_string(source().join("controller/runner.rs")).unwrap().matches("read_text(").count(), 1);
+}
+
 /// The library that reads Luau stays behind one file, so that replacing it touches no other.
 #[test]
 fn one_file_names_the_luau_library() {

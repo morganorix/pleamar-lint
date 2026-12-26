@@ -4,7 +4,7 @@ use crate::controller::arguments::{Request, Selection};
 use crate::controller::reading::read_into;
 use crate::controller::scope::decide;
 use crate::core::fingerprint::fingerprint;
-use crate::core::parallel::{map_all, use_real_cores};
+use crate::core::parallel::map_all;
 use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Configuration;
@@ -19,7 +19,7 @@ use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::source::Source;
 use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, LastRun};
-use crate::service::cores::real_cores;
+use crate::service::cores::spare_a_core;
 use crate::service::files::{
     is_folder, listed_files, read_text, read_text_if_present, running_program, write_text_atomically,
 };
@@ -138,9 +138,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     if !is_folder(&request.root) {
         return Err(Error::Read { path: request.root.display().to_string(), message: "not a folder".to_owned() });
     }
-    if let Some(count) = real_cores() {
-        use_real_cores(count);
-    }
+    spare_a_core();
     let (text, configuration) = configuration_of(request, project)?;
     let baseline_path = request.root.join(baseline::FILE);
     let noted = if request.write_baseline { Baseline::default() } else { read_baseline(&baseline_path)? };
@@ -163,7 +161,10 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         configuration: fingerprint(text.as_bytes()),
         failures: Vec::new(),
     };
-    let mut decision = decide(request, repository.as_ref(), &current, last.as_ref(), &configuration, &project)?;
+    // Every file this run reads, so that none is read twice.
+    let mut texts = BTreeMap::new();
+    let mut decision =
+        decide(request, repository.as_ref(), &current, last.as_ref(), &configuration, &project, &mut texts)?;
     if request.list_only {
         return Ok(listed(decision.scope, decision.summary, project));
     }
@@ -191,8 +192,6 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         outputs: request.cache && cache.is_some() && !request.plan,
         every_rule: retried.is_none() && !request.write_baseline,
     };
-    // Every file this run reads, so that none is read twice.
-    let mut texts = BTreeMap::new();
     let Checking { mut report, mut judged, errors } =
         check(request, &project, &rules, &configuration, decision.scope.as_ref(), &remembered, &mut texts)?;
     if request.plan && errors.is_empty() {

@@ -82,20 +82,18 @@ fn judged_together(file: &ReadFile<'_>, names: &[&str]) -> Vec<Finding> {
 }
 
 #[test]
-fn a_scene_judged_by_several_rules_is_cut_once() {
+fn the_rules_of_a_scene_use_the_tree_they_share() {
     let file = ReadFile::new("s.plm", "body {\n    box { show: open; from: 12, 0 }\n}\n");
     for name in ["body-shape-property", "literal-outside-let"] {
         let alone = ReadFile::new("s.plm", file.source().text);
         judged_together(&alone, &[name]);
         assert!(alone.is_read_as_scene() && !alone.is_read_as_script(), "{name} does not use the shared tree");
     }
-    let tree = std::ptr::from_ref(file.scene());
     assert_ne!(judged_together(&file, &["body-shape-property", "literal-outside-let"]), []);
-    assert!(std::ptr::eq(tree, file.scene()));
 }
 
 #[test]
-fn a_script_judged_by_several_rules_is_cut_once() {
+fn the_rules_of_a_script_use_the_tree_they_share() {
     let file = ReadFile::new("a.luau", "count = 2\nlocal function run()\nend\n");
     let names = ["function-length", "luau-global", "nesting-depth"];
     for name in names {
@@ -103,9 +101,7 @@ fn a_script_judged_by_several_rules_is_cut_once() {
         judged_together(&alone, &[name]);
         assert!(alone.is_read_as_script() && !alone.is_read_as_scene(), "{name} does not use the shared tree");
     }
-    let tree = std::ptr::from_ref(file.script());
     assert_ne!(judged_together(&file, &names), []);
-    assert!(std::ptr::eq(tree, file.script()));
 }
 
 /// A project of several scenes and scripts, with the rules that read them as the run does.

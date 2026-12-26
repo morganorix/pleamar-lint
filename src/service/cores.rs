@@ -1,15 +1,23 @@
 //! The real cores of the machine. A core that runs two threads counts as two for the system.
 
+use crate::core::parallel::use_real_cores;
 use std::collections::BTreeSet;
 use std::fs;
 
 /// The real cores this program may use; none when the system does not tell (only Linux does).
-pub(crate) fn real_cores() -> Option<usize> {
+fn real_cores() -> Option<usize> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
     let allowed = status.lines().find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?;
     count(allowed, |thread| {
         fs::read_to_string(format!("/sys/devices/system/cpu/cpu{thread}/topology/thread_siblings_list")).ok()
     })
+}
+
+/// Makes the work done in parallel leave one real core to the rest of the machine.
+pub(crate) fn spare_a_core() {
+    if let Some(count) = real_cores() {
+        use_real_cores(count);
+    }
 }
 
 /// The cores behind the threads of `allowed` (`0-3,8`): `siblings` gives the threads of the same core, and

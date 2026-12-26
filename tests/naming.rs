@@ -32,6 +32,7 @@ const EXTERNAL_MEMBERS: &[&str] = &[
     "create_dir_all",
     "current_dir",
     "dev",
+    "get_or_init",
     "include_str",
     "is_dir",
     "len",

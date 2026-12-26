@@ -28,7 +28,7 @@ This covers the rules of a project (`docs/project-rules.md`) too: their binary r
 - A fault that has an entry is quiet. The entry quiets `count` of them, the first ones in file order: one more
   identical fault, or any other fault, is reported as usual (exit code 1).
 - An entry that does not match as many faults as its `count` says (none, or fewer: the code was fixed) is reported:
-  `.pleamar-lint/baseline.toml:<line of the entry>: baseline: stale entry: rule ... finds N of M noted in ...`,
+  `.pleamar-lint/baseline.toml:<line of the entry>: baseline: stale entry: rule ... finds N of M noted in ...: ... remove it, or run `--write-baseline``,
   exit code 1. Remove it, or run `--write-baseline`.
   This is said **only if the rule read that whole file in this run**: with a targeted scope ([scope.md](scope.md)),
   with `LINT_FAILURES=1`, for a disabled rule, a rule that does not read the file, or a deleted file, nothing is said.
@@ -37,7 +37,9 @@ This covers the rules of a project (`docs/project-rules.md`) too: their binary r
   `pleamar-lint: ok (12 files, 3 rules, 2 baselined)`.
 - An entry for an `exception` finding that was fixed is not reported as stale: the exceptions are judged in every file, not
   by a rule that read it, so the baseline cannot tell. Remove such an entry by hand, or write the baseline again.
-- The name `baseline` is reserved (like `exception`): no rule may have it.
+- What is badly written ([`syntax`](rules.md#syntax)) is never noted: only its first place is told, and noting it would
+  hide the next ones. Correct it, leave the file out, or write an exception.
+- The name `baseline` is reserved (like `exception` and `syntax`): no rule may have it.
 - The baseline is read at each run and applied after the cache ([scope.md](scope.md)), so editing it takes effect on the next one.
   Changing `.pleamar-lint/` since `LINT_BASE`
   makes the scope everything, as for the configuration.

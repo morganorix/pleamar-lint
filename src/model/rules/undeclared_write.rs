@@ -58,7 +58,7 @@ fn built_question(scene: &SceneNames, write: &str, start: &str, end: &str) -> St
 fn followed_finding(line: usize, name: &str, by: &str, is_sure: bool) -> LineFinding {
     let head = format!("`{name}` is written by the logic through {by}, but no scene file declares it");
     if is_sure {
-        LineFinding::new(line, format!("{head} as a fact, a text or a model"))
+        LineFinding::new(line, format!("{head} as a fact, a text or a model: declare it, or correct the name"))
     } else {
         LineFinding::doubt(line, format!("{head}: is it meant?"))
     }
@@ -181,7 +181,8 @@ impl ReadingRule for UndeclaredWrite {
                     Declaration::MayBeIn(numbers) => unread.insert(numbers, name),
                     Declaration::Unknown if told.insert(name) => {
                         let message = format!(
-                            "`{name}` is written by the logic, but no scene file declares it as a fact, a text or a model"
+                            "`{name}` is written by the logic, but no scene file declares it as a fact, a text or a model: \
+                             declare it, or correct the name"
                         );
                         findings.push((index, LineFinding::new(line, message)));
                     }

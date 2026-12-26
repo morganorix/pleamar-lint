@@ -6,7 +6,11 @@
 //! level by calling itself, so a block opened thousands of times cannot end the program.
 
 use super::{Cut, Kind, Token, between_commas, bracketed, is_mark, lex, name_of};
+use crate::core::fault::Fault;
 use std::ops::Range;
+
+/// The most faults kept for a file: one that is no scene must not pile them up.
+const MOST_FAULTS: usize = 100;
 
 /// What an entry is; the ranges are positions in [`Tree::words`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +53,6 @@ pub struct Entry {
     pub parent: Option<usize>,
 }
 
-/// What is badly written, and where.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fault {
-    /// Its line, from 1.
-    pub line: usize,
-    /// What is wrong.
-    pub what: &'static str,
-}
-
 /// A scene read once. What is badly written leaves a partial tree and its [`Fault`]s.
 #[derive(Debug)]
 pub struct Tree<'text> {
@@ -71,7 +66,8 @@ pub struct Tree<'text> {
     pub comments: Vec<Range<usize>>,
     /// The properties and elements, each before what its block holds.
     pub entries: Vec<Entry>,
-    /// What is badly written, by line.
+    /// What is badly written, in the order of the text: the engine refuses each of them. The brackets are not told
+    /// while a text is not closed.
     pub faults: Vec<Fault>,
     line_starts: Vec<usize>,
 }
@@ -91,16 +87,22 @@ impl<'text> Tree<'text> {
             faults: Vec::new(),
             line_starts,
         };
-        tree.faults.extend(
-            lexed
-                .unclosed
-                .iter()
-                .filter_map(|&word| lexed.words.get(word))
-                .map(|word| Fault { line: word.line, what: "this text is not closed" }),
-        );
+        for start in lexed.unclosed.iter().filter_map(|&word| lexed.spans.get(word)).map(|span| span.start) {
+            tree.fault(start, "this text is not closed: write its second `\"` on the same line");
+        }
+        for (word, span) in lexed.words.iter().zip(&lexed.spans) {
+            if let Some(what) = unknown(&word.kind) {
+                tree.fault(span.start, what);
+            }
+        }
+        let told = tree.faults.len();
         tree.keep(lexed.words, lexed.spans);
         tree.parse();
-        tree.faults.sort_by_key(|fault| fault.line);
+        // A text left open swallows the brackets after it: those that then miss their other half prove nothing.
+        if !lexed.unclosed.is_empty() {
+            tree.faults.truncate(told);
+        }
+        tree.faults.sort_by_key(|fault| (fault.line, fault.column));
         tree
     }
 
@@ -182,10 +184,30 @@ impl<'text> Tree<'text> {
         Some(at + 2..range.end)
     }
 
-    /// As the engine does, drops the ends of line inside parentheses and those before a `{`.
+    /// As the engine does, drops the ends of line inside parentheses and those before a `{`. Tells the brackets
+    /// that have no other half.
     fn keep(&mut self, words: Vec<Token>, spans: Vec<Range<usize>>) {
         let mut parentheses = 0_usize;
+        // The brackets still open, with where they are.
+        let mut open: Vec<(&'static str, usize)> = Vec::new();
         for (word, span) in words.into_iter().zip(spans) {
+            match word.kind {
+                Kind::Mark(mark @ ("(" | "[")) => open.push((mark, span.start)),
+                Kind::Mark(mark @ (")" | "]")) => {
+                    let opening = if mark == ")" { "(" } else { "[" };
+                    if let Some(at) = open.iter().rposition(|one| one.0 == opening) {
+                        for (left, start) in open.drain(at..).skip(1) {
+                            self.fault(start, not_closed(left));
+                        }
+                    } else {
+                        self.fault(
+                            span.start,
+                            format!("this `{mark}` closes nothing: remove it, or write its `{opening}`"),
+                        );
+                    }
+                }
+                _ => {}
+            }
             match word.kind {
                 // The byte order mark, which the engine refuses: what it precedes is read all the same.
                 Kind::Other('\u{feff}') if span.start == 0 => continue,
@@ -202,6 +224,9 @@ impl<'text> Tree<'text> {
             }
             self.words.push(word);
             self.spans.push(span);
+        }
+        for (left, start) in open {
+            self.fault(start, not_closed(left));
         }
     }
 
@@ -221,9 +246,48 @@ impl<'text> Tree<'text> {
         at
     }
 
-    fn fault(&mut self, at: usize, what: &'static str) {
-        let line = self.words.get(at).or_else(|| self.words.last()).map_or(1, |word| word.line);
-        self.faults.push(Fault { line, what });
+    /// Notes what is wrong at the byte `offset`.
+    fn fault(&mut self, offset: usize, what: impl Into<String>) {
+        if self.faults.len() < MOST_FAULTS {
+            let (line, column) = self.place(offset);
+            self.faults.push(Fault { line, column, what: what.into() });
+        }
+    }
+
+    /// Where the word `at` starts, in bytes.
+    fn start_of(&self, at: usize) -> usize {
+        self.spans.get(at).map_or(self.text.len(), |span| span.start)
+    }
+
+    /// What is written on its line before the byte `offset`.
+    fn before_on_line(&self, offset: usize) -> &'text str {
+        let start = self.line_starts.partition_point(|&start| start <= offset).checked_sub(1);
+        let start = start.and_then(|line| self.line_starts.get(line)).copied().unwrap_or_default();
+        self.text.get(start..offset).unwrap_or_default()
+    }
+
+    /// The first word of the block that misses its `}`, when `left` is the last one still open. A `}` closes the
+    /// last block opened, so the one left at the end may not be the faulty one: the first `}` alone on its line whose
+    /// margin is not the one of its block tells better.
+    fn unclosed_block(&self, left: usize) -> Option<usize> {
+        let margin = |at: usize| {
+            let before = self.before_on_line(self.start_of(at));
+            before.get(..before.len() - before.trim_start().len()).unwrap_or_default()
+        };
+        let mut blocks: Vec<(usize, usize)> = (self.entries.iter())
+            .filter_map(|entry| match &entry.shape {
+                Shape::Element { head, close, .. } => Some(((*close)?, head.start)),
+                Shape::Property { .. } => None,
+            })
+            .collect();
+        blocks.sort_unstable();
+        let starts_line = |close: usize| self.before_on_line(self.start_of(close)).trim_start().is_empty();
+        let mut skewed = blocks.iter().filter(|&&(close, start)| starts_line(close) && margin(start) != margin(close));
+        let first = skewed.next().map(|&(_, start)| start);
+        first.or_else(|| match &self.entries.get(left)?.shape {
+            Shape::Element { head, .. } => Some(head.start),
+            Shape::Property { .. } => None,
+        })
     }
 
     fn parse(&mut self) {
@@ -238,7 +302,10 @@ impl<'text> Tree<'text> {
                     }
                     at = self.take_tail(closed, at + 1);
                 } else {
-                    self.fault(at, "this `}` closes nothing");
+                    self.fault(
+                        self.start_of(at),
+                        "this `}` closes nothing: remove it, or write the `{` that is missing above",
+                    );
                     at += 1;
                 }
             } else if self.ends_statement(at) {
@@ -246,7 +313,10 @@ impl<'text> Tree<'text> {
             } else if name_of(self.words.get(at)).is_some() && self.is(at + 1, ":") {
                 let end = self.end_of(at + 2, false);
                 if end == at + 2 {
-                    self.fault(at, "this property has no value");
+                    self.fault(
+                        self.start_of(at),
+                        "this property has no value: write it on the same line, after the `:`",
+                    );
                 }
                 let shape = Shape::Property { name: at, value: at + 2..end };
                 self.entries.push(Entry { shape, parent: open.last().copied() });
@@ -262,8 +332,8 @@ impl<'text> Tree<'text> {
                 at = end + usize::from(has_block);
             }
         }
-        if !open.is_empty() {
-            self.fault(self.words.len(), "a `}` is missing: a block is left open");
+        if let Some(at) = open.last().and_then(|&left| self.unclosed_block(left)) {
+            self.fault(self.start_of(at), "this block is not closed: write the `}` that is missing after it");
         }
     }
 
@@ -281,6 +351,27 @@ impl<'text> Tree<'text> {
             *tail = at..end;
         }
         end
+    }
+}
+
+fn not_closed(bracket: &str) -> String {
+    let closing = if bracket == "(" { ")" } else { "]" };
+    format!("this `{bracket}` is not closed: write the `{closing}` that is missing after it")
+}
+
+/// Why the engine has no meaning for a word of this `kind`, whatever is around it.
+fn unknown(kind: &Kind) -> Option<String> {
+    match kind {
+        Kind::Other('\u{feff}') => {
+            Some("an invisible character (a byte order mark): save the file as UTF-8 without it".to_owned())
+        }
+        Kind::Other(letter) => Some(format!("the language has no `{letter}`: remove it, or write it between quotes")),
+        Kind::Colour(colour) => {
+            let digits = colour.chars().skip(1).take_while(char::is_ascii_hexdigit).count();
+            let is_known = matches!(digits, 3 | 4 | 6 | 8) && digits + 1 == colour.chars().count();
+            (!is_known).then(|| format!("`{colour}` is no colour: write `#` and 3, 4, 6 or 8 digits from 0 to f"))
+        }
+        _ => None,
     }
 }
 
@@ -447,19 +538,53 @@ mod tests {
 
     #[test]
     fn a_missing_brace_is_told() {
-        assert_eq!(fault_lines("box {\n  a: 1\n"), [2]);
+        assert_eq!(fault_lines("box {\n  a: 1\n"), [1]);
         assert_eq!(outline("box {\n  a: 1\n"), ["0 box {}", "1 a = 1"]);
+    }
+
+    #[test]
+    fn a_missing_brace_is_told_on_the_block_whose_margin_shows_it() {
+        let text = "group {\n  row {\n    box { a: 1 }\n    text {\n      b: 1\n  }\n}\n";
+        assert_eq!(fault_lines(text), [4]);
+        // Without margins, on the last block left open.
+        assert_eq!(fault_lines("group {\nrow {\nbox {\n}\n}\n"), [1]);
+    }
+
+    #[test]
+    fn a_bracket_without_its_other_half_is_told_where_it_is() {
+        let places = |text: &str| -> Vec<(usize, usize)> {
+            Tree::read(text).faults.iter().map(|fault| (fault.line, fault.column)).collect()
+        };
+        assert_eq!(places("a: max(1, 2\nb: 1\nc: f(2)\n"), [(1, 7)]);
+        assert_eq!(places("b: 1\na: max(1, w[2)\n"), [(2, 12)]);
+        assert_eq!(places("a: 1)\nb: 2]\n"), [(1, 5), (2, 5)]);
+        assert_eq!(places("a: f(\n  1,\n  w[2]\n)\n"), []);
+    }
+
+    #[test]
+    fn what_the_language_does_not_know_is_told() {
+        assert_eq!(fault_lines("a: 1\nb: 2 ^ 3\n"), [2]);
+        assert_eq!(fault_lines("\u{feff}a: 1\n"), [1]);
+        assert_eq!(fault_lines("a: #fffff\nb: #fff\nc: #ffff\nd: #12345g\ne: #151616\nf: #1516161F\n"), [1, 4]);
+        assert_eq!(fault_lines("// ^ @ (\na: \"^ ( #1\"\nét: 1\n"), []);
     }
 
     #[test]
     fn a_text_not_closed_is_told_and_stops_at_its_line() {
         assert_eq!(fault_lines("text \"open\nb: 1"), [1]);
         assert_eq!(outline("text \"open\nb: 1"), ["0 text \"open", "0 b = 1"]);
+        // The `)` and the `}` that it swallowed are not told as missing.
+        assert_eq!(fault_lines("row {\n  f(\"open) }\n"), [2]);
+    }
+
+    #[test]
+    fn a_file_that_is_no_scene_does_not_pile_up_faults() {
+        assert_eq!(fault_lines(&"^\n".repeat(MOST_FAULTS + 1)).len(), MOST_FAULTS);
     }
 
     #[test]
     fn faults_are_told_by_line() {
-        assert_eq!(fault_lines("}\ntext \"open\na:\n"), [1, 2, 3]);
+        assert_eq!(fault_lines("}\nb: 2 ^ 3\na:\n"), [1, 2, 3]);
     }
 
     #[test]

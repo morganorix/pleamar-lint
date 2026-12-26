@@ -960,15 +960,15 @@ fn header_comment_long_texts_are_not_code_and_block_comments_count() {
     let lines = |text: &str| {
         found_in("header-comment", settings, &[("a.luau", text)]).into_iter().map(|(_, line)| line).collect::<Vec<_>>()
     };
-    assert_eq!(lines("function f()\n"), [1]);
+    assert_eq!(lines("function f() end\n"), [1]);
     assert_eq!(lines("s = [[\nfunction f()\n]]\n--[[\nfunction f()\n]]\n"), []);
-    assert_eq!(lines("--[[ Says what f is. ]]\nfunction f()\n"), []);
-    assert_eq!(lines("--[[\nSays what f is.\n\n]]\n\nfunction f()\nfunction g()\n"), [7]);
+    assert_eq!(lines("--[[ Says what f is. ]]\nfunction f() end\n"), []);
+    assert_eq!(lines("--[[\nSays what f is.\n\n]]\n\nfunction f() end\nfunction g() end\n"), [7]);
     // A long string is no comment, nor is a comment after code.
-    assert_eq!(lines("s = [[\n-- note\n]]\nfunction f()\n"), [4]);
-    assert_eq!(lines("x = 1 --[[ note ]]\nfunction f()\n"), [2]);
-    assert_eq!(lines("x = 1 --[[\n-- note\n]]\nfunction f()\n"), [4]);
-    assert_eq!(lines("--[[\nnote\n]] function f()\n"), []);
+    assert_eq!(lines("s = [[\n-- note\n]]\nfunction f() end\n"), [4]);
+    assert_eq!(lines("x = 1 --[[ note ]]\nfunction f() end\n"), [2]);
+    assert_eq!(lines("x = 1 --[[\n-- note\n]]\nfunction f() end\n"), [4]);
+    assert_eq!(lines("--[[\nnote\n]] function f() end\n"), []);
 }
 
 /// Lines of the findings of the rule `name`, with its `options`, on the Luau `text`.
@@ -1007,7 +1007,10 @@ fn body(count: usize) -> String {
 fn function_length_41_lines_are_found_and_40_are_silent() {
     let long = format!("local a = 1\nfunction run()\n{}end\n", body(41));
     assert_eq!(lines_of("function-length", "", &long), [2]);
-    assert_eq!(messages_of("function-length", "", &long), ["`run` holds 41 lines (40 at most)"]);
+    assert_eq!(
+        messages_of("function-length", "", &long),
+        ["`run` holds 41 lines (40 at most): cut it into smaller functions"]
+    );
     assert_eq!(lines_of("function-length", "", &format!("function run()\n{}end\n", body(40))), []);
 }
 
@@ -1034,7 +1037,7 @@ fn function_length_every_named_or_stored_function_is_measured() {
     ] {
         let close = if head.starts_with("t = {") { "end }" } else { "end" };
         let text = format!("{head}\n{}{close}\n", body(3));
-        let expected = format!("`{name}` holds 3 lines (2 at most)");
+        let expected = format!("`{name}` holds 3 lines (2 at most): cut it into smaller functions");
         assert_eq!(messages_of("function-length", "max_lines = 2", &text), [expected], "{head}");
     }
 }
@@ -1058,7 +1061,10 @@ fn function_length_nested_named_function_is_measured_and_counts_in_the_other() {
 fn function_length_texts_and_comments_open_and_close_nothing() {
     let text = "function f()\n  a = \"end\" .. 'function' -- end\n  b = [[\nend\n]]\n  --[==[\nend\n]==]\n  \
                 c = `end {`end`} function`\n  d = \"a\\z\n  end\"\nend\n";
-    assert_eq!(messages_of("function-length", "max_lines = 2", text), ["`f` holds 10 lines (2 at most)"]);
+    assert_eq!(
+        messages_of("function-length", "max_lines = 2", text),
+        ["`f` holds 10 lines (2 at most): cut it into smaller functions"]
+    );
 }
 
 #[test]
@@ -1071,7 +1077,10 @@ fn function_length_exception_is_silent() {
 fn nesting_depth_4_levels_are_found_and_3_are_silent() {
     let four = "function f()\n if a then\n  for i = 1, 2 do\n   while b do\n    if c then\n    end\n   end\n  end\n end\nend\n";
     assert_eq!(lines_of("nesting-depth", "", four), [5]);
-    assert_eq!(messages_of("nesting-depth", "", four), ["`f` nests 4 levels (3 at most)"]);
+    assert_eq!(
+        messages_of("nesting-depth", "", four),
+        ["`f` nests 4 levels (3 at most): leave early, or move the inner blocks to a function"]
+    );
     let three = "function f()\n if a then\n  for i = 1, 2 do\n   while b do\n   end\n  end\n end\nend\n";
     assert_eq!(lines_of("nesting-depth", "", three), []);
 }
@@ -1149,31 +1158,40 @@ fn function_length_annotation_of_the_statement_before_gives_no_name() {
         let text = format!("{before}\nt.f = function()\na()\nb()\nend\n");
         assert_eq!(
             messages_of("function-length", "max_lines = 1", &text),
-            ["`t.f` holds 2 lines (1 at most)"],
+            ["`t.f` holds 2 lines (1 at most): cut it into smaller functions"],
             "{before}"
         );
     }
     let typed = "local f: (T, { a: T }) -> List<T> = function()\na()\nb()\nend\n";
-    assert_eq!(messages_of("function-length", "max_lines = 1", typed), ["`f` holds 2 lines (1 at most)"]);
+    assert_eq!(
+        messages_of("function-length", "max_lines = 1", typed),
+        ["`f` holds 2 lines (1 at most): cut it into smaller functions"]
+    );
 }
 
 #[test]
 fn nesting_depth_one_finding_for_each_block_that_crosses() {
     let text = "function a.b()\nif x then\nif y then\nif z then\nif w then\nend\nend\nif v then\nend\nend\nend\nend\n";
     assert_eq!(deep_lines(2, text), [4, 8]);
-    assert_eq!(messages_of("nesting-depth", "max_depth = 3", text), ["`a.b` nests 4 levels (3 at most)"]);
+    assert_eq!(
+        messages_of("nesting-depth", "max_depth = 3", text),
+        ["`a.b` nests 4 levels (3 at most): leave early, or move the inner blocks to a function"]
+    );
 }
 
 #[test]
 fn nesting_depth_code_outside_functions_and_outermost_name() {
     assert_eq!(deep_lines(1, "if a then\nif b then\nend\nend\n"), [2]);
     let top = messages_of("nesting-depth", "max_depth = 1", "if a then if b then end end\n");
-    assert_eq!(top, ["top-level code nests 2 levels (1 at most)"]);
+    assert_eq!(top, ["top-level code nests 2 levels (1 at most): leave early, or move the inner blocks to a function"]);
     let nested = "local function outer()\nlocal function inner()\nif b then end\nend\nend\n";
     let found = messages_of("nesting-depth", "max_depth = 1", nested);
-    assert_eq!(found, ["`outer` nests 2 levels (1 at most)"]);
+    assert_eq!(found, ["`outer` nests 2 levels (1 at most): leave early, or move the inner blocks to a function"]);
     let argument = messages_of("nesting-depth", "max_depth = 1", "on(function()\nif a then if b then end end\nend)\n");
-    assert_eq!(argument, ["anonymous function nests 2 levels (1 at most)"]);
+    assert_eq!(
+        argument,
+        ["anonymous function nests 2 levels (1 at most): leave early, or move the inner blocks to a function"]
+    );
 }
 
 #[test]
@@ -1193,16 +1211,19 @@ fn nesting_depth_texts_open_nothing_and_exception_is_silent() {
 }
 
 #[test]
-fn block_rules_stay_silent_on_malformed_files() {
-    for text in [
-        "end\ndo do end end\n",
-        "function f()\ndo do\nend end\n",
-        "until x\ndo do end end\n",
-        "function f()\n\ndo do s = [[\nend end end\n",
-        "do do until b end end\n",
+fn block_rules_ask_one_question_on_malformed_files() {
+    for (text, line) in [
+        ("end\ndo do end end\n", 1),
+        ("function f()\ndo do\nend end\n", 2),
+        ("until x\ndo do end end\n", 1),
+        ("function f()\n\ndo do s = [[\nend end end\n", 3),
+        ("do do until b end end\n", 1),
     ] {
-        assert_eq!(long_lines(1, text), [], "{text}");
-        assert_eq!(deep_lines(1, text), [], "{text}");
+        for rule in ["function-length", "nesting-depth"] {
+            let found = findings_of(rule, "", text);
+            let [doubt] = found.as_slice() else { panic!("{rule}: {found:?}") };
+            assert_eq!((doubt.rule, doubt.doubt, doubt.line), ("syntax", true, line), "{doubt:?}");
+        }
     }
 }
 
@@ -1317,6 +1338,8 @@ fn undeclared_write_constant_of_the_file_is_read_as_the_name() {
     assert_eq!(writes("local X = \"a\"\nfact[X] = 1\n"), [2]);
     assert_eq!(writes("local X: string = 'a'\nlocal t = { X = 2 }\nfact[X] = 1\n"), [3]);
     assert_eq!(writes("local X = \"open\"\nfact[X] = true\n"), []);
+    // A value reads the name that its own declaration hides; the name is told where it is written.
+    assert_eq!(writes("local X = \"a\"\ndo local X = X fact[X] = 1 end\n"), [1]);
 }
 
 #[test]
@@ -1338,6 +1361,11 @@ fn undeclared_write_any_doubt_is_no_fault() {
             "{logic}"
         );
     }
+    // A name joined from names joined eight by eight: the search gives up.
+    let joined = |level: usize| format!("local n{level} = {}\n", vec![format!("n{}", level - 1); 8].join(" .. "));
+    let logic = format!("local n0 = \"x\"\n{}fact[n12] = 1\n", (1..13).map(joined).collect::<String>());
+    let files = [("a.plm", SCENE), ("a.luau", logic.as_str())];
+    assert_eq!(faults_and_doubts("undeclared-write", &files), (places(&[]), places(&[("a.luau", 14)])));
     // A root that the file binds itself is not the one of the engine.
     for logic in [
         "local fact = {}\nfact.a = 1\n",
@@ -1485,10 +1513,10 @@ fn unused_name_every_kind_is_found_on_its_declaration_with_kind_and_name() {
     assert_eq!(
         told,
         [
-            (1, "`let gap` is declared and nothing cites it", false),
-            (2, "`fact open` is declared and nothing cites it", false),
-            (3, "`component Row` is declared and nothing cites it", false),
-            (4, "`event go` is declared and nothing cites it", false),
+            (1, "`let gap` is declared and nothing cites it: remove it, or use it", false),
+            (2, "`fact open` is declared and nothing cites it: remove it, or use it", false),
+            (3, "`component Row` is declared and nothing cites it: remove it, or use it", false),
+            (4, "`event go` is declared and nothing cites it: remove it, or use it", false),
         ]
     );
 }
@@ -1722,8 +1750,16 @@ fn suspicious_code_block_with_a_comment_or_that_is_not_a_fault() {
 #[test]
 fn suspicious_code_self_comparison_is_a_doubt() {
     let text = "if a == a then b() end\nlocal n = x.y ~= x.y\nlocal m = t[i] == t[i] and 1\nf(a == a, 2)\n\
-                local o = not b or a == a\n";
-    assert_eq!(suspicious("", text), questions(&[1, 2, 3, 4, 5]));
+                local o = not b or a == a\nlocal p = b and x.y == x.y\n";
+    assert_eq!(suspicious("", text), questions(&[1, 2, 3, 4, 5, 6]));
+}
+
+#[test]
+fn suspicious_code_usual_test_of_not_a_number_is_silent() {
+    let text = "if v ~= v then v = 0 end\nif not n or n ~= n or n < 0 then return end\n\
+                local o = type(v) == \"number\" and v == v\nlocal p = v == v and v < 9\n\
+                local q = x and y and x == x and y == y and x < 9\n";
+    assert_eq!(suspicious("", text), []);
 }
 
 #[test]
@@ -1731,8 +1767,10 @@ fn suspicious_code_priorities_are_respected() {
     let text = "local p = a + b == b\nlocal q = x.a == a\nlocal r = a == a + 1\nlocal s = -a == a\n\
                 local t = not a == a\nlocal u = a == a.b\nlocal v = f() == f()\nlocal w = a == a()\n\
                 local x = #a == a\nlocal y = c .. a == a\nlocal z = a == a ^ 2\nlocal k = \"a == a\" -- a == a\n\
-                local l = true == true\nlocal m = x:a == a\n";
+                local l = true == true\n";
     assert_eq!(suspicious("", text), []);
+    // The engine refuses this one: the only doubt is that the file is not read whole.
+    assert_eq!(suspicious("", "local l = 1\nlocal m = x:a == a\n"), questions(&[2]));
 }
 
 #[test]
@@ -1775,7 +1813,7 @@ fn suspicious_code_used_or_marked_parameter_is_silent() {
 
 #[test]
 fn suspicious_code_exception_is_silent() {
-    let text = "-- pleamar-lint: allow suspicious-code -- NaN test\nif a ~= a then b() end\n";
+    let text = "-- pleamar-lint: allow suspicious-code -- NaN test\nif a.b ~= a.b then b() end\n";
     assert_eq!(suspicious("", text), []);
     assert!(refused("suspicious-code", "options = { other = 1 }").contains("other"));
 }
@@ -1801,6 +1839,14 @@ fn suspicious_code_values_that_end_with_an_interpolated_text_are_bounded() {
 }
 
 #[test]
+fn suspicious_code_missing_bracket_is_one_doubt() {
+    for (text, line) in [("local a = {}\na[1 = 2\n", 2), ("x = 1\nlocal b = a[1 == a[1\n", 2), ("a[1, b = a[1, b\n", 1)]
+    {
+        assert_eq!(suspicious("", text), questions(&[line]), "{text}");
+    }
+}
+
+#[test]
 fn suspicious_code_reads_through_line_breaks_and_comments() {
     let text = "a.b -- first\n  .c = a\n  .b --[[ second ]] .c\nd,\n  e = f(function() e = 1 end), -- third\n  e\n\
                 if g[1]\n  ==\n  g[1] then h() end\n";
@@ -1810,7 +1856,7 @@ fn suspicious_code_reads_through_line_breaks_and_comments() {
 #[test]
 fn suspicious_code_reads_what_is_nested() {
     let text = "local t = { f = function() local u = { v = function(w) w.x, y = w.x, 1 end } end }\n\
-                local z = { [a == a] = b, c = { d ~= d } }\nf()[1], e = 2, e\n";
+                local z = { [a == a] = b, c = { d.e ~= d.e } }\nf()[1], e = 2, e\n";
     assert_eq!(suspicious("", text), [(1, false), (2, true), (2, true)]);
 }
 

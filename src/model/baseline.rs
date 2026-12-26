@@ -4,6 +4,7 @@
 
 use crate::core::quote::quoted;
 use crate::model::finding::Finding;
+use crate::model::syntax;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,7 +128,10 @@ impl Baseline {
                     path: FILE.to_owned(),
                     line: *line,
                     rule: RULE,
-                    message: format!("stale entry: rule `{rule}` finds {found} of {count} noted in `{file}`: `{text}`"),
+                    message: format!(
+                        "stale entry: rule `{rule}` finds {found} of {count} noted in `{file}`: `{text}`: \
+                         remove it, or run `--write-baseline`"
+                    ),
                     source: String::new(),
                     doubt: false,
                     options: Vec::new(),
@@ -139,11 +143,12 @@ impl Baseline {
     }
 }
 
-/// The entries that note `findings`: one per rule, file and line text, in a stable order.
+/// The entries that note `findings`: one per rule, file and line text, in a stable order. What is badly written
+/// ([`syntax`]) is never noted: only its first place is told, so that noting it would hide the next ones.
 #[must_use]
 pub fn entries_of(findings: &[Finding]) -> Vec<Entry> {
     let mut counts: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
-    for finding in findings.iter().filter(|finding| finding.rule != RULE) {
+    for finding in findings.iter().filter(|finding| ![RULE, syntax::RULE].contains(&finding.rule)) {
         *counts.entry((&finding.path, finding.rule, &finding.source)).or_insert(0) += 1;
     }
     counts

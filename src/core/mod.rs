@@ -1,6 +1,7 @@
 //! Building blocks without business logic: paths, fingerprints, file patterns.
 
 pub mod alignment;
+pub mod fault;
 pub mod fingerprint;
 pub mod layout;
 pub mod list;

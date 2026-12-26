@@ -192,7 +192,7 @@ fn json_holds_findings_doubts_and_reported_and_escapes_everything() {
     let (code, output, _) = run_in(&project.0, &["--all", "--format", "json"]);
     assert_eq!(code, 1, "{output}");
     for part in [
-        r#""findings":[{"path":"a.sh","line":1,"rule":"whitespace","level":"low","message":"trailing space"}]"#,
+        r#""findings":[{"path":"a.sh","line":1,"rule":"whitespace","level":"low","message":"trailing space: remove it"}]"#,
         r#""doubts":[{"path":"a.luau","line":1,"rule":"undeclared-write","level":"critical","message":""#,
         r#""reported":[{"path":"a.sh","line":1,"rule":"later","level":"medium","message":"later: `echo`"}]"#,
     ] {
@@ -271,7 +271,7 @@ fn github_annotates_faults_and_doubts_then_gives_the_summary_of_text() {
     assert_eq!((code, errors.as_str()), (1, ""), "{output}");
     let lines: Vec<&str> = output.lines().collect();
     assert_eq!(lines.len(), 4, "{output}");
-    assert_eq!(lines[0], "::error file=a.sh,line=1,title=whitespace::trailing space");
+    assert_eq!(lines[0], "::error file=a.sh,line=1,title=whitespace::trailing space: remove it");
     assert!(lines[1].starts_with("::warning file=a.luau,line=1,title=undeclared-write::"), "{output}");
     let (_, plain, _) = run_in(&project.0, &["--all"]);
     assert!(lines[2].starts_with("pleamar-lint: 1 finding"), "{output}");

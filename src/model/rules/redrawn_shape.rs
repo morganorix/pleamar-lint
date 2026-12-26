@@ -90,6 +90,10 @@ fn judged(line: usize, place: &Place) -> LineFinding {
     if place.originals.len() > 1 && is_any_corner_unknown {
         let message = format!("same size as {names}, where a corner is unknown: which one should this call?");
         LineFinding::doubt(line, message)
+    } else if place.originals.len() > 1 && place.is_in_one {
+        let message =
+            format!("same shape as {names}, in a component of that size too: should one component draw it for all?");
+        LineFinding::doubt(line, message)
     } else if place.originals.len() > 1 {
         LineFinding::doubt(line, format!("same shape as {names}: which one should this call?"))
     } else if place.is_in_one {

@@ -6,6 +6,7 @@
 use crate::core::fingerprint::fingerprint;
 use crate::model::exception;
 use crate::model::finding::Finding;
+use crate::model::syntax;
 use crate::model::tool::ToolOutput;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -88,7 +89,7 @@ impl Cache {
         }
         let written: WrittenResult = toml::from_str(&body).ok()?;
         let read = |one: WrittenFinding| {
-            let mut names = rules.iter().copied().chain([exception::RULE]);
+            let mut names = rules.iter().copied().chain([exception::RULE, syntax::RULE]);
             let rule = names.find(|rule| *rule == one.rule)?;
             let WrittenFinding { path, line, message, source, doubt, options, .. } = one;
             Some(Finding { path, line, rule, message, source, doubt, options })

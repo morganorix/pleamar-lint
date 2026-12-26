@@ -121,6 +121,7 @@ fn detailed_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<Strin
         lines.extend(section.entries.iter().flat_map(|entry| entry_lines(entry, "")));
     }
     lines.extend(asked_lines(&arranged));
+    lines.extend(hidden_line(&arranged));
     if report.is_clean() {
         lines.push(format!("pleamar-lint: ok ({}, {rules})", counted(report.file_count, "file")));
     } else {
@@ -128,7 +129,6 @@ fn detailed_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<Strin
         lines.push(format!("pleamar-lint: {total} ({}; {rules})", counts.join(", ")));
     }
     lines.extend(reported_line(report));
-    lines.extend(hidden_line(&arranged));
     lines
 }
 
@@ -136,10 +136,10 @@ fn detailed_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<Strin
 fn detailed_doubt_lines(report: &Report, levels: &Levels, detail: Detail) -> Vec<String> {
     let arranged = arrange(report, levels, detail);
     let mut lines = asked_lines(&arranged);
+    lines.extend(hidden_line(&arranged));
     if arranged.repeated > 0 {
         lines.push(format!("pleamar-lint: {}", repeats(arranged.repeated)));
     }
-    lines.extend(hidden_line(&arranged));
     lines
 }
 

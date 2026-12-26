@@ -1,5 +1,6 @@
 //! How serious a finding is: the level of its rule.
 
+use crate::model::syntax;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -40,10 +41,11 @@ impl Levels {
         self.0.insert(name, level);
     }
 
-    /// The level of the rule `name`; [`Level::Medium`] for a name that is not a configured rule
-    /// (the findings of the linter itself: `exception`, `baseline`).
+    /// The level of the rule `name`. Among the findings of the linter itself, a badly written file (`syntax`) does
+    /// not run: [`Level::Critical`]; `exception` and `baseline` are [`Level::Medium`].
     #[must_use]
     pub fn of(&self, name: &str) -> Level {
-        self.0.get(name).copied().unwrap_or(Level::Medium)
+        let own = if name == syntax::RULE { Level::Critical } else { Level::Medium };
+        self.0.get(name).copied().unwrap_or(own)
     }
 }

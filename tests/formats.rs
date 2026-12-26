@@ -42,7 +42,7 @@ fn alike_findings_make_one_annotation_with_their_places() {
     let shown = run("formats-group", "github", &[("a.sh", "x \ny \nz \n"), ("b.sh", "z \n")]);
     assert_eq!(
         shown.lines().next().unwrap(),
-        "::error file=a.sh,line=1,title=whitespace::trailing space (4 findings, 2 files)%0A  a.sh: 1-3%0A  b.sh: 1",
+        "::error file=a.sh,line=1,title=whitespace::trailing space: remove it (4 findings, 2 files)%0A  a.sh: 1-3%0A  b.sh: 1",
         "{shown}"
     );
     assert_eq!(shown.lines().filter(|line| line.starts_with("::error")).count(), 1, "{shown}");
@@ -79,10 +79,10 @@ fn json_numbers_the_findings_of_a_group_and_changes_nothing_else() {
             "{{\"path\":\"a.sh\",\"line\":{line},\"rule\":\"{rule}\",\"level\":\"{level}\",\"message\":\"{message}\"}}"
         )
     };
-    let grouped = |line| object(line, "whitespace", "low", "trailing space").replace('}', ",\"group\":1}");
+    let grouped = |line| object(line, "whitespace", "low", "trailing space: remove it").replace('}', ",\"group\":1}");
     let findings = [grouped(1), grouped(2), grouped(3), object(4, "urgent", "critical", "boom: `BOOM`")];
     assert!(shown.contains(&format!("\"findings\":[{}],", findings.join(","))), "{shown}");
-    let before = [1, 2, 3].map(|line| object(line, "whitespace", "low", "trailing space"));
+    let before = [1, 2, 3].map(|line| object(line, "whitespace", "low", "trailing space: remove it"));
     assert!(
         shown.replace(",\"group\":1", "").contains(&format!("\"findings\":[{},{}],", before.join(","), findings[3])),
         "{shown}"
@@ -106,7 +106,7 @@ fn the_folder_of_the_root_is_before_each_path_of_a_group() {
     let shown = run_below("formats-folder", "sub", &[("a.sh", "x \ny \nz \n"), ("b.sh", "z \n")]);
     assert_eq!(
         shown.lines().next().unwrap(),
-        "::error file=sub/a.sh,line=1,title=whitespace::trailing space (4 findings, 2 files)\
+        "::error file=sub/a.sh,line=1,title=whitespace::trailing space: remove it (4 findings, 2 files)\
          %0A  sub/a.sh: 1-3%0A  sub/b.sh: 1",
         "{shown}"
     );
@@ -147,7 +147,7 @@ fn printed(format: Format, report: &Report) -> Vec<String> {
 
 /// A light finding of `whitespace` at `line` of `path`.
 fn found(path: &str, line: usize) -> Finding {
-    let message = "trailing space".to_owned();
+    let message = "trailing space: remove it".to_owned();
     Finding {
         path: path.to_owned(),
         line,
@@ -166,7 +166,7 @@ fn github_writes_a_repeated_finding_once_and_says_how_many_were() {
     assert_eq!(
         shown,
         [
-            "::error file=a.sh,line=1,title=whitespace::trailing space",
+            "::error file=a.sh,line=1,title=whitespace::trailing space: remove it",
             "pleamar-lint: 3 findings (3 medium; 1 rule, 2 repeated written once)",
         ]
     );

@@ -18,7 +18,7 @@ fn project(name: &str, rule: &str) -> Project {
     Project::new(&format!("unused-{name}"), &files)
 }
 
-const FAULT: &str = "a.plm:1: unused-name: `let gap` is declared and nothing cites it";
+const FAULT: &str = "a.plm:1: unused-name: `let gap` is declared and nothing cites it: remove it, or use it";
 
 #[test]
 fn unused_name_is_noted_in_the_baseline() {

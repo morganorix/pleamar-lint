@@ -81,7 +81,15 @@ impl LiteralOutsideLet {
         }
         lines
             .into_iter()
-            .map(|(line, numbers)| LineFinding::new(line, format!("number outside let: {}", numbers.join(" "))))
+            .map(|(line, numbers)| {
+                LineFinding::new(
+                    line,
+                    format!(
+                        "number outside let: {}: give it a name with `let`, and write the name here",
+                        numbers.join(" ")
+                    ),
+                )
+            })
             .collect()
     }
 }
@@ -175,7 +183,10 @@ mod tests {
         let text = "box { width: 12; height: 50% }\nlet size = 12\nrow { gap: 0.25; x: 1 }\n";
         assert_eq!(
             lines(text),
-            [(1, "number outside let: 12 50%".to_owned()), (3, "number outside let: 0.25".to_owned())]
+            [
+                (1, "number outside let: 12 50%: give it a name with `let`, and write the name here".to_owned()),
+                (3, "number outside let: 0.25: give it a name with `let`, and write the name here".to_owned())
+            ]
         );
     }
 
@@ -189,13 +200,22 @@ mod tests {
     #[test]
     fn number_glued_to_a_letter_is_not_a_number() {
         assert_eq!(lines("box { a12 12a 12ms3 }\n"), []);
-        assert_eq!(lines("box (12)\n"), [(1, "number outside let: 12".to_owned())]);
-        assert_eq!(lines("box 10%.\n"), [(1, "number outside let: 10".to_owned())]);
+        assert_eq!(
+            lines("box (12)\n"),
+            [(1, "number outside let: 12: give it a name with `let`, and write the name here".to_owned())]
+        );
+        assert_eq!(
+            lines("box 10%.\n"),
+            [(1, "number outside let: 10: give it a name with `let`, and write the name here".to_owned())]
+        );
     }
 
     #[test]
     fn what_follows_a_declaration_on_its_line_is_judged() {
-        assert_eq!(lines("let a = 7; box { width: 12 }\n"), [(1, "number outside let: 12".to_owned())]);
+        assert_eq!(
+            lines("let a = 7; box { width: 12 }\n"),
+            [(1, "number outside let: 12: give it a name with `let`, and write the name here".to_owned())]
+        );
     }
 
     #[test]

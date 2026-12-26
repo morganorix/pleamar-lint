@@ -93,7 +93,7 @@ fn an_indentation_tab_is_left() {
     let (code, shown) = project.run(&["--fix", "--all"]);
     assert_eq!(code, 1, "{shown}");
     assert_eq!(read(&project, "a.luau"), "do\n\tprint(1)\nend\n");
-    assert!(shown.contains("a.luau:2: whitespace: tab character\n"), "{shown}");
+    assert!(shown.contains("a.luau:2: whitespace: tab character: write spaces instead\n"), "{shown}");
 }
 
 #[test]

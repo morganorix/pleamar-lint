@@ -21,6 +21,7 @@ use crate::model::rules::{
 };
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::source::Source;
+use crate::model::syntax;
 use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, KeptResult, LastRun};
 use crate::service::cores::spare_a_core;
@@ -103,9 +104,9 @@ fn retry_failures(
     configuration: &str,
 ) {
     let failed: BTreeSet<&str> = last.failures.iter().map(|(rule, _)| rule.as_str()).collect();
-    // A malformed or unused exception is found by reading with any rule, a stale baseline entry by
-    // any rule too: keep them all then.
-    if !failed.contains(exception::RULE) && !failed.contains(baseline::RULE) {
+    // A malformed or unused exception, or a badly written file, is found by reading with any rule, a stale baseline
+    // entry by any rule too: keep them all then.
+    if [exception::RULE, baseline::RULE, syntax::RULE].iter().all(|own| !failed.contains(own)) {
         rules.retain(|rule| failed.contains(rule.name()));
     }
     // The files that failed are checked again, even outside the scope.
@@ -387,6 +388,15 @@ struct Remembered<'run> {
     every_rule: bool,
 }
 
+/// `(rule, file)` of each file a rule read whole in this run, kept or not; every file read is judged by `syntax` too.
+fn judged_pairs(files: &BTreeMap<&str, Vec<ActiveRule>>) -> BTreeSet<(String, String)> {
+    let pairs = files.iter().flat_map(|(path, rules)| {
+        let names = rules.iter().map(ActiveRule::name).chain([syntax::RULE]);
+        names.map(|name| (name.to_owned(), (*path).to_owned()))
+    });
+    pairs.collect()
+}
+
 /// Checks each file with the rules that read it in this scope. What the rules comparing one file found on
 /// the same contents comes from the cache.
 fn check(
@@ -438,11 +448,7 @@ fn check(
     // Texts of the files read by a rule comparing several files, checked together at the end.
     let mut together: BTreeMap<&str, &str> = BTreeMap::new();
     let mut report = Report { rule_count: rules.len(), ..Report::default() };
-    // `(rule, file)` of each file a rule read whole in this run, kept or not.
-    let judged: BTreeSet<(String, String)> = files
-        .iter()
-        .flat_map(|(path, file_rules)| file_rules.iter().map(|rule| (rule.name().to_owned(), (*path).to_owned())))
-        .collect();
+    let judged = judged_pairs(&files);
     let files: Vec<(&str, Vec<ActiveRule>)> = files.into_iter().collect();
     let length = |(path, _): &(&str, Vec<ActiveRule>)| text_of(path).len();
     let checked = map_longest_first(&files, length, |(relative_path, file_rules)| {

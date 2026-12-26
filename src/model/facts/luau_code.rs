@@ -213,7 +213,7 @@ impl<'text> LuauCode<'text> {
     /// The words of the piece of code that `span` bounds; nothing when it is inside a text.
     pub(in crate::model) fn words_of(&self, (first, last): Span) -> Option<Words> {
         // The last word may be inside a text between backquotes, which is one word here.
-        Some((self.word_at(first)?, self.words_before(last + 1)))
+        Some((self.word_at(first)?, self.words_before(last.checked_add(1)?)))
     }
 
     /// The word after the bracket that closes the one at `index`, or after the word itself.

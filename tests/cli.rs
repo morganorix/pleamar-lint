@@ -63,8 +63,8 @@ fn findings_are_sorted_one_per_line_with_exit_code_one() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output.stdout),
-        "low:\na/z.sh:2: whitespace: tab character\na/z.sh:3: whitespace: trailing space\n\
-         b.sh:1: whitespace: trailing space\npleamar-lint: 3 findings (3 low; 1 rule)\n"
+        "low:\na/z.sh:2: whitespace: tab character: write spaces instead\na/z.sh:3: whitespace: trailing space: remove it\n\
+         b.sh:1: whitespace: trailing space: remove it\npleamar-lint: 3 findings (3 low; 1 rule)\n"
     );
 }
 

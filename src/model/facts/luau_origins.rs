@@ -6,6 +6,7 @@
 use crate::model::facts::luau_blocks::Origin;
 use crate::model::facts::luau_code::{LuauCode, content, is_name};
 use crate::model::facts::luau_project::{Call, Entry, Given, Key, Place, Project, Table};
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 /// How many steps lead at most from a write to the text of its name.
@@ -13,6 +14,9 @@ const STEPS: usize = 24;
 
 /// The most names that one write is followed to.
 const MOST: usize = 256;
+
+/// The most steps of one search, all its branches together.
+const WORK: usize = 20_000;
 
 /// The names that a write may give, and where the logic holds them.
 #[derive(Debug, Clone)]
@@ -110,10 +114,17 @@ enum Part<'text> {
 struct Trail<'a, 'text> {
     choices: &'a [Choice<'text>],
     steps: usize,
+    /// How many steps are left to all the branches together.
+    work: &'a Cell<usize>,
 }
 
-impl Trail<'_, '_> {
+impl<'a> Trail<'a, '_> {
+    const fn new(work: &'a Cell<usize>) -> Self {
+        Self { choices: &[], steps: STEPS, work }
+    }
+
     fn next(self) -> Option<Self> {
+        self.work.set(self.work.get().checked_sub(1)?);
         Some(Self { steps: self.steps.checked_sub(1)?, ..self })
     }
 
@@ -127,17 +138,17 @@ impl<'text> Project<'_, 'text> {
     /// Whether every value of the expression at `place` is written in the code, and whether they are its
     /// own for certain; nothing when one is not.
     pub(in crate::model) fn is_followed(&self, place: Place) -> Option<bool> {
-        Some(self.follow(place, Trail { choices: &[], steps: STEPS })?.is_sure)
+        Some(self.follow(place, Trail::new(&Cell::new(WORK)))?.is_sure)
     }
 
     /// The tables that the expression at `place` may be, never changed after they are written.
     pub(in crate::model) fn known_tables(&self, place: Place) -> Option<Vec<Table>> {
-        Some(self.tables_of(place, Trail { choices: &[], steps: STEPS })?.0)
+        Some(self.tables_of(place, Trail::new(&Cell::new(WORK)))?.0)
     }
 
     /// The names that the expression at `place` may give, or nothing when one of them is unknown.
     pub(in crate::model) fn names(&self, place: Place) -> Option<Origins> {
-        let found = self.follow(place, Trail { choices: &[], steps: STEPS })?;
+        let found = self.follow(place, Trail::new(&Cell::new(WORK)))?;
         let names = found.all.into_iter().map(|held| {
             // A number is not the name of anything: the write is then about something else.
             let text = held.text.filter(|text| is_name(text))?;

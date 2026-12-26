@@ -3,14 +3,16 @@
 //!
 //! A byte order mark is taken off before the reading; lines keep their numbers.
 //!
-//! A file that is not well written gives a partial tree and [`Tree::errors`], which are no findings.
+//! A file that is not well written gives a partial tree and [`Tree::faults`], which are no findings.
 //! The library also gives up past about 60 things nested in one another (`"x" .. "x" .. …`, or blocks)
 //! and says so in the errors: it does not crash. Either way [`Tree::blocks`] is empty, since a partial
 //! tree would tell wrong lengths and levels: nothing is said of the blocks of such a file, a long
 //! chain far from any function included. [`Tree::lines`] is read from the words of the whole file, so
 //! it does not depend on the errors.
 
+use super::fault::{end_of, explained};
 use super::starts_name;
+use crate::core::fault::Fault;
 use full_moon::ast::punctuated::Punctuated;
 use full_moon::ast::{self, CompoundAssignment, luau};
 use full_moon::node::Node;
@@ -174,7 +176,7 @@ pub struct Outline {
 /// A Luau file, read.
 #[derive(Debug, Clone, Default)]
 pub struct Tree {
-    errors: Vec<String>,
+    faults: Vec<Fault>,
     blocks: Vec<Block>,
     lines: BTreeMap<usize, Line>,
     outline: Outline,
@@ -188,7 +190,10 @@ impl Tree {
             let reader = std::thread::Builder::new().stack_size(STACK);
             match reader.spawn_scoped(scope, || Self::read_on_this_stack(text)) {
                 Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                Err(error) => Self { errors: vec![format!("no thread to read the file: {error}")], ..Self::default() },
+                Err(error) => {
+                    let what = format!("no thread to read the file: {error}");
+                    Self { faults: vec![Fault { line: 1, column: 1, what }], ..Self::default() }
+                }
             }
         })
     }
@@ -196,31 +201,33 @@ impl Tree {
     fn read_on_this_stack(text: &str) -> Self {
         let code = text.strip_prefix('\u{feff}').unwrap_or(text);
         let parsed = parse_fallible(code, LuaVersion::luau());
-        let errors: Vec<String> = parsed.errors().iter().map(ToString::to_string).collect();
+        let end = end_of(code);
+        let mut faults: Vec<Fault> = parsed.errors().iter().map(|error| fault_of(error, end)).collect();
+        faults.sort_by_key(|fault| (fault.line, fault.column));
         let mut reader = BlockReader::default();
-        if errors.is_empty() {
+        if faults.is_empty() {
             reader.visit_ast(parsed.ast());
         }
         let first = parsed.ast().tokens().next();
         let mut outline = OutlineReader { shift: text.len() - code.len(), first, ..OutlineReader::default() };
         outline.visit_ast(parsed.ast());
         let outline = outline.finish();
-        Self { errors, blocks: reader.blocks, lines: lines(code, code.len() != text.len()), outline }
+        Self { faults, blocks: reader.blocks, lines: lines(code, code.len() != text.len()), outline }
     }
 
-    /// Why the tree is partial; empty when the whole file was read.
+    /// Why the tree is partial, in the order of the text; empty when the whole file was read.
     #[must_use]
-    pub fn errors(&self) -> &[String] {
-        &self.errors
+    pub fn faults(&self) -> &[Fault] {
+        &self.faults
     }
 
-    /// The blocks, in the order they open; none when there are errors.
+    /// The blocks, in the order they open; none when there are faults.
     #[must_use]
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
     }
 
-    /// The bounds of its pieces; only what could be read when there are errors.
+    /// The bounds of its pieces; only what could be read when there are faults.
     #[must_use]
     pub fn outline(&self) -> &Outline {
         &self.outline
@@ -452,6 +459,11 @@ impl OutlineReader<'_> {
         if byte(token) == 0 && !is_first() { NOWHERE } else { byte(token) + self.shift }
     }
 
+    /// The same; nothing for a word that the library makes up, such as a `]` that is missing.
+    fn known(&self, token: &TokenReference) -> Option<usize> {
+        Some(self.at(token)).filter(|&at| at != NOWHERE)
+    }
+
     /// Where the first and the last word of `node` start. The library does not give the two brackets
     /// of a pair at their places, hence the search. From the end: the library moves all the words that
     /// are left each time it takes the first one.
@@ -468,22 +480,23 @@ impl OutlineReader<'_> {
     /// The bounds of `target` when it is a path.
     fn path(&self, target: &ast::Var) -> Option<Span> {
         let (name, suffixes) = match target {
-            ast::Var::Name(name) => return Some((self.at(name), self.at(name))),
+            ast::Var::Name(name) => return self.known(name).map(|at| (at, at)),
             ast::Var::Expression(expression) => match expression.prefix() {
                 ast::Prefix::Name(name) => (name, expression.suffixes()),
                 _ => return None,
             },
             _ => return None,
         };
-        let mut last = self.at(name);
+        let first = self.known(name)?;
+        let mut last = first;
         for suffix in suffixes {
             last = match suffix {
-                ast::Suffix::Index(ast::Index::Dot { name, .. }) => self.at(name),
-                ast::Suffix::Index(ast::Index::Brackets { brackets, .. }) => self.at(brackets.tokens().1),
+                ast::Suffix::Index(ast::Index::Dot { name, .. }) => self.known(name)?,
+                ast::Suffix::Index(ast::Index::Brackets { brackets, .. }) => self.known(brackets.tokens().1)?,
                 _ => return None,
             };
         }
-        Some((self.at(name), last))
+        Some((first, last))
     }
 
     /// Keeps the names of the path that starts with `prefix`, up to the first call.
@@ -583,7 +596,8 @@ impl OutlineReader<'_> {
         for &number in &self.locals {
             let Some(binding) = self.outline.bindings.get_mut(number) else { continue };
             let from = binding.from;
-            let around = self.scopes.iter().rfind(|&&(open, close)| open < from && from < close);
+            let opened = self.scopes.partition_point(|&(open, _)| open < from);
+            let around = self.scopes.iter().take(opened).rfind(|&&(_, close)| from < close);
             binding.to = around.map_or(NOWHERE, |found| found.1);
         }
         self.outline
@@ -841,6 +855,16 @@ fn declared_by(code: &str, first: &Token, rest: &[&Token]) -> Vec<String> {
     names
 }
 
+/// What the library says of a place of `code` that it cannot read.
+fn fault_of(error: &full_moon::Error, end: (usize, usize)) -> Fault {
+    let place = error.range().0;
+    let (said, word) = match error {
+        full_moon::Error::AstError(error) => (error.error_message().to_owned(), error.token().to_string()),
+        full_moon::Error::TokenizerError(error) => (error.error().to_string(), String::new()),
+    };
+    explained(end, (place.line(), place.character()), &said, &word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,7 +875,7 @@ mod tests {
 
     fn told(text: &str) -> Vec<(usize, usize, String, usize)> {
         let tree = Tree::read(text);
-        assert_eq!(tree.errors(), [""; 0], "{text}");
+        assert_eq!(tree.faults(), [], "{text}");
         let blocks = tree.blocks().iter();
         blocks.map(|one| (one.line, one.end_line, one.function_name.clone().unwrap_or_default(), one.level)).collect()
     }
@@ -863,7 +887,7 @@ mod tests {
     #[test]
     fn correct_files_are_read_and_written_back_byte_for_byte() {
         for text in [CORRECT.to_owned(), CORRECT.replace('\n', "\r\n")] {
-            assert_eq!(Tree::read(&text).errors(), [""; 0]);
+            assert_eq!(Tree::read(&text).faults(), []);
             assert_eq!(printed(&text), text);
             assert_eq!(told(&text), [(6, 11, "run".to_owned(), 0), (7, 9, String::new(), 1), (8, 8, String::new(), 2)]);
         }
@@ -873,7 +897,7 @@ mod tests {
     fn a_byte_order_mark_is_taken_off_and_lines_keep_their_numbers() {
         assert_ne!(parse_fallible("\u{feff}x = 1\n", LuaVersion::luau()).errors(), []);
         let tree = Tree::read("\u{feff}a = _G\nfunction f()\nend\n");
-        assert_eq!(tree.errors(), [""; 0]);
+        assert_eq!(tree.faults(), []);
         assert_eq!((tree.blocks()[0].line, tree.blocks()[0].end_line), (2, 3));
         assert_eq!(tree.lines()[&1], Line { uses_global_table: true, ..Line::default() });
     }
@@ -884,7 +908,7 @@ mod tests {
         let nested = format!("{}{}", "do\n".repeat(200), "end\n".repeat(200));
         for text in [chain, nested] {
             let tree = Tree::read(&text);
-            assert!(tree.errors().iter().any(|error| error.contains("recursion depth")), "{:?}", tree.errors());
+            assert!(tree.faults().iter().any(|fault| fault.what.contains("recursion depth")), "{:?}", tree.faults());
             assert_eq!(tree.blocks(), []);
         }
         // The lines are still read.
@@ -896,13 +920,13 @@ mod tests {
     fn a_badly_written_file_has_errors_and_no_blocks() {
         for text in ["end\n", "function f()\n", "if a then\nuntil b\n", "for i do end end\n", "a = \"b\ncount = 1\n"] {
             let tree = Tree::read(text);
-            assert!(!tree.errors().is_empty(), "{text}");
+            assert!(!tree.faults().is_empty(), "{text}");
             assert_eq!(tree.blocks(), [], "{text}");
         }
         assert_eq!(Tree::read("a = \"b\ncount = 1\n").lines()[&2].write, Some(Write::Variable("count".to_owned())));
         // Neither does a character that Luau has not silence the other lines.
         let tree = Tree::read("a = 1 ? 2\n\u{7f}\ncount = _G\n");
-        assert_ne!(tree.errors(), [""; 0]);
+        assert_ne!(tree.faults(), []);
         let write = Some(Write::Variable("count".to_owned()));
         assert_eq!(tree.lines()[&3], Line { write, uses_global_table: true, ..Line::default() });
     }

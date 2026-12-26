@@ -153,10 +153,10 @@ options = { comment = "//" }
 kind = "header-comment"
 report = true
 files = ["**/*.plm"]
-options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(let |$)', message = "component without a comment above it" }
+options = { declaration = '^\s*component ', comment = '^\s*// ', skip = '^\s*(let |$)', message = "component without a comment above it: say what it draws" }
 
 [rules.function-header]
 kind = "header-comment"
 report = true
 files = ["**/*.luau"]
-options = { declaration = '^\s*(?:(?:(?:local|const)\s+)?function\s|(?:(?:local|const)\s+[A-Za-z_]\w*|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*=\s*function\b)', comment = '^\s*--', skip = '^\s*$', message = "function without a comment above it" }
+options = { declaration = '^\s*(?:(?:(?:local|const)\s+)?function\s|(?:(?:local|const)\s+[A-Za-z_]\w*|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*=\s*function\b)', comment = '^\s*--', skip = '^\s*$', message = "function without a comment above it: say what it does" }

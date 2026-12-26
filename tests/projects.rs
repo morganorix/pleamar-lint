@@ -43,7 +43,9 @@ fn the_witness_project_gives_the_findings_written_by_hand() {
         .filter(|line| line.contains(": ") && !line.starts_with("pleamar"))
         .collect();
     let long = |line: usize, name: &str| {
-        format!("lib/formes.luau:{line}: function-length: `{name}` holds 3 lines (2 at most)")
+        format!(
+            "lib/formes.luau:{line}: function-length: `{name}` holds 3 lines (2 at most): cut it into smaller functions"
+        )
     };
     let expected = [
         long(4, "premiere"),
@@ -52,12 +54,12 @@ fn the_witness_project_gives_the_findings_written_by_hand() {
         long(22, "M.quatrieme"),
         long(28, "fuenfte"),
         long(35, "sexta"),
-        "lib/kommentare.luau:1: comment-language: comment is not in English".to_owned(),
-        "lib/kommentare.luau:3: comment-language: comment is not in English".to_owned(),
-        "ui/écran.plm:4: literal-outside-let: number outside let: 10px 2deg".to_owned(),
-        "ui/écran.plm:5: literal-outside-let: number outside let: 50% 3".to_owned(),
-        "tools/salue:2: whitespace: trailing space".to_owned(),
-        "tools/salue:4: whitespace: trailing tab character".to_owned(),
+        "lib/kommentare.luau:1: comment-language: comment is not in English: translate it".to_owned(),
+        "lib/kommentare.luau:3: comment-language: comment is not in English: translate it".to_owned(),
+        "ui/écran.plm:4: literal-outside-let: number outside let: 10px 2deg: give it a name with `let`, and write the name here".to_owned(),
+        "ui/écran.plm:5: literal-outside-let: number outside let: 50% 3: give it a name with `let`, and write the name here".to_owned(),
+        "tools/salue:2: whitespace: trailing space: remove it".to_owned(),
+        "tools/salue:4: whitespace: trailing tab character: remove it".to_owned(),
     ];
     let mut expected: Vec<&str> = expected.iter().map(String::as_str).collect();
     let mut found = found;

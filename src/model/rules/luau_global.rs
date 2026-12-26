@@ -46,12 +46,14 @@ impl LuauGlobal {
             locals.extend(line.declared.iter().map(String::as_str));
             let is_global = |name: &&String| !locals.contains(name.as_str()) && !self.globals.contains(name);
             let message = match &line.write {
-                Some(Write::Variable(name)) => {
-                    Some(name).filter(is_global).map(|name| format!("assignment to global `{name}`"))
-                }
-                Some(Write::Function(name)) => {
-                    Some(name).filter(is_global).map(|name| format!("global function `{name}`"))
-                }
+                Some(Write::Variable(name)) => Some(name).filter(is_global).map(|name| {
+                    format!(
+                        "assignment to global `{name}`: declare it with `local` before its uses, or correct the name"
+                    )
+                }),
+                Some(Write::Function(name)) => Some(name)
+                    .filter(is_global)
+                    .map(|name| format!("global function `{name}`: write `local` in front of it, above its uses")),
                 None => None,
             };
             let message = message.or_else(|| line.uses_global_table.then(|| "use of `_G`".to_owned()));
@@ -91,8 +93,12 @@ mod tests {
         assert_eq!(
             lines(text),
             [
-                (2, "assignment to global `count`".to_owned()),
-                (3, "global function `run`".to_owned()),
+                (
+                    2,
+                    "assignment to global `count`: declare it with `local` before its uses, or correct the name"
+                        .to_owned()
+                ),
+                (3, "global function `run`: write `local` in front of it, above its uses".to_owned()),
                 (5, "use of `_G`".to_owned()),
             ]
         );
@@ -122,7 +128,13 @@ mod tests {
     #[test]
     fn text_of_long_strings_and_block_comments_is_no_code() {
         let text = "local script = [[\nM=\"$1\"\n_G\n]]\n--[==[\nX = 1\n]]\n]==]\nreal = 1\n";
-        assert_eq!(lines(text), [(9, "assignment to global `real`".to_owned())]);
+        assert_eq!(
+            lines(text),
+            [(
+                9,
+                "assignment to global `real`: declare it with `local` before its uses, or correct the name".to_owned()
+            )]
+        );
     }
 
     #[test]

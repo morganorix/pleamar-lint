@@ -75,7 +75,7 @@ fn let_that_is_worked_out_is_camel_or_upper_case() {
 
 #[test]
 fn declarations_of_the_scene_are_camel_case_or_pascal_case() {
-    let camel = "prop heard_late = 0 ~linger\nfact toastSaved = false\ntext net.dns = \"\"\nevent hide\nmodel O {\npage settings \"Settings\" {\nspring gum_soft = 1, 2\n";
+    let camel = "prop heard_late = 0 ~linger\nfact toastSaved = false\ntext net.dns = \"\"\nevent hide\nmodel O {\npage settings \"Settings\" {\nspring gum_soft = 1, 2\n}\n}\n";
     assert_eq!(
         faults("naming-plm-camel", "a.plm", camel),
         [
@@ -84,7 +84,7 @@ fn declarations_of_the_scene_are_camel_case_or_pascal_case() {
             fault(7, "name declared by the scene: camelCase: `gum_soft` (proposed `gumSoft`)"),
         ]
     );
-    let pascal = "part LinkFields {\nlibrary notifications_ui {\ncomponent Glyph(a: text) {\ncomponent count_ring(frac: number) {\n// component bad_one\n";
+    let pascal = "part LinkFields {\nlibrary notifications_ui {\ncomponent Glyph(a: text) {\ncomponent count_ring(frac: number) {\n// component bad_one\n}\n}\n}\n}\n";
     assert_eq!(
         faults("naming-plm-pascal", "a.plm", pascal),
         [
@@ -111,7 +111,7 @@ fn booleans_of_the_scene_have_a_prefix() {
         faults(
             "naming-bool-typed",
             "a.plm",
-            "component Bloom(shown: bool, isOpen: bool, cx: number) {\n    model O { done: bool }\n"
+            "component Bloom(shown: bool, isOpen: bool, cx: number) {\n    model O { done: bool }\n}\n"
         ),
         [
             fault(1, "boolean: prefix is, has, can or should: `shown`"),

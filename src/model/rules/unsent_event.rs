@@ -111,7 +111,8 @@ impl ReadingRule for UnsentEvent {
             for (line, name) in file.code().named_calls(&self.listeners) {
                 if scene.is_unsent(name) {
                     let message = format!(
-                        "event `{name}` is listened to, but the scene declares `event {name}` without `->`: it is never sent to the logic"
+                        "event `{name}` is listened to, but the scene declares `event {name}` without `->`: it is never sent to the logic; write \
+                         its `->`, or stop listening"
                     );
                     findings.push((index, LineFinding::new(line, message)));
                     continue;

@@ -69,7 +69,8 @@ pub(in crate::model) struct Blocks<'text> {
     /// Whether the whole file was read; nothing is known of the others.
     pub is_whole: bool,
     pub functions: Vec<Function<'text>>,
-    bindings: Vec<Binding<'text>>,
+    /// The bindings of each name, in the order of the file.
+    bindings: BTreeMap<&'text str, Vec<Binding<'text>>>,
     /// The positions of the `do` of the `for` and `while`.
     pub loop_words: BTreeSet<usize>,
     /// The positions of the `then` of the `elseif`.
@@ -83,7 +84,7 @@ pub(in crate::model) struct Blocks<'text> {
 impl<'text> Blocks<'text> {
     /// Reads the tree of `code`: what could be read of a file that was not read whole.
     pub(in crate::model) fn read(code: &LuauCode<'text>, tree: &Tree) -> Self {
-        let mut blocks = Self { is_whole: tree.errors().is_empty(), ..Self::default() };
+        let mut blocks = Self { is_whole: tree.faults().is_empty(), ..Self::default() };
         let outline = tree.outline();
         // The functions written in an interpolated text are no words of the code.
         let mut numbers = Vec::new();
@@ -112,7 +113,8 @@ impl<'text> Blocks<'text> {
             let to = code.words_before(bound.to);
             let Some(word) = code.word_at(bound.name) else { continue };
             let origin = origin.unwrap_or(Origin::Other);
-            blocks.bindings.push(Binding { name: code.text(word), word, from, to, origin });
+            let name = code.text(word);
+            blocks.bindings.entry(name).or_default().push(Binding { name, word, from, to, origin });
         }
         let words = |places: &[usize]| places.iter().filter_map(|&at| code.word_at(at)).collect();
         blocks.loop_words = words(&outline.loop_words);
@@ -145,8 +147,9 @@ impl<'text> Blocks<'text> {
 
     /// The binding of `name` where the word at `index` is.
     fn binding_of(&self, name: &str, index: usize) -> Option<&Binding<'text>> {
-        // They are read in the order of the file: the last one hides the others.
-        self.bindings.iter().rfind(|one| one.name == name && one.from < index && index < one.to)
+        // The last one hides the others, except in its own value: `local x = x or 1` reads the `x` before.
+        let is_seen = |one: &&Binding<'_>| one.from < index && index < one.to && !self.is_in_value(one.from, index);
+        self.bindings.get(name)?.iter().rfind(is_seen)
     }
 
     /// The positions where the name bound by `binding` is used.

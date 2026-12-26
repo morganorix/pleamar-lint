@@ -8,6 +8,15 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- Almost every message says what to do, after what is wrong (`trailing space: remove it`). A baseline does not change:
+  it notes the text of the line, not the message.
+- What cannot be read in a file is told by `syntax`, once, and no longer by `function-length`, `nesting-depth` and
+  `suspicious-code`. `syntax` is a reserved rule name.
+- `comment-language` asks only when a word hints at another language, whatever the length of the comment: the lack of a
+  common English word alone, usual in titles and lists, is no longer a doubt.
+- `suspicious-code` no longer asks about the usual test of "not a number": `v ~= v`, or `v == v` beside an `and`.
+- `redrawn-shape` asks whether one component should draw the shape that several components of one size each draw.
+- The line `other varying parts not shown: --each` is written before the summary, not after it.
 - `--structure`, step 5: a new `pages/` folder is written like the other folders of the project, not like its files.
 - `--structure` keeps its answer under git's folder and gives it back at once while nothing that can change it has
   changed. `LINT_CACHE=0` turns it off.
@@ -20,8 +29,7 @@ All notable changes to this project are written here. The format follows
   several files until the definitions of the scenes are made; the longest files go first to ShellCheck and `luau-lsp`.
   No output changes, whatever the number of cores.
 - `function-length`, `nesting-depth` and `luau-global` read Luau with the `full_moon` library (MPL-2.0), a new
-  dependency. `function-length` and `nesting-depth` now say nothing of a file that the library cannot read
-  whole: a syntax error, or more than about 60 blocks or chained operators inside one another. `luau-global`
+  dependency. On a file that the library cannot read whole, the first two measure nothing. `luau-global`
   says nothing any more of a `name =` inside an interpolated string on several lines, nor of `_G` in a `#!` line.
 - `body-shape-property` and `literal-outside-let` read the scene as the engine does, not line by line.
   `literal-outside-let` now judges what follows a `let` on its line (`let a = 1; box { width: 12 }`) and leaves a
@@ -81,6 +89,8 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- `syntax`, always on: a scene badly written is a `critical` fault, a `.luau` file badly written is a question, each with
+  its line, its column, what is wrong and what to write ([rules](docs/rules.md#syntax)).
 - `layer-call`, option `orders`: the order of the folders, written and approved. A call to a higher or the same rank is
   then a fault, whatever the counts, also between folders of `.luau` files; `planned` names the stages to be made
   ([rules](docs/rules.md#a-written-order)). Without this option nothing changes.

@@ -5,6 +5,7 @@
 use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::source::numbered_lines;
+use crate::model::syntax;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Text that starts an exception.
@@ -115,7 +116,7 @@ impl Exceptions {
 }
 
 const UNUSED_START: &str = "exception for `";
-const UNUSED_END: &str = "` silences no fault";
+const UNUSED_END: &str = "` silences no fault: remove it";
 
 /// The rule whose exception the message of an [`RULE`] finding says useless.
 #[must_use]
@@ -128,15 +129,15 @@ fn parse<'a>(text: &'a str, known_rules: &[&str]) -> Result<(&'a str, &'a str), 
     let text = text.trim_start();
     let rule = text.split_whitespace().next().unwrap_or_default();
     if rule.is_empty() || rule == "--" {
-        return Err("exception without a rule name".to_owned());
+        return Err("exception without a rule name: write it, then ` -- ` and the reason".to_owned());
     }
-    if rule != REPEATED_SEQUENCE && !known_rules.contains(&rule) {
-        return Err(format!("exception names unknown rule `{rule}`"));
+    if ![REPEATED_SEQUENCE, syntax::RULE].contains(&rule) && !known_rules.contains(&rule) {
+        return Err(format!("exception names unknown rule `{rule}`: correct the name, or remove the exception"));
     }
     let reason = text.get(rule.len()..).unwrap_or_default().trim_start().strip_prefix("--").map(str::trim);
     match reason {
         Some(reason) if !reason.is_empty() => Ok((rule, reason)),
-        _ => Err(format!("exception for `{rule}` without a reason (`-- <reason>`)")),
+        _ => Err(format!("exception for `{rule}` without a reason: write it after the name (`-- <reason>`)")),
     }
 }
 
@@ -164,7 +165,7 @@ mod tests {
         let used = BTreeSet::from([(1, "whitespace".to_owned())]);
         assert_eq!(
             exceptions.unused(&used, |_| true),
-            [LineFinding::new(2, "exception for `luau-global` silences no fault")]
+            [LineFinding::new(2, "exception for `luau-global` silences no fault: remove it")]
         );
         assert_eq!(exceptions.unused(&used, |rule| rule == "whitespace"), Vec::new());
         assert_eq!(exceptions.markers_covering(3, "luau-global"), [2]);
@@ -176,7 +177,13 @@ mod tests {
     #[test]
     fn marker_without_reason_is_a_finding() {
         let (exceptions, malformed) = Exceptions::scan("x = 1 // pleamar-lint: allow whitespace\n", "//", &KNOWN);
-        assert_eq!(malformed, [LineFinding::new(1, "exception for `whitespace` without a reason (`-- <reason>`)")]);
+        assert_eq!(
+            malformed,
+            [LineFinding::new(
+                1,
+                "exception for `whitespace` without a reason: write it after the name (`-- <reason>`)"
+            )]
+        );
         assert!(!exceptions.covers(1, "whitespace"));
         let (_, empty_reason) = Exceptions::scan("# pleamar-lint: allow whitespace --  \n", "#", &KNOWN);
         assert_eq!(empty_reason.len(), 1);
@@ -185,7 +192,10 @@ mod tests {
     #[test]
     fn marker_with_unknown_rule_is_a_finding() {
         let (_, malformed) = Exceptions::scan("# pleamar-lint: allow tabs -- why\n", "#", &KNOWN);
-        assert_eq!(malformed, [LineFinding::new(1, "exception names unknown rule `tabs`")]);
+        assert_eq!(
+            malformed,
+            [LineFinding::new(1, "exception names unknown rule `tabs`: correct the name, or remove the exception")]
+        );
     }
 
     #[test]

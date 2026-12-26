@@ -46,7 +46,10 @@ impl FunctionLength {
             let name = block.function_name.as_ref()?;
             let lines = block.end_line.saturating_sub(block.line + 1);
             (lines > self.maximum_lines).then(|| {
-                let message = format!("`{name}` holds {lines} lines ({} at most)", self.maximum_lines);
+                let message = format!(
+                    "`{name}` holds {lines} lines ({} at most): cut it into smaller functions",
+                    self.maximum_lines
+                );
                 LineFinding::new(block.line, message)
             })
         });

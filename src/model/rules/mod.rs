@@ -46,6 +46,7 @@ use crate::model::finding::{Finding, LineFinding};
 use crate::model::maps::Maps;
 use crate::model::rule::{Allowed, Configurable, ReadingRule, Rule};
 use crate::model::source::{Source, numbered_lines};
+use crate::model::syntax;
 pub use common::ConfiguredPattern;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -322,8 +323,8 @@ fn unsilenced(
 }
 
 /// Findings of the file `relative_path`, whose content is `text`: every rule of `rules` that reads
-/// it, minus the lines its exceptions allow, plus its malformed exceptions and those that allow
-/// nothing from a rule that read the file. Rules comparing several files give theirs through
+/// it, minus the lines its exceptions allow, plus what is badly written in it ([`syntax`]), its malformed exceptions
+/// and those that allow nothing from a rule that read the file. Rules comparing several files give theirs through
 /// [`check_together`]. Not sorted.
 #[must_use]
 pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context: Context<'_>) -> Vec<Finding> {
@@ -340,6 +341,11 @@ pub fn check_read_file(file: &ReadFile<'_>, rules: &[ActiveRule], context: Conte
     let mut findings: Vec<Finding> =
         malformed.into_iter().map(|found| finding(found.line, exception::RULE, found.message)).collect();
     let mut used = BTreeSet::new();
+    let comment = exception::comment_token_of(relative_path, text);
+    let mut badly_written = unsilenced(&exceptions, syntax::RULE, syntax::check(file), &mut used);
+    // One place is enough, chosen after the exceptions: the one they allow must not hide the next.
+    badly_written.truncate(1);
+    findings.extend(placed(&finding, syntax::RULE, comment, badly_written));
     let judging: Vec<&ActiveRule> =
         rules.iter().filter(|active| active.reads(relative_path) && !active.rule().several_files()).collect();
     for active in &judging {
@@ -350,11 +356,11 @@ pub fn check_read_file(file: &ReadFile<'_>, rules: &[ActiveRule], context: Conte
             None => active.rule().check_source(file.source(), &references),
         };
         let found = unsilenced(&exceptions, active.name(), found, &mut used);
-        findings.extend(placed(&finding, active.name(), exception::comment_token_of(relative_path, text), found));
+        findings.extend(placed(&finding, active.name(), comment, found));
     }
     findings.extend(
         exceptions
-            .unused(&used, |name| judging.iter().any(|active| active.name() == name))
+            .unused(&used, |name| name == syntax::RULE || judging.iter().any(|active| active.name() == name))
             .into_iter()
             .map(|found| finding(found.line, exception::RULE, found.message)),
     );

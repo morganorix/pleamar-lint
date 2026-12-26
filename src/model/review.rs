@@ -10,6 +10,7 @@ use crate::model::exception;
 use crate::model::orders::Layering;
 use crate::model::rules::{duplicate, function_length, literal_outside_let, nesting_depth, similar_code};
 use crate::model::structure::Construction;
+use crate::model::syntax;
 use crate::model::values::Judgement;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
@@ -415,7 +416,7 @@ fn noted(written: &Written, baseline: &[Entry]) -> Vec<Remark> {
         .map(|(name, count)| {
             let header = written.rules.iter().find(|rule| rule.name == name).map(|rule| rule.header);
             // The program's own faults have no table in the configuration.
-            let is_gone = header.is_none() && name != exception::RULE && name != baseline::RULE;
+            let is_gone = header.is_none() && ![exception::RULE, baseline::RULE, syntax::RULE].contains(&name);
             let (seen, why, fix) = if is_gone {
                 (
                     format!("rule `{name}` is no longer in the configuration: {count} faults noted in the baseline"),

@@ -105,6 +105,16 @@ fn shape_of_several_components_is_a_doubt_that_names_them() {
 }
 
 #[test]
+fn shape_drawn_by_several_components_of_one_size_asks_for_a_component_of_its_own() {
+    let icons = ["Wifi", "Bell", "Sound"]
+        .map(|name| format!("component {name}() {{ size: W, 20\n box {{ from: 0, 0; size: W, 20; corner: 4 }} }}\n"));
+    let findings = shapes_beside(&icons.concat(), "Wifi()\nBell()\nSound()", "");
+    assert_eq!(lines(&findings).1.len(), 3, "{findings:?}");
+    let asked = |one: &Finding| one.message.ends_with("should one component draw it for all?");
+    assert!(findings.iter().all(asked), "{findings:?}");
+}
+
+#[test]
 fn shape_of_the_original_and_of_an_unrelated_scene_is_silent() {
     let other = "scene T {\n    box { from: 0, 0; size: 40, 20; corner: 4 }\n}\n";
     let scene = scene("");

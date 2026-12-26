@@ -3,8 +3,8 @@
 //!
 //! Faults: a value assigned to itself, a block of `if`, `elseif`, `else`, `for`, `while` or
 //! `repeat` with no code and no comment, and, with `unused_parameters`, a parameter never read after
-//! the last one that is (`args: after-used` of `ESLint`). Doubts: `a == a`, `a ~= a` and a division
-//! by zero.
+//! the last one that is (`args: after-used` of `ESLint`). Doubts: `a == a`, `a.b ~= a.b` and a
+//! division by zero; the usual tests of "not a number" (`v ~= v`, `… and v == v`) are silent.
 //!
 //! Options: `unused_parameters` (default `false`).
 
@@ -116,14 +116,24 @@ fn self_assignments(code: &LuauCode<'_>, assignment: &Assignment, found: &mut Ve
         let (Some(target), Some(value)) = (code.words_of(target), code.words_of(*value)) else { continue };
         if is_same(code, target, value) {
             let name = code.expression(target.0, target.1);
-            found.push(LineFinding::new(code.line(target.0), format!("`{name}` is assigned to itself")));
+            found.push(LineFinding::new(
+                code.line(target.0),
+                format!("`{name}` is assigned to itself: remove this, or correct one of the two names"),
+            ));
         }
     }
 }
 
+/// Whether the comparison of the words `left` with themselves is the usual test of "not a number":
+/// `v ~= v` on a name alone, or `v == v` on a name alone beside an `and` (`type(v) == "number" and v == v`).
+fn is_number_test(code: &LuauCode<'_>, left: Words, right: Words) -> bool {
+    let is_beside_and = code.before(left.0) == "and" || code.text(right.1) == "and";
+    left.1 - left.0 == 1 && is_name(code.text(left.0)) && (code.text(left.1) == "~=" || is_beside_and)
+}
+
 fn self_comparison(code: &LuauCode<'_>, comparison: &Comparison, found: &mut Vec<LineFinding>) {
     let (Some(left), Some(right)) = (code.words_of(comparison.left), code.words_of(comparison.right)) else { return };
-    if is_same(code, left, right) {
+    if is_same(code, left, right) && !is_number_test(code, left, right) {
         let comparison = code.expression(left.0, right.1);
         let message = format!(
             "`{comparison}` compares a value with itself: is it the test of \"not a number\" (then say it with \

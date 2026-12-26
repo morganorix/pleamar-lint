@@ -103,11 +103,11 @@ fn one_more_identical_fault_or_another_fault_is_reported() {
     assert_eq!(code, 1);
     assert_eq!(
         shown,
-        "low:\na.sh:2: whitespace: trailing space\npleamar-lint: 1 finding (1 low; 1 rule, 1 baselined)\n"
+        "low:\na.sh:2: whitespace: trailing space: remove it\npleamar-lint: 1 finding (1 low; 1 rule, 1 baselined)\n"
     );
     project.write("a.sh", "x \ny \n");
     let (code, shown) = project.run(&["--all"]);
-    assert_eq!((code, shown.lines().nth(1)), (1, Some("a.sh:2: whitespace: trailing space")));
+    assert_eq!((code, shown.lines().nth(1)), (1, Some("a.sh:2: whitespace: trailing space: remove it")));
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn a_changed_baseline_takes_effect_on_the_next_run() {
     let (code, shown) = project.run(&["--all"]);
     assert_eq!(
         (code, shown.as_str()),
-        (1, "low:\na.sh:1: whitespace: trailing space\npleamar-lint: 1 finding (1 low; 1 rule)\n")
+        (1, "low:\na.sh:1: whitespace: trailing space: remove it\npleamar-lint: 1 finding (1 low; 1 rule)\n")
     );
 }
 
@@ -215,7 +215,7 @@ fn an_exception_that_silences_nothing_is_reported() {
     assert_eq!(code, 1);
     assert_eq!(
         shown,
-        "medium:\na.sh:1: exception: exception for `whitespace` silences no fault\npleamar-lint: 1 finding (1 medium; 1 rule)\n"
+        "medium:\na.sh:1: exception: exception for `whitespace` silences no fault: remove it\npleamar-lint: 1 finding (1 medium; 1 rule)\n"
     );
 }
 
@@ -226,7 +226,7 @@ fn an_exception_that_silences_a_fault_is_quiet_and_one_without_reason_is_refused
     let (code, shown) = exceptions(&[("a.sh", "# pleamar-lint: allow whitespace\nx \n")], WHITESPACE);
     assert_eq!(code, 1);
     assert!(shown.contains("a.sh:1: exception: exception for `whitespace` without a reason"), "{shown}");
-    assert!(shown.contains("a.sh:2: whitespace: trailing space"), "{shown}");
+    assert!(shown.contains("a.sh:2: whitespace: trailing space: remove it"), "{shown}");
 }
 
 #[test]

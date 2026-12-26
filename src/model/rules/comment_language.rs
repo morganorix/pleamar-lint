@@ -3,17 +3,15 @@
 //! A sure fault, line by line: two different words that only another language uses (function words
 //! of French, Spanish and German), or letters mostly outside the Latin script.
 //!
-//! A doubt, block by block: consecutive lines that only hold a comment are read together; at least
-//! `MINIMUM_WORDS` words and no common English word (`ENGLISH_WORDS`) is a question on the first
-//! line, unless the block already has a sure fault.
-//!
-//! A doubt on a hint: a shorter block, or a comment after code of any length, is a question when it
-//! has at least `HINT_MINIMUM_WORDS` words, no common English word, no sure fault, and a hint among
-//! its words written in lower case: one of `HINT_WORDS` or of the option `words` (the parts around
-//! an apostrophe included), or a Latin letter that English does not write (`é`, `ß`, `ø`). The English prefix `non-` is no hint.
+//! A doubt: a comment after code, or a block (consecutive lines that only hold a comment, read
+//! together; the question is on the first line), with at least `HINT_MINIMUM_WORDS` words, no common
+//! English word (`ENGLISH_WORDS`), no sure fault, and a hint among its words written in lower case:
+//! one of `HINT_WORDS` or of the option `words` (the parts around an apostrophe included), or a
+//! Latin letter that English does not write (`é`, `ß`, `ø`). The English prefix `non-` is no hint.
+//! The lack of a common English word alone says nothing: titles and lists have none.
 //!
 //! Quoted texts, paths, identifiers, addresses and code are not words. An accented letter is a
-//! hint only, never a sign for the two other degrees (proper names), and a symbol or an arrow is no letter.
+//! hint only, never a sign of a sure fault (proper names), and a symbol or an arrow is no letter.
 //!
 //! Options: `comment` (required: the token that starts a comment), `words` (more words that
 //! betray another language, added to the short lists of the program) and `message` (of the sure fault).
@@ -35,15 +33,12 @@ use std::sync::LazyLock;
 pub const NAME: &str = "comment-language";
 
 /// What the finding says when the configuration gives no `message`.
-const DEFAULT_MESSAGE: &str = "comment is not in English";
+const DEFAULT_MESSAGE: &str = "comment is not in English: translate it";
 
-/// Fewest words of a block of comment lines for a doubt.
-const MINIMUM_WORDS: usize = 5;
-
-/// Fewest words of a short or trailing comment for a doubt on a hint.
+/// Fewest words of a comment for a doubt.
 const HINT_MINIMUM_WORDS: usize = 2;
 
-/// The closed list of words that hint at another language in a short or trailing comment.
+/// The closed list of words that hint at another language.
 /// Left out on purpose, since English comments hold them: `mit` (the licence), `non` (the prefix),
 /// `y`, `o`, `sin`, `em`, `der`, `os`, `sans`, `lo`, `plus`, `op`, `en`, `al`, `da`, `com`, `con`,
 /// `aux`, `del`.
@@ -52,7 +47,7 @@ const HINT_WORDS: &[&str] = &[
     "este", "esta", "una", "por", "das", "und", "ist", "nicht", "eine", "auf", "wird", "sind", "auch", "oder", "le",
     "la", "du", "et", "ou", "au", "sur", "ce", "ces", "ses", "leur", "puis", "donc", "chaque", "ne", "pas", "el",
     "gli", "della", "delle", "di", "che", "ein", "zu", "dem", "den", "bei", "nur", "für", "não", "uma", "het", "een",
-    "voor", "niet",
+    "voor", "niet", "wordt", "il", "sono", "quando", "cuando", "jest", "nie", "bir",
 ];
 
 /// Fewest letters outside the Latin script for a sure fault: `Δ` or `2π` alone is a symbol.
@@ -192,18 +187,10 @@ impl CommentLanguage {
         if self.judge_lines(first, &prose, findings) {
             return;
         }
-        let own = without_reasons(&prose);
-        let count = words(&own).count();
-        if count < MINIMUM_WORDS {
-            self.judge_hint(first, &own, findings);
-        } else if !has_english_word(&own) {
-            let message = format!("no common English word in {count} words: is this comment in English?");
-            findings.push(LineFinding::doubt(first, message));
-        }
+        self.judge_hint(first, &without_reasons(&prose), findings);
     }
 
-    /// The doubt of a short or trailing comment, on line `number`, when a word of `prose` hints at
-    /// another language.
+    /// The doubt of a comment, on line `number`, when a word of `prose` hints at another language.
     fn judge_hint(&self, number: usize, prose: &str, findings: &mut Vec<LineFinding>) {
         if words(prose).count() < HINT_MINIMUM_WORDS || has_english_word(prose) {
             return;
@@ -440,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn five_words_without_a_common_english_word_are_a_doubt() {
+    fn sentences_of_other_languages_are_a_doubt() {
         for comment in [
             "Ferme le panneau après le délai",
             "El panel se cierra cuando cambia el modo",
@@ -476,9 +463,19 @@ mod tests {
     }
 
     #[test]
-    fn fewer_words_than_the_threshold_without_a_hint_are_silent() {
-        assert_eq!(MINIMUM_WORDS, 5);
-        assert_eq!(degrees("comment = '--'", "-- Fermer menu vite\n"), silent());
+    fn telegraphic_english_is_silent_whatever_its_length() {
+        for comment in [
+            "Unique non-empty names, sorted.",
+            "0 clear · 1 partly cloudy · 2 cloud · 3 fog · 4 rain · 5 snow · 6 storm",
+            "Settings › Multitasking › More › Immersive Workspace",
+            "Menu closed: details folded, hover erased, discovery stopped, pairing dropped.",
+            "── right island: tray · network · battery · control centre · notifications ──",
+            "Fermer menu vite",
+        ] {
+            assert_eq!(degrees("comment = '--'", &format!("-- {comment}\n")), silent(), "{comment}");
+        }
+        let text = "-- Unique names, sorted\n-- missing keys dropped\n-- numbers converted\n";
+        assert_eq!(degrees("comment = '--'", text), silent());
     }
 
     #[test]
@@ -491,7 +488,7 @@ mod tests {
     fn the_doubt_says_what_is_known_and_asks() {
         let found = rule("comment = '--'\nmessage = 'own'").check("-- Ferme le panneau après le délai\n");
         let messages: Vec<&str> = found.iter().map(|finding| finding.message.as_str()).collect();
-        assert_eq!(messages, ["no common English word in 6 words: is this comment in English?"]);
+        assert_eq!(messages, ["`le` is no English word: is this comment in English?"]);
     }
 
     #[test]
@@ -516,9 +513,8 @@ mod tests {
     #[test]
     fn a_word_with_an_apostrophe_counts_once() {
         assert_eq!(degrees("comment = '--'", "-- l'écran s'ouvre d'abord\n"), (vec![], vec![1]));
+        assert_eq!(degrees("comment = '--'", "-- l'écran\n"), silent());
         assert_eq!(degrees("comment = '--'", "-- L’écran s’ouvre d’abord ici\n"), silent());
-        let found = rule("comment = '--'").check("-- l'écran ferme le panneau d'abord\n");
-        assert!(found.iter().all(|finding| finding.message.contains("in 5 words")), "{found:?}");
         // The foreign word after the apostrophe is still seen.
         assert_eq!(degrees("comment = '--'", "x = 1 -- d'une page avec\n"), (vec![1], vec![]));
     }
@@ -560,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn short_and_trailing_comments_with_a_hint_are_a_doubt() {
+    fn comments_with_a_hint_are_a_doubt() {
         for text in [
             "// le menu",
             "x = 1 // Ferme le panneau après délai",

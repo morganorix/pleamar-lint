@@ -161,7 +161,7 @@ fn findings_are_under_the_title_of_their_level_then_by_file_and_line() {
         shown,
         "critical:\na.sh:2: urgent: boom: `BOOM`\nb.sh:1: urgent: boom: `BOOM`\n\
          medium:\na.sh:1: forbidden-pattern: todo: `TODO`\nb.sh:2: forbidden-pattern: todo: `TODO`\n\
-         low:\na.sh:1: whitespace: trailing space\n\
+         low:\na.sh:1: whitespace: trailing space: remove it\n\
          pleamar-lint: 5 findings (2 critical, 2 medium, 1 low; 3 rules)\n"
     );
 }
@@ -200,6 +200,6 @@ fn low_findings_fail_the_run_and_the_baselined_ones_are_still_counted() {
     assert_eq!(code, 1, "{shown}");
     assert_eq!(
         shown,
-        "low:\nb.sh:1: whitespace: trailing space\npleamar-lint: 1 finding (1 low; 1 rule, 1 baselined)\n"
+        "low:\nb.sh:1: whitespace: trailing space: remove it\npleamar-lint: 1 finding (1 low; 1 rule, 1 baselined)\n"
     );
 }

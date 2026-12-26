@@ -91,6 +91,11 @@ impl<'text> ReadFile<'text> {
         })
     }
 
+    /// Whether it is a scene.
+    pub(in crate::model) fn is_scene(&self) -> bool {
+        extension(self.source.path) == Some("plm")
+    }
+
     /// Whether it is a Luau file.
     pub(in crate::model) fn is_logic(&self) -> bool {
         extension(self.source.path) == Some("luau")
@@ -100,7 +105,7 @@ impl<'text> ReadFile<'text> {
     pub(in crate::model) fn cut(&self) {
         if self.is_logic() {
             self.code();
-        } else if extension(self.source.path) == Some("plm") {
+        } else if self.is_scene() {
             self.said();
         }
     }

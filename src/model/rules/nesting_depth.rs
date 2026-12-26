@@ -50,7 +50,10 @@ impl NestingDepth {
                 Outermost::Anonymous => "anonymous function".to_owned(),
                 Outermost::TopLevel => "top-level code".to_owned(),
             };
-            let message = format!("{name} nests {} levels ({} at most)", block.level, self.maximum_depth);
+            let message = format!(
+                "{name} nests {} levels ({} at most): leave early, or move the inner blocks to a function",
+                block.level, self.maximum_depth
+            );
             LineFinding::new(block.line, message)
         });
         found.collect()

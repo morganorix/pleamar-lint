@@ -18,7 +18,7 @@ rule, whose messages only differ by a quoted name or a number (or which share a 
 group when this takes fewer lines:
 
 ```
-bin/a.sh:1: whitespace: trailing space (4 findings, 2 files)
+bin/a.sh:1: whitespace: trailing space: remove it (4 findings, 2 files)
   bin/a.sh: 1-3
   bin/b.sh: 7
 ```
@@ -52,7 +52,7 @@ Each item of `findings`, `doubts` and `reported` has `path` (from the project ro
 `options` is the list of its ways out, absent when there is none.
 
 ```json
-{"format_version":1,"version":"0.1.0","complete":true,"errors":[],"findings":[{"path":"bin/a.sh","line":2,"rule":"whitespace","level":"low","message":"trailing space"}],"doubts":[],"reported":[],"summary":{"files":1,"rules":1,"baselined":0}}
+{"format_version":1,"version":"0.1.0","complete":true,"errors":[],"findings":[{"path":"bin/a.sh","line":2,"rule":"whitespace","level":"low","message":"trailing space: remove it"}],"doubts":[],"reported":[],"summary":{"files":1,"rules":1,"baselined":0}}
 ```
 
 ### Stability

@@ -42,7 +42,10 @@ const LITERAL: &str = "[rules.literal-outside-let]\nfiles = ['*.plm']\noptions =
 #[test]
 fn units_and_leading_dots_are_numbers() {
     let text = "box { at: 10px, .7; size: .5, 0px; rotate: 180deg; color: #ff0000 }\ngesture nod asked { 2s { } }\nrepeat i in 0..0 { box { at: i, 0; size: .5, .5 } }\n";
-    assert_eq!(found(LITERAL, "a.plm", text), [(1, "number outside let: 10px .7 180deg".to_owned())]);
+    assert_eq!(
+        found(LITERAL, "a.plm", text),
+        [(1, "number outside let: 10px .7 180deg: give it a name with `let`, and write the name here".to_owned())]
+    );
 }
 
 #[test]

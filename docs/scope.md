@@ -97,4 +97,4 @@ code 2. Nothing is kept for that rule, `--write-baseline` is refused, and `LINT_
 ## Retry
 
 `LINT_FAILURES=1` runs only the rules that had findings at the last run, on the scope and on the files that failed.
-With nothing recorded, or after a green run, every rule runs. A failed `exception` keeps every rule.
+With nothing recorded, or after a green run, every rule runs. A failed `exception` or `syntax` keeps every rule.

@@ -93,6 +93,8 @@ grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language
 Comments: `//` in `.plm`, `--` in `.luau`, `#` in `.sh`. A marker without a reason, or naming an unknown rule,
 is itself a finding (`exception`); so is a marker that silences no fault.
 
+`syntax` says where a file is badly written, always on: correct it first, the other rules judged that file in part.
+
 `allow repeated-sequence -- <reason>` leaves a sequence of calls that `--structure` tells, on the first line of one of
 its places. No check says it useless; `--structure` does.
 

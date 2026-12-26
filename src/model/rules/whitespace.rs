@@ -71,10 +71,10 @@ impl Whitespace {
                 let tab = !self.tabs && code_line.contains('\t');
                 let trailing = line.ends_with(' ') || (!tab && line.ends_with('\t'));
                 let message = match (tab, trailing) {
-                    (true, true) => "tab character and trailing space",
-                    (true, false) => "tab character",
-                    (false, true) if line.trim_end_matches(' ').ends_with('\t') => "trailing tab character",
-                    (false, true) => "trailing space",
+                    (true, true) => "tab character and trailing space: write spaces, and none at the end of the line",
+                    (true, false) => "tab character: write spaces instead",
+                    (false, true) if line.trim_end_matches(' ').ends_with('\t') => "trailing tab character: remove it",
+                    (false, true) => "trailing space: remove it",
                     (false, false) => return None,
                 };
                 Some(LineFinding::new(number, message))
@@ -92,7 +92,14 @@ mod tests {
         let findings = Whitespace::default().check("ok\n\tindented\nend \nboth\t \n");
         let lines: Vec<(usize, &str)> =
             findings.iter().map(|finding| (finding.line, finding.message.as_str())).collect();
-        assert_eq!(lines, [(2, "tab character"), (3, "trailing space"), (4, "tab character and trailing space")]);
+        assert_eq!(
+            lines,
+            [
+                (2, "tab character: write spaces instead"),
+                (3, "trailing space: remove it"),
+                (4, "tab character and trailing space: write spaces, and none at the end of the line")
+            ]
+        );
     }
 
     #[test]

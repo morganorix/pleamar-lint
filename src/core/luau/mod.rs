@@ -1,5 +1,6 @@
 //! Reading of Luau code: its pieces without the texts here, its tree in [`tree`].
 
+mod fault;
 pub mod tree;
 
 /// Words that follow a value: a `const` before one of them is a name.
@@ -204,6 +205,8 @@ fn quoted_length(text: &str, quote: char) -> usize {
 /// Length of the interpolated string that starts `text`: the texts inside its `{...}` may hold
 /// backquotes too. It ends with its line when it is not closed.
 fn interpolated_length(text: &str) -> usize {
+    // How many `{` are open in each of the strings open inside one another.
+    let mut around = Vec::new();
     let mut depth = 0_usize;
     let mut position = 1;
     let mut escaped = false;
@@ -215,10 +218,16 @@ fn interpolated_length(text: &str) -> usize {
             '\\' => escaped = true,
             '{' => depth += 1,
             '}' => depth = depth.saturating_sub(1),
-            '`' if depth == 0 => return position + 1,
+            '`' | '\n' if depth == 0 => {
+                // The end of a line ends all the strings that no `{` holds open.
+                length = usize::from(letter == '`');
+                match around.pop() {
+                    Some(outer) => depth = outer,
+                    None => return position + length,
+                }
+            }
             '"' | '\'' if depth > 0 => length = quoted_length(rest, letter),
-            '`' => length = interpolated_length(rest),
-            '\n' if depth == 0 => return position,
+            '`' => around.push(std::mem::take(&mut depth)),
             _ => {}
         }
         position += length;
@@ -265,6 +274,10 @@ mod tests {
     fn indexes_interpolated_and_unclosed_texts_are_read() {
         assert_eq!(code_only("a[b[1]] = c"), "a[b[1]] = c");
         assert_eq!(code_only("a = `{_G.x} -- é`"), "a = `{_G.x} -- é`");
+        assert_eq!(code_only("a = `{`{`\"`}`}` \"b\"\nc"), "a = `{`{`\"`}`}`    \nc");
+        assert_eq!(code_only("a = `{`b\n\"c\"}`\"d\""), "a = `{`b\n\"c\"}`   ");
+        let deep = "`{".repeat(200_000);
+        assert_eq!(code_only(&deep), deep);
         assert_eq!(code_only("a = \"é\nb"), "a =   \nb");
         assert_eq!(code_only("a = [[é\nb"), "a =    \n ");
     }

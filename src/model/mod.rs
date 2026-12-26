@@ -37,6 +37,7 @@ pub mod sequence;
 pub mod source;
 pub mod stages;
 pub mod structure;
+pub mod syntax;
 pub mod tool;
 pub mod triage;
 pub mod values;

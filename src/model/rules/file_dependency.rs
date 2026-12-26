@@ -171,7 +171,7 @@ impl<'files> Dependencies<'_, 'files> {
         found.extend(circles.iter().filter_map(|circle| {
             let round: Vec<String> =
                 circle.files.iter().chain(circle.files.first()).map(|file| format!("`{file}`")).collect();
-            let message = format!("files that require each other in a circle: {}", round.join(" → "));
+            let message = format!("files that require each other in a circle: {}: move what they share to a file that requires none of them", round.join(" → "));
             Some((self.links.number(circle.link.from)?, LineFinding::new(circle.link.line, message)))
         }));
         found

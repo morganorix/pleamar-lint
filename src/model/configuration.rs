@@ -3,9 +3,12 @@
 //! Every table refuses unknown keys: a typo must stop the run, not silence a rule.
 
 use crate::core::pattern::Pattern;
+use crate::model::baseline;
+use crate::model::exception;
 use crate::model::level::{Level, Levels};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::source::line_of;
+use crate::model::syntax;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -419,11 +422,10 @@ fn rule_name(key: &str, kind_name: &'static str) -> Result<&'static str, String>
     }
     let well_formed = key.starts_with(|letter: char| letter.is_ascii_lowercase())
         && key.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-');
-    let reserved =
-        [crate::model::exception::RULE, crate::model::exception::REPEATED_SEQUENCE, crate::model::baseline::RULE];
+    let reserved = [exception::RULE, exception::REPEATED_SEQUENCE, baseline::RULE, syntax::RULE];
     if !well_formed || reserved.contains(&key) {
         return Err(format!(
-            "rule name `{key}`: lower-case letters, digits and `-`, not `exception`, `baseline` or `repeated-sequence`"
+            "rule name `{key}`: lower-case letters, digits and `-`, not `exception`, `baseline`, `syntax` or `repeated-sequence`"
         ));
     }
     // The configuration is read once per run and its rule names live until the end of it:
@@ -565,7 +567,7 @@ mod tests {
 
     #[test]
     fn malformed_name_is_an_error() {
-        for name in ["Colors", "\"my colors\"", "exception", "baseline"] {
+        for name in ["Colors", "\"my colors\"", "exception", "baseline", "syntax"] {
             let text = format!("[rules.{name}]\nkind = \"whitespace\"\nfiles = [\"*\"]\n");
             let error = Configuration::parse(&text).err().unwrap();
             assert!(error.message.starts_with("rule name `"), "{name}: {}", error.message);

@@ -108,21 +108,35 @@ impl Rule for SameValue {
             let Some(found) = Self::found_by(file, pattern, files) else {
                 // Files are given only when one of them is in the scope: the first one carries it.
                 if !files.is_empty() {
-                    let message = format!("{}: no file `{}`", self.message, file.as_str());
+                    let message =
+                        format!("{}: no file `{}`: correct its name in the configuration", self.message, file.as_str());
                     findings.push((0, LineFinding::new(1, message)));
                 }
                 continue;
             };
             if found.is_empty() {
                 let index = files.iter().position(|source| file.matches(source.path)).unwrap_or_default();
-                findings.push((index, LineFinding::new(1, format!("{}: no value matches `{pattern}`", self.message))));
+                findings.push((
+                    index,
+                    LineFinding::new(
+                        1,
+                        format!(
+                            "{}: no value matches `{pattern}`: \
+ correct the value here, or the pattern in the configuration",
+                            self.message
+                        ),
+                    ),
+                ));
             }
             for (index, line, value) in found {
                 match &reference {
                     None => reference = Some((index, line, value)),
                     Some((first_index, first_line, first)) if *first != value => {
                         let path = files.get(*first_index).map_or("", |source| source.path);
-                        let message = format!("{}: `{value}`, but `{first}` at {path}:{first_line}", self.message);
+                        let message = format!(
+                            "{}: `{value}`, but `{first}` at {path}:{first_line}: write the same value in both",
+                            self.message
+                        );
                         findings.push((index, LineFinding::new(line, message)));
                     }
                     Some(_) => {}

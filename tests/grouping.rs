@@ -108,8 +108,8 @@ fn further_varying_parts_are_announced() {
             "medium:",
             "a.sh:1: size: … lines in … (3 findings, 1 file)",
             "  a.sh: 1 (12), 2 (13), 3 (14)",
-            "pleamar-lint: 3 findings (3 medium; 1 rule)",
             "pleamar-lint: other varying parts not shown: --each",
+            "pleamar-lint: 3 findings (3 medium; 1 rule)",
         ]
     );
 }
@@ -175,7 +175,7 @@ fn a_group_takes_the_place_of_its_first_finding_inside_its_level() {
     assert_eq!(code, 1);
     assert_eq!(
         output,
-        "critical:\na.sh:2: later: bad: `BAD`\nlow:\na.sh:1: whitespace: trailing space (4 findings, 1 file)\n  a.sh: 1, 3-5\n\
+        "critical:\na.sh:2: later: bad: `BAD`\nlow:\na.sh:1: whitespace: trailing space: remove it (4 findings, 1 file)\n  a.sh: 1, 3-5\n\
          pleamar-lint: 5 findings (1 critical, 4 low; 2 rules)\n"
     );
 }
@@ -242,8 +242,8 @@ fn each_writes_one_line_per_finding_as_before() {
         project.run(&["--all", "--each"]),
         (
             1,
-            "low:\na.sh:1: whitespace: trailing space\na.sh:2: whitespace: trailing space\n\
-             a.sh:3: whitespace: trailing space\na.sh:4: whitespace: trailing space\n\
+            "low:\na.sh:1: whitespace: trailing space: remove it\na.sh:2: whitespace: trailing space: remove it\n\
+             a.sh:3: whitespace: trailing space: remove it\na.sh:4: whitespace: trailing space: remove it\n\
              pleamar-lint: 4 findings (4 low; 1 rule)\n"
                 .to_owned()
         )

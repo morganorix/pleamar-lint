@@ -10,7 +10,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 
 | Level | Rules |
 |---|---|
-| `critical` | `injected-command`, `undeclared-write`, `unsafe-script`, `unsent-event`, `written-secret` |
+| `critical` | `injected-command`, `undeclared-write`, `unsafe-script`, `unsent-event`, `written-secret`; also what is badly written ([`syntax`](#syntax)) |
 | `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
 | `medium` | `duplicate`, `file-dependency`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`, `unused-permission`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
@@ -21,7 +21,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 (`//` in `.plm`, `--` in `.luau`, `#` in `.sh`). The reason is required. A marker without a reason, or naming an
 unknown rule, is itself a finding of the rule `exception`.
 
-A marker that silences no fault is a finding of `exception` too (`exception for `<rule>` silences no fault`), but
+A marker that silences no fault is a finding of `exception` too (`exception for `<rule>` silences no fault: remove it`), but
 only when the rule it names judged that file in this run. A marker naming an unknown rule is refused as before; one
 naming a rule that is disabled, or that does not read the file (`files`, `exclude`), is left alone: nothing proves
 it useless. A rule comparing several files judges its markers after the comparison.
@@ -33,6 +33,35 @@ of a project may take the name. A check accepts the marker, never says it useles
 
 ```
 grid { columns: 8 }   // pleamar-lint: allow literal-outside-let -- the language wants a literal
+```
+
+## syntax
+
+**Purpose:** a file badly written, which the engine refuses or whose logic stops. Always on, without a table in the
+configuration: `syntax` is a reserved name. It reads each `.plm` and `.luau` file that one rule at least reads. The line
+gives the place (line and column), what is wrong and what to write. Only one place is told, since what
+follows is often its consequence: the first one (in a `.plm`, the first one that no exception allows). A
+[baseline](baseline.md) never notes it.
+
+- `.plm`: a **fault**. Told: a `{`, `(` or `[` that is not closed, a `}`, `)` or `]` that closes nothing, a text without its
+  closing quote, a property without a value, a character unknown to the language, a colour that has not 3, 4, 6 or 8
+  digits. The engine checks more: `pleamar --check` stays the last word.
+- `.luau`: a **doubt**. The rules judged the file in part only: it has a syntax error, or it is more than the reader
+  of Luau knows (about 60 blocks or chained operators inside one another, or a newer way of writing).
+
+Faulty:
+```
+scene Bar {
+    surface { size: 100, 30 }
+    let gap = (4 + 2
+}
+```
+`bar.plm:3: syntax: column 15: this `(` is not closed: write the `)` that is missing after it; the engine refuses the scene`. Correct:
+```
+scene Bar {
+    surface { size: 100, 30 }
+    let gap = (4 + 2)
+}
 ```
 
 ## whitespace
@@ -70,13 +99,13 @@ allowed = ["0", "1", "2", "0.5"]
 ```
 Faulty:
 ```
-box { width: 12; height: 50% }
+box { from: 0, 0; size: 12, 40 }
 ```
 Correct:
 ```
 let card_width = 12
 spring soft = 300, 20
-box { width: card_width; x: 0; duration: 250ms }
+box { from: 0, 0; size: card_width, card_width }
 ```
 
 ## luau-global
@@ -112,7 +141,7 @@ function Feature:hold()
 end
 ```
 
-`a.luau:1: function-length: `Feature:hold` holds 3 lines (2 at most)`. Correct: the same function with two lines.
+`a.luau:1: function-length: `Feature:hold` holds 3 lines (2 at most): cut it into smaller functions`. Correct: the same function with two lines.
 
 Option: `max_lines`, 40 by default, an integer of 1 or more.
 
@@ -121,8 +150,8 @@ blank lines and comments included. Measured: `function a.b:c()`, `local function
 a name, a field or a key (`local f = function`, `t.f = function`, `{ f = function … end }`). A function given
 as an argument or returned by `return` is not measured apart: its lines count in the one around it. A named
 function defined in another is measured apart, and its lines count in the other too. In `a, b = function … end,
-function … end`, only the first is measured. A file that cannot be read whole gets no finding: it has a syntax
-error, or more than about 60 blocks or chained operators inside one another.
+function … end`, only the first is measured. A file that cannot be read whole
+is not measured: [`syntax`](#syntax) says where it stops.
 
 ## nesting-depth
 
@@ -137,7 +166,7 @@ function Feature:hold()
 end
 ```
 
-`a.luau:3: nesting-depth: `Feature:hold` nests 2 levels (1 at most)`. Correct:
+`a.luau:3: nesting-depth: `Feature:hold` nests 2 levels (1 at most): leave early, or move the inner blocks to a function`. Correct:
 
 ```luau
 function Feature:hold()
@@ -154,7 +183,7 @@ The level is the number of blocks open in the body of a function: `if`, `for`, `
 the `do` of a `for` or a `while` adds nothing. An `if … then … else …` expression has no `end` and does not
 count. One finding for each block that crosses the limit, on its opening line, not for the blocks inside
 it; it names the outermost function. Code outside any function is counted the same way, from 0. A file that
-cannot be read whole gets no finding, as in `function-length`.
+cannot be read whole is not measured, as in `function-length`.
 
 ## suspicious-code
 
@@ -184,11 +213,13 @@ while editor:undo() do end           -- faulty
 while editor:undo() do --[[ all ]] end  -- correct
 ```
 Doubt: a value compared with itself by `==` or `~=`. The priorities of the operators are read: `a + b == b` and
-`x.a == a` are not doubts.
+`x.a == a` are not doubts. Nor is the usual test of "not a number", on a name alone: `v ~= v`, or `v == v` beside an
+`and` (`type(v) == "number" and v == v`).
 ```luau
 if a == a then stop() end            -- doubt
 if a == b then stop() end            -- correct
-if v ~= v then v = 0 end -- pleamar-lint: allow suspicious-code -- test of "not a number"
+if v ~= v then v = 0 end             -- correct
+if a.b ~= a.b then stop() end        -- doubt
 ```
 Doubt: `/`, `//` or `%` (and `/=`, `//=`, `%=`) by the number zero.
 ```luau
@@ -446,15 +477,11 @@ Correct: the block in one shared function. Exception: `-- pleamar-lint: allow si
 - letters mostly outside the Latin script (Cyrillic, Japanese, Arabic, Greek...), two at least: `2π` alone is a
   symbol. A symbol or an arrow is no letter, nor is the micro sign.
 
-**Doubt** (to verify, never a fault), block by block: consecutive lines that hold only a comment are read together;
-at least 5 words and no common English word among them. The common words are a short closed list of the program:
-articles, prepositions, auxiliaries, conjunctions, pronouns. One doubt per block, on its first line
-(`no common English word in 6 words: is this comment in English?`), and none when the block already has a fault.
-
-**Doubt on a hint**, for a block of fewer than 5 words and for any comment after code, whatever its length. All of
-these must be true:
+**Doubt** (to verify, never a fault), on a comment after code or on a block: consecutive lines that hold only a comment
+are read together, and the doubt is on the first one. All of these must be true:
 - two words at least;
-- no common English word;
+- no common English word. They are a short closed list of the program: articles, prepositions, auxiliaries,
+  conjunctions, pronouns;
 - no sure fault on the comment;
 - a hint, searched only in the words written all in lower case: a word of a second closed list of the program
   (`le`, `dans`, `los`, `della`, `nicht`, `não`, `niet`...) or of the option `words`, the parts around an apostrophe
@@ -467,11 +494,11 @@ A word with an apostrophe counts once (`l'écran`), a contraction is English (`d
 `pleamar-lint: allow` does not count.
 
 In every degree these are no words: texts between quotes or backquotes, paths, identifiers, addresses and code.
-An accented letter is a hint only: it counts neither for the fault nor for the doubt of 5 words (proper names).
+An accented letter is a hint only: it does not count for the fault (proper names).
 
 **Options:** `comment` (required: the token that starts a comment, for example `//`, `--` or `#`; a `#!` first line is not a
 comment), `words` (more words that betray another language, added to the short lists of the program), `message`
-(of the fault, default `comment is not in English`).
+(of the fault, default `comment is not in English: translate it`).
 ```toml
 [rules.comment-language]
 kind = "comment-language"
@@ -496,11 +523,10 @@ first line of the block or the line above it.
 
 **Limits:**
 - A comment of one word gets no doubt: only the sure signs find it.
-- A short comment, or one after code, without a hint stays silent (`fermer menu`).
+- A comment without a hint stays silent (`fermer menu`).
 - A borrowed word written in lower case is a hint (`café`), and a capitalized foreign word is none (`Écran principal`).
 - A language that shares words with English (`in`, `is` in Dutch; `a` in Spanish or Italian) stays silent when one of
   them is in the block.
-- Telegraphic English, without any function word (`Unique non-empty names, sorted.`), gets a doubt.
 
 In Luau (`comment = "--"`), the strings are not read, whatever their form (`"..."`, `[[...]]`); the lines inside a
 `--[[...]]` comment that do not start with `--` are not read either.
@@ -577,16 +603,16 @@ files = ["**/*.plm"]
 # An engine before 0.9.0-exp.13:
 # options = { caller_first = true }
 ```
-Faulty (`box` reads the `t` of `SunArc`, not the `t` of the scene):
+Faulty (`ellipse` reads the `t` of `SunArc`, not the `t` of the scene):
 ```
 let t = 0
-component Press() { box { w: t } }
+component Press() { ellipse { at: 0, 0; radius: t } }
 component SunArc(t: number) { Press() }
 ```
 Correct:
 ```
 let pressed = 0
-component Press() { box { w: pressed } }
+component Press() { ellipse { at: 0, 0; radius: pressed } }
 component SunArc(t: number) { Press() }
 ```
 Exception: `// pleamar-lint: allow captured-name -- the caller's value is meant` on the line of the read.
@@ -795,9 +821,9 @@ files = ["**/*.plm", "**/*.luau"]
 Faulty:
 ```
 let gap = 8
-box { w: 10 }
+ellipse { at: 0, 0; radius: 10 }
 ```
-Correct: `box { w: gap }`.
+Correct: `ellipse { at: 0, 0; radius: gap }`.
 Exception: `// pleamar-lint: allow unused-name -- set by a script` on the line of the declaration.
 
 ## redrawn-shape

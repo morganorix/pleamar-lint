@@ -302,7 +302,10 @@ impl ReadingRule for UnusedName {
             {
                 unsure.push(declaration);
             } else {
-                findings.push((*file, LineFinding::new(*line, format!("{shown} is declared and nothing cites it"))));
+                findings.push((
+                    *file,
+                    LineFinding::new(*line, format!("{shown} is declared and nothing cites it: remove it, or use it")),
+                ));
             }
         }
         if !unsure.is_empty() {

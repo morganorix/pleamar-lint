@@ -80,13 +80,24 @@ pub(in crate::model) struct Project<'code, 'text> {
     codes: Vec<&'code LuauCode<'text>>,
     blocks: Vec<Blocks<'text>>,
     tables: Vec<BTreeMap<usize, Vec<Entry<'text>>>>,
+    /// The positions of each name in each file.
+    places: Vec<BTreeMap<&'text str, Vec<usize>>>,
+}
+
+fn places_of<'text>(code: &LuauCode<'text>) -> BTreeMap<&'text str, Vec<usize>> {
+    let mut places: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for index in (0..code.count()).filter(|&index| is_name(code.text(index))) {
+        places.entry(code.text(index)).or_default().push(index);
+    }
+    places
 }
 
 impl<'code, 'text> Project<'code, 'text> {
     pub(in crate::model) fn new(codes: Vec<(&'code LuauCode<'text>, &Tree)>) -> Self {
         let blocks = codes.iter().map(|&(code, tree)| Blocks::read(code, tree)).collect();
         let codes = codes.into_iter().map(|(code, _)| code).collect();
-        let mut project = Self { codes, blocks, tables: Vec::new() };
+        let mut project = Self { codes, blocks, tables: Vec::new(), places: Vec::new() };
+        project.places = project.codes.iter().map(|code| places_of(code)).collect();
         project.tables = (0..project.codes.len()).map(|file| project.read_tables(file)).collect();
         project
     }
@@ -102,6 +113,11 @@ impl<'code, 'text> Project<'code, 'text> {
     /// Whether every file was read: one that was not may hold a table or a call that counts.
     fn is_whole(&self) -> bool {
         self.blocks.iter().all(|blocks| blocks.is_whole)
+    }
+
+    /// The positions in `file` of the word `name`.
+    fn places(&self, file: usize, name: &str) -> impl Iterator<Item = usize> {
+        self.places.get(file).and_then(|places| places.get(name)).into_iter().flatten().copied()
     }
 
     fn text(&self, file: usize, index: usize) -> &'text str {
@@ -205,15 +221,14 @@ impl<'code, 'text> Project<'code, 'text> {
         }
         let mut found = None;
         for (file, code) in self.codes.iter().enumerate() {
-            for index in 0..code.count() {
-                // `Class[…] = …` may write any field, and `Class = …` all of them.
-                let is_class = code.text(index) == class && !code.is_field(index);
-                let is_replaced = is_class && code.before(index) != "local" && code.is_written(index, index + 1);
-                if is_replaced || is_class && code.is_changed(index) {
-                    return None;
-                }
+            // `Class[…] = …` may write any field, and `Class = …` all of them.
+            let is_replaced = |index| code.before(index) != "local" && code.is_written(index, index + 1);
+            let mut classes = self.places(file, class).filter(|&index| !code.is_field(index));
+            if classes.any(|index| is_replaced(index) || code.is_changed(index)) {
+                return None;
+            }
+            for index in self.places(file, name) {
                 let is_it = index > 1
-                    && code.text(index) == name
                     && code.before(index) == "."
                     && code.text(index - 2) == class
                     && !code.is_field(index - 2);
@@ -238,9 +253,8 @@ impl<'code, 'text> Project<'code, 'text> {
     /// The writes of the field `name` of any object in `file`: where the value starts.
     fn field_writes(&self, file: usize, name: &str) -> impl Iterator<Item = (usize, usize)> {
         let code = self.codes.get(file).copied();
-        let count = code.map_or(0, LuauCode::count);
-        (1..count).filter_map(move |index| {
-            let code = code.filter(|code| code.text(index) == name && code.before(index) == ".")?;
+        self.places(file, name).filter_map(move |index| {
+            let code = code.filter(|code| code.before(index) == ".")?;
             let start = code.path_start(index)?;
             (code.is_written(start, index + 1) || code.is_changed(index)).then_some((start, index + 1))
         })
@@ -257,10 +271,8 @@ impl<'code, 'text> Project<'code, 'text> {
     pub(in crate::model) fn field_values(&self, reader: usize, name: &str) -> Option<Vec<Place>> {
         let mut functions = self.blocks.get(reader).into_iter().flat_map(|blocks| &blocks.functions);
         let is_function = functions.any(|function| function.name == Some(name) && !function.is_local);
-        let is_opened = self
-            .codes
-            .get(reader)
-            .is_none_or(|code| (0..code.count()).any(|index| code.text(index) == "self" && code.is_changed(index)));
+        let is_opened =
+            self.codes.get(reader).is_none_or(|code| self.places(reader, "self").any(|index| code.is_changed(index)));
         if is_function || is_opened || !self.is_whole() {
             return None;
         }
@@ -325,7 +337,7 @@ impl<'code, 'text> Project<'code, 'text> {
                 continue;
             }
             let has_its_own = index != file && same.iter().any(|(other, _)| *other == index);
-            for word in (0..code.count()).filter(|&word| code.text(word) == name) {
+            for word in self.places(index, name) {
                 let is_defined = self.blocks.get(index)?.functions.iter().any(|other| other.word == word);
                 if is_defined || code.is_field(word) == function.is_local || self.is_key(index, word) {
                     continue;
@@ -363,9 +375,8 @@ impl<'code, 'text> Project<'code, 'text> {
             .get(file)
             .and_then(|blocks| blocks.functions.iter().rfind(|function| (function.word..function.end).contains(&word)));
         let Some(name) = around.and_then(|function| function.name).filter(|_| is_relay) else { return false };
-        self.codes.iter().enumerate().all(|(file, code)| {
-            (0..code.count()).all(|index| code.text(index) != name || self.owner(file, index) != Some(class))
-        })
+        let mut files = 0..self.codes.len();
+        files.all(|file| self.places(file, name).all(|index| self.owner(file, index) != Some(class)))
     }
 
     /// The call of `function` whose name is at `word`.

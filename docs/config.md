@@ -29,7 +29,7 @@ also = ["menu.plm"]
   is the folder at the root, `**/notes` any folder of that name. A folder takes all it holds with it. The check
   also leaves out what git ignores (`.gitignore`); without git, only `ignore` does.
 - **Name and kind.** Without `kind`, the name of the table is the kind (`[rules.whitespace]`). With `kind`, the
-  name is free (lower-case letters, digits and `-`, not `exception` or `baseline`): it is the name written in findings and in
+  name is free (lower-case letters, digits and `-`, not `exception`, `baseline` or `syntax`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown
   kind, or a missing required option, stops the run with exit code 2.
 - **Levels.** Each rule has a level, which `level` replaces: `critical` (it crashes or does not work when run),
@@ -37,7 +37,7 @@ also = ["menu.plm"]
   Any other value stops the run with exit code 2. The findings are printed under one title per level present, the
   most serious first, then by file and line, and the last line counts them by level
   (`pleamar-lint: 7 findings (2 critical, 1 high, 4 low; 87 rules)`). The findings of the linter itself
-  (`exception`, `baseline`) are `medium`. The level changes neither the exit code (any finding gives 1) nor the
+  (`exception`, `baseline`) are `medium`; what is badly written (`syntax`) is `critical`. The level changes neither the exit code (any finding gives 1) nor the
   baseline. The default of each rule: [rules.md](rules.md#levels). `level` is not the `severity` option of
   `shell-check`, which chooses what ShellCheck reports.
 - **Doubts.** A rule that cannot tell whether something is wrong does not stay silent: it gives what it knows and

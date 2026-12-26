@@ -1448,6 +1448,14 @@ fn undeclared_write_hints_are_a_model() {
 }
 
 #[test]
+fn undeclared_write_answers_on_a_file_being_written() {
+    for start in ["local t = { f = function()", "run({ on = function(x, y)", "return { g(function() local t = {"] {
+        let logic = format!("fact.b = 1\n{start}\nfact.x = 1\n");
+        assert_eq!(scene_lines("undeclared-write", "", "fact b = 1\n", &logic), [3], "{start}");
+    }
+}
+
+#[test]
 fn undeclared_write_block_on_the_next_line_gives_the_engine_no_name() {
     let logic = "fact[\"w.count\"] = 1\nfact[\"skip.a\"] = 1\n";
     assert_eq!(scene_lines("undeclared-write", "", "fact b = 1\nwindows as w\n{ skip: x }\n", logic), [2]);

@@ -453,9 +453,10 @@ impl OutlineReader<'_> {
     }
 
     /// Where the first and the last word of `node` start. The library does not give the two brackets
-    /// of a pair at their places, hence the search.
+    /// of a pair at their places, hence the search. From the end: the library moves all the words that
+    /// are left each time it takes the first one.
     fn span(&self, node: &impl Node) -> Option<Span> {
-        let places = node.tokens().map(|token| self.at(token)).filter(|&at| at != NOWHERE);
+        let places = node.tokens().rev().map(|token| self.at(token)).filter(|&at| at != NOWHERE);
         places.fold(None, |found, at| match found {
             Some((first, last)) if at < first => Some((at, last)),
             Some((first, last)) if at > last => Some((first, at)),

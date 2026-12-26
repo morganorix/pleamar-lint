@@ -153,8 +153,13 @@ fn lex(text: &str, cut: Cut) -> Lexed {
     let mut found = Lexed::default();
     let mut rest = text;
     let mut line = 1;
+    // Where the line ends, kept: looking for it at each text would read a long line again and again.
+    let mut line_end = 0;
     while let Some(first) = rest.chars().next() {
         let start = text.len() - rest.len();
+        if line_end <= start {
+            line_end = rest.find('\n').map_or(text.len(), |length| start + length);
+        }
         let written_to = |length: usize| rest.get(..length).unwrap_or_default().to_owned();
         let starts_part =
             |part: Option<&str>| part.and_then(|part| part.chars().next()).is_some_and(|letter| cut.is_letter(letter));
@@ -169,12 +174,12 @@ fn lex(text: &str, cut: Cut) -> Lexed {
         let (length, kind) = if first == '\n' {
             (1, Some(Kind::Line))
         } else if rest.starts_with("//") {
-            let length = rest.find('\n').unwrap_or(rest.len());
+            let length = line_end - start;
             found.comments.push(start..start + length);
             (length, None)
         } else if first == '"' {
             let reach = match cut {
-                Cut::Engine => rest.find('\n').unwrap_or(rest.len()),
+                Cut::Engine => line_end - start,
                 Cut::Split => rest.len(),
             };
             let within = rest.get(..reach).unwrap_or_default();

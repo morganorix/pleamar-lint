@@ -13,12 +13,10 @@ use crate::service::files::folder_to;
 use crate::service::project_rules::{self, Built};
 use crate::view::choice::check_output;
 use crate::view::help::{help_lines, version_line};
-use crate::view::output::Check;
+use crate::view::output::{Check, Printed};
 use crate::view::report::{
     diff_lines, error_line, fixed_line, left_lines, plan_lines, proof_lines, rename_lines, started_line, written_line,
 };
-use crate::view::structure::structure_lines;
-use crate::view::structure_json::structure_json;
 use std::io::{ErrorKind, Write};
 use std::process::ExitCode;
 
@@ -113,29 +111,25 @@ fn informed() -> Option<ExitCode> {
 /// Starts a configuration, shows the structure, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
 fn perform(Request { root, configuration, format, cache, .. }: &Request, action: &Action) -> ExitCode {
     let done = match action {
-        Action::Start => starter::run(configuration).map(|()| (vec![started_line(configuration)], true)),
+        Action::Start => {
+            starter::run(configuration).map(|()| (Printed::lines(vec![started_line(configuration)]), true))
+        }
         Action::Structure => {
-            let render = |report: &structure::Report| structure_output(report, *format);
-            structure::run(root, configuration, *format, *cache, render).map(|lines| (lines, true))
+            // Only the standard output is kept: `--structure` writes nothing on the error output.
+            let render = |structure::Report { map, advice, review }: &structure::Report| {
+                check_output(*format, String::new()).structure(map, advice, review).output
+            };
+            structure::run(root, configuration, *format, *cache, render).map(|lines| (Printed::lines(lines), true))
         }
         Action::Rename { map, dry_run } => rename::run(root, configuration, map, *dry_run)
-            .map(|renaming| (rename_lines(&renaming, *dry_run), renaming.refusals.is_empty())),
+            .map(|renaming| (Printed::lines(rename_lines(&renaming, *dry_run)), renaming.refusals.is_empty())),
         Action::Prove { proof, base, after } => proofs::run(root, configuration, *proof, base, after.as_deref())
-            .map(|proven| (proof_lines(*proof, &proven.deviations, proven.files), proven.holds())),
+            .map(|proven| (Printed::lines(proof_lines(*proof, &proven.deviations, proven.files)), proven.holds())),
     };
     match done {
-        Ok((lines, true)) => print(&lines, ExitCode::SUCCESS),
-        Ok((lines, false)) => print(&lines, ExitCode::from(1)),
+        Ok((printed, true)) => emit(&printed, ExitCode::SUCCESS),
+        Ok((printed, false)) => emit(&printed, ExitCode::from(1)),
         Err(error) => fail(&error_line(&error)),
-    }
-}
-
-/// `--structure` as text, or as one JSON object.
-fn structure_output(structure::Report { map, advice, review }: &structure::Report, format: Format) -> Vec<String> {
-    if format == Format::Json {
-        vec![structure_json(map, advice, review)]
-    } else {
-        structure_lines(map, advice, review)
     }
 }
 
@@ -186,7 +180,12 @@ fn show(request: &Request, check: &Check<'_>, code: ExitCode) -> ExitCode {
         Format::Github => folder_to(&request.root),
         Format::Text | Format::Json => String::new(),
     };
-    let printed = check_output(request.format, folder).printed(check);
+    emit(&check_output(request.format, folder).printed(check), code)
+}
+
+/// Writes `printed` on both outputs and returns `code`, unless the standard output could not be
+/// written.
+fn emit(printed: &Printed, code: ExitCode) -> ExitCode {
     let shown = print(&printed.output, code);
     tell(&printed.errors);
     shown

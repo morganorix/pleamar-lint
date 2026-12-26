@@ -318,6 +318,21 @@ fn facts_never_use_rules() {
     assert!(faults.is_empty(), "facts use rules:\n{}", faults.join("\n"));
 }
 
+/// The output writes what it is given: it never asks the controller for anything.
+#[test]
+fn view_never_uses_controller() {
+    let uses = source_uses();
+    let view: Vec<(&String, &BTreeSet<String>)> = uses.iter().filter(|(name, _)| name.starts_with("view/")).collect();
+    assert!(!view.is_empty(), "no file in src/view");
+    let faults: Vec<String> = view
+        .iter()
+        .flat_map(|(name, used)| {
+            used.iter().filter(|used| used.starts_with("controller/")).map(move |used| format!("{name} uses {used}"))
+        })
+        .collect();
+    assert!(faults.is_empty(), "view uses controller:\n{}", faults.join("\n"));
+}
+
 #[test]
 fn detector_sees_loops_through_every_form_of_path() {
     let sources = |pairs: &[(&str, &str)]| pairs.iter().map(|&(name, text)| (name.into(), text.into())).collect();

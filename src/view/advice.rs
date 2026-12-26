@@ -3,6 +3,7 @@
 
 use crate::core::list::first_of;
 use crate::model::answer::Answer;
+use crate::model::arrangement::by_place;
 use crate::model::instruction::{Advice, Entry, Instruction, Target};
 use crate::model::values::{Judgement, Local, Place, SceneReport, Sort, SortReport};
 use crate::view::common::{
@@ -10,7 +11,6 @@ use crate::view::common::{
 };
 use crate::view::components::component_lines;
 use crate::view::drawings::drawing_lines;
-use std::collections::BTreeMap;
 
 /// What the words of the answers say, told where they are first used.
 pub const ANSWER_WORDS: &str = "  (absent: repeated and nothing names it; bypassed: names exist and code repeats values all the same; present: named, nothing repeated; not needed: nothing repeated or named; to check: a missing or generated file may change it)";
@@ -94,11 +94,7 @@ fn override_line(local: &Local) -> String {
 
 /// The places, one line for each file: `path:line,line×2 (written x)`.
 fn places(entry: &Entry) -> Vec<String> {
-    let mut found: BTreeMap<&str, BTreeMap<usize, Vec<&Place>>> = BTreeMap::new();
-    for place in &entry.value.places {
-        found.entry(&place.path).or_default().entry(place.line).or_default().push(place);
-    }
-    found
+    by_place(entry.value.places.iter().map(|place| (place.path.as_str(), place.line, place)))
         .into_iter()
         .map(|(path, lines)| {
             let each: Vec<String> = lines.into_iter().map(|(line, on_line)| line_of(entry, line, &on_line)).collect();

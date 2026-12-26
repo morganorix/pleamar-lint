@@ -93,6 +93,18 @@ pub struct Place<'report> {
     pub parts: Vec<&'report str>,
 }
 
+/// What stands at each line of each file, as `(path, line, item)`: files and lines in order, the
+/// items of one line in the order they come.
+pub fn by_place<'path, T>(
+    items: impl IntoIterator<Item = (&'path str, usize, T)>,
+) -> BTreeMap<&'path str, BTreeMap<usize, Vec<T>>> {
+    let mut found: BTreeMap<&str, BTreeMap<usize, Vec<T>>> = BTreeMap::new();
+    for (path, line, item) in items {
+        found.entry(path).or_default().entry(line).or_default().push(item);
+    }
+    found
+}
+
 /// Arranges the faults and the doubts of `report`.
 #[must_use]
 pub fn arrange<'report>(report: &'report Report, levels: &Levels, detail: Detail) -> Arrangement<'report> {
@@ -325,20 +337,22 @@ fn group<'report>(members: &[(usize, &'report Finding)]) -> Option<Group<'report
             .enumerate()
             .map(|(at, &token)| if varying.contains(&at) { Piece::Varying } else { Piece::Shared(token) }),
     );
-    let mut placed: Vec<FilePlaces<'report>> = Vec::new();
-    for (&(_, finding), own) in members.iter().zip(&cut) {
+    let found = members.iter().zip(&cut).map(|(&(_, finding), own)| {
         let part = varying.first().and_then(|&at| own.get(at)).copied();
-        if placed.last().is_none_or(|file| file.path != finding.path) {
-            placed.push(FilePlaces { path: &finding.path, places: Vec::new() });
-        }
-        let Some(file) = placed.last_mut() else { continue };
-        if file.places.last().is_none_or(|place| place.line != finding.line) {
-            file.places.push(Place { line: finding.line, findings: Vec::new(), parts: Vec::new() });
-        }
-        let Some(place) = file.places.last_mut() else { continue };
-        place.findings.push(finding);
-        place.parts.extend(part.filter(|part| !part.is_empty() && !place.parts.contains(part)));
-    }
+        (finding.path.as_str(), finding.line, (finding, part))
+    });
+    let placed = by_place(found).into_iter().map(|(path, lines)| {
+        let places = lines.into_iter().map(|(line, on_line)| {
+            let mut place = Place { line, findings: Vec::new(), parts: Vec::new() };
+            for (finding, part) in on_line {
+                place.findings.push(finding);
+                place.parts.extend(part.filter(|part| !part.is_empty() && !place.parts.contains(part)));
+            }
+            place
+        });
+        FilePlaces { path, places: places.collect() }
+    });
+    let placed = placed.collect();
     Some(Group { first, message, count: members.len(), files: placed, hidden: varying.len() > 1 })
 }
 

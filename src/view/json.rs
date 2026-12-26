@@ -3,9 +3,14 @@
 use crate::core::quote::quoted;
 use crate::model::arrangement::group_numbers;
 use crate::model::finding::Finding;
+use crate::model::instruction::Advice;
 use crate::model::level::Levels;
+use crate::model::review::Review;
 use crate::model::scope::Summary;
+use crate::model::structure::Construction;
+use crate::view::common::{json_list, json_place};
 use crate::view::output::{Check, CheckOutput, Printed};
+use crate::view::structure_json::structure_json;
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
 const FORMAT_VERSION: u32 = 1;
@@ -17,7 +22,7 @@ pub struct JsonOutput;
 impl CheckOutput for JsonOutput {
     fn printed(&self, check: &Check<'_>) -> Printed {
         let report = check.report;
-        let errors: Vec<String> = check.errors.iter().map(|error| quoted(&error.to_string())).collect();
+        let errors = json_list(check.errors.iter().map(|error| quoted(&error.to_string())));
         let scope = match check.summary {
             Summary::Targeted { changed, dependents, added } => {
                 format!(",\"scope\":{{\"changed\":{changed},\"dependents\":{dependents},\"added\":{added}}}")
@@ -32,12 +37,12 @@ impl CheckOutput for JsonOutput {
         let [findings, doubts, reported] = [&report.findings, &report.doubts, &report.reported]
             .map(|found| array(found, check.levels, &group_numbers(found, check.levels, &mut last)));
         let object = format!(
-            "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"complete\":{},\"errors\":[{}],\
+            "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"complete\":{},\"errors\":{},\
              \"findings\":{},\"doubts\":{},\"reported\":{},\
              \"summary\":{{\"files\":{},\"rules\":{},\"baselined\":{}{scope}{fixed}}}}}",
             quoted(env!("CARGO_PKG_VERSION")),
             check.errors.is_empty(),
-            errors.join(","),
+            errors,
             findings,
             doubts,
             reported,
@@ -45,26 +50,25 @@ impl CheckOutput for JsonOutput {
             report.rule_count,
             report.baselined,
         );
-        Printed { output: vec![object], errors: Vec::new() }
+        Printed::lines(vec![object])
+    }
+
+    fn structure(&self, map: &Construction, advice: &Advice, review: &Review) -> Printed {
+        Printed::lines(vec![structure_json(map, advice, review)])
     }
 }
 
 /// One object per finding, `group` added to those of a group.
 fn array(findings: &[Finding], levels: &Levels, groups: &[Option<usize>]) -> String {
-    let objects: Vec<String> = findings
-        .iter()
-        .zip(groups)
-        .map(|(finding, group)| {
-            let group = group.map_or_else(String::new, |number| format!(",\"group\":{number}"));
-            format!(
-                "{{\"path\":{},\"line\":{},\"rule\":{},\"level\":{},\"message\":{}{group}}}",
-                quoted(&finding.path),
-                finding.line,
-                quoted(finding.rule),
-                quoted(levels.of(finding.rule).name()),
-                quoted(&finding.message),
-            )
-        })
-        .collect();
-    format!("[{}]", objects.join(","))
+    let objects = findings.iter().zip(groups).map(|(finding, group)| {
+        let group = group.map_or_else(String::new, |number| format!(",\"group\":{number}"));
+        format!(
+            "{{{},\"rule\":{},\"level\":{},\"message\":{}{group}}}",
+            json_place(&finding.path, finding.line),
+            quoted(finding.rule),
+            quoted(levels.of(finding.rule).name()),
+            quoted(&finding.message),
+        )
+    });
+    json_list(objects)
 }

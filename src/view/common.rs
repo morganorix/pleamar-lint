@@ -1,16 +1,15 @@
-//! The sentences and forms that both steps and the drawings share.
+//! The sentences and forms that several outputs share: of the steps, the drawings and JSON.
 
+use crate::core::quote::quoted;
+use crate::model::arrangement::by_place;
 use crate::model::drawings::Spot;
 use std::collections::BTreeMap;
 
 /// The places, one line for each file: `path:line,line`.
 pub(super) fn spot_lines<'spot>(spots: impl Iterator<Item = &'spot Spot>) -> impl Iterator<Item = String> {
-    let mut found: BTreeMap<&str, BTreeMap<usize, usize>> = BTreeMap::new();
-    for spot in spots {
-        *found.entry(&spot.path).or_default().entry(spot.line).or_default() += 1;
-    }
+    let found = by_place(spots.map(|spot| (spot.path.as_str(), spot.line, ())));
     found.into_iter().map(|(path, lines)| {
-        let each: Vec<String> = lines.into_iter().map(|(line, count)| counted_line(line, count)).collect();
+        let each: Vec<String> = lines.into_iter().map(|(line, on_line)| counted_line(line, on_line.len())).collect();
         format!("        {path}:{}", each.join(","))
     })
 }
@@ -63,4 +62,24 @@ pub(super) fn unchecked_files(unchecked: &[(String, Vec<String>)]) -> Vec<String
         )
     });
     lines.collect()
+}
+
+/// A JSON array of values already written.
+pub(super) fn json_list(items: impl IntoIterator<Item = String>) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+}
+
+/// A JSON array of strings.
+pub(super) fn json_strings<'text>(items: impl IntoIterator<Item = &'text String>) -> String {
+    json_list(items.into_iter().map(|item| quoted(item)))
+}
+
+/// A JSON string, or `null`.
+pub(super) fn json_optional(text: Option<&str>) -> String {
+    text.map_or_else(|| "null".to_owned(), quoted)
+}
+
+/// The two members of a JSON object that say a place, without the braces.
+pub(super) fn json_place(path: &str, line: usize) -> String {
+    format!("\"path\":{},\"line\":{line}", quoted(path))
 }

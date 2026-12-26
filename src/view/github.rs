@@ -48,7 +48,7 @@ impl CheckOutput for GithubOutput {
         output.extend(self.annotations("warning", &arranged.doubts));
         output.extend(check.errors.iter().map(|error| format!("::warning::{}", data(&error.to_string()))));
         output.extend(summary_lines(report, check.levels, check.summary, check.errors.is_empty()));
-        Printed { output, errors: Vec::new() }
+        Printed::lines(output)
     }
 }
 

@@ -1,5 +1,6 @@
 //! What one scene is made of: its files, joined by `import` and `include`, and what its calls give.
 
+use crate::core::parallel::map_all;
 use crate::model::facts::links::Links;
 use crate::model::facts::scenes::{
     Binder, Body, Call, Declared, Global, Holds, Kinds, Parameter, Place, Read, Scenes, Target,
@@ -45,8 +46,8 @@ impl Links<'_> {
             .flat_map(|(from, path)| self.found(from, path).into_iter().filter(move |file| *file != from))
             .collect();
         let all = 0..self.files.len();
-        let mut worlds: Vec<World<'scenes>> =
-            all.clone().filter(|file| !used.contains(file)).map(|file| self.world(scenes, file)).collect();
+        let roots: Vec<usize> = all.clone().filter(|file| !used.contains(file)).collect();
+        let mut worlds: Vec<World<'scenes>> = map_all(&roots, |&file| self.world(scenes, file));
         for file in all {
             if !worlds.iter().any(|world| world.files.contains(&file)) {
                 worlds.push(self.world(scenes, file));

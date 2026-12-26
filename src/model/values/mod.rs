@@ -9,6 +9,7 @@ pub use literals::Sort;
 pub(in crate::model) use literals::{Written, thousandths, written_by};
 pub use overrides::{Local, Shadows};
 
+use crate::core::parallel::map_all;
 use crate::model::answer::{Answer, COMMON, Unread, gravest};
 use crate::model::files::Files;
 use crate::model::structure::{Construction, SceneMap};
@@ -310,14 +311,17 @@ impl Files<'_> {
     /// that another adds.
     fn name_merged(&self, sorts: &mut [SortReport], map: &Construction) {
         let scenes: Vec<&SceneMap> = map.scenes.iter().filter(|scene| !scene.aside).collect();
-        let names: Vec<((Sort, Key), Name)> = scenes
-            .iter()
-            .filter_map(|scene| map.units.get(scene.scene).map(|unit| self.every_name(&scene.files, &unit.path)))
-            .flatten()
-            .collect();
-        for value in sorts.iter_mut().flat_map(|report| &mut report.common) {
+        let names = map_all(&scenes, |scene| {
+            map.units.get(scene.scene).map(|unit| self.every_name(&scene.files, &unit.path)).unwrap_or_default()
+        });
+        let names: Vec<((Sort, Key), Name)> = names.into_iter().flatten().collect();
+        let mut values: Vec<&mut Value> = sorts.iter_mut().flat_map(|report| &mut report.common).collect();
+        let attached = map_all(&values, |value| {
             let paths: Vec<&str> = value.places.iter().map(|place| place.path.as_str()).collect();
-            value.named = self.attached(names.iter(), (value.sort, value.key), &paths, &scenes);
+            self.attached(names.iter(), (value.sort, value.key), &paths, &scenes)
+        });
+        for (value, named) in values.iter_mut().zip(attached) {
+            value.named = named;
         }
     }
 
@@ -394,11 +398,9 @@ fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
 
 /// The judgement of the project whose map is `map` and whose files write `files`.
 pub(in crate::model) fn judgement(files: &Files<'_>, map: &Construction) -> Judgement {
-    let scenes: Vec<SceneReport> = map
-        .scenes
-        .iter()
-        .filter_map(|scene| map.units.get(scene.scene).map(|unit| files.scene(scene, &unit.name, &unit.path)))
-        .collect();
+    let scenes =
+        map_all(&map.scenes, |scene| map.units.get(scene.scene).map(|unit| files.scene(scene, &unit.name, &unit.path)));
+    let scenes: Vec<SceneReport> = scenes.into_iter().flatten().collect();
     let main: Vec<&SceneReport> = scenes.iter().filter(|scene| !scene.aside).collect();
     let mut sorts: Vec<SortReport> = Sort::ALL.into_iter().map(|sort| merged(sort, &main)).collect();
     files.name_merged(&mut sorts, map);

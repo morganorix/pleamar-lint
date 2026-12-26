@@ -4,6 +4,7 @@
 //! A call is resolved as the engine would, never guessed: what no file declares, what two files
 //! declare and what a missing file may hold are doubts.
 
+use crate::core::parallel::map_all;
 use crate::model::ReadFile;
 use crate::model::facts::generated::says_generated;
 use crate::model::facts::links::{Links, engine_library};
@@ -307,13 +308,12 @@ fn reach_of_files(links: &Links<'_>, scenes: &Scenes) -> Vec<Reach> {
             paths.filter(move |(_, join)| followed(*join)).map(|(path, _)| *path)
         })
     };
-    (0..links.files.len())
-        .map(|file| Reach {
-            files: follow(file, |_| true),
-            plain: follow(file, |join| matches!(join, Some(Join::Include | Join::Import(None)))),
-            imported: follow(file, |join| matches!(join, Some(Join::Import(_)))),
-        })
-        .collect()
+    let every: Vec<usize> = (0..links.files.len()).collect();
+    map_all(&every, |&file| Reach {
+        files: follow(file, |_| true),
+        plain: follow(file, |join| matches!(join, Some(Join::Include | Join::Import(None)))),
+        imported: follow(file, |join| matches!(join, Some(Join::Import(_)))),
+    })
 }
 
 impl<'files> Project<'files> {
@@ -568,8 +568,8 @@ impl<'files> Project<'files> {
         others.filter_map(|(of, name)| self.scenes.library_names.get(of).map(|library| format!("{library}.{name}")))
     }
 
-    /// The state that the component `name` of `file` uses, among the names it `mentions`.
-    fn uses_of(&self, name: &str, file: usize, mentions: &[&str], state: &BTreeSet<String>) -> Vec<String> {
+    /// The names it `mentions` that the component `name` of `file` takes from the state of a scene (`is_state`).
+    fn uses_of(&self, name: &str, file: usize, mentions: &[&str], is_state: impl Fn(&str) -> bool) -> Vec<String> {
         let Some(declared) = self.scenes.components.get(name).and_then(|files| files.get(&file)) else {
             return Vec::new();
         };
@@ -590,7 +590,7 @@ impl<'files> Project<'files> {
         let uses: BTreeSet<&str> = mentions
             .iter()
             .filter(|used| !prefixes(used).any(is_own))
-            .filter_map(|used| prefixes(used).find(|one| state.contains(*one)))
+            .filter_map(|used| prefixes(used).find(|one| is_state(one)))
             .collect();
         uses.into_iter().map(str::to_owned).collect()
     }
@@ -610,42 +610,42 @@ impl<'files> Project<'files> {
         for (body, name) in &self.scenes.mentions {
             mentions.entry(body).or_default().push(name);
         }
-        let mut kinds = Vec::new();
-        for ((unit, file), callers) in self.units.iter().zip(&self.files).zip(callers) {
-            let callers: Vec<usize> = callers.into_iter().collect();
-            let kind = match &unit.kind {
-                UnitKind::Scene => UnitKind::Scene,
-                UnitKind::Part { .. } => UnitKind::Part { includers: callers },
-                UnitKind::Component(_) => {
-                    let reaching = scenes.iter().zip(&states).filter(|(context, _)| context.files.contains(file));
-                    let state = reaching
-                        .flat_map(|(context, state)| {
-                            let own = state.iter().map(|name| (*name).to_owned());
-                            own.chain(self.library_state(context, *file))
-                        })
-                        .collect();
-                    let body = Body { component: Some(unit.name.clone()), file: *file };
-                    let mentioned = mentions.get(&body).map_or(&[][..], Vec::as_slice);
-                    let uses = self.uses_of(&unit.name, *file, mentioned, &state);
-                    let unused = if Self::is_public(&unit.path, libraries) {
-                        Unused::Public
-                    } else if scenes.iter().any(|context| context.files.contains(file)) {
-                        Unused::Dead
-                    } else if self.scenes.libraries.contains(file) {
-                        Unused::UnreachedLibrary
-                    } else {
-                        Unused::Unreached
-                    };
-                    UnitKind::Component(match callers.as_slice() {
-                        [] => Role::NeverCalled(unused),
-                        [caller] => Role::Own { caller: *caller, uses },
-                        _ if uses.is_empty() => Role::Generic { callers },
-                        _ => Role::Shared { callers, uses },
-                    })
-                }
-            };
-            kinds.push(kind);
-        }
+        let placed: Vec<(&Unit, usize, Vec<usize>)> = self
+            .units
+            .iter()
+            .zip(&self.files)
+            .zip(callers)
+            .map(|((unit, &file), callers)| (unit, file, callers.into_iter().collect()))
+            .collect();
+        let kinds = map_all(&placed, |(unit, file, callers)| match &unit.kind {
+            UnitKind::Scene => UnitKind::Scene,
+            UnitKind::Part { .. } => UnitKind::Part { includers: callers.clone() },
+            UnitKind::Component(_) => {
+                let (reaching, states): (Vec<&Reach>, Vec<&BTreeSet<&str>>) =
+                    scenes.iter().zip(&states).filter(|(context, _)| context.files.contains(file)).unzip();
+                let joined: BTreeSet<String> =
+                    reaching.iter().flat_map(|context| self.library_state(context, *file)).collect();
+                let is_state = |one: &str| joined.contains(one) || states.iter().any(|state| state.contains(one));
+                let body = Body { component: Some(unit.name.clone()), file: *file };
+                let mentioned = mentions.get(&body).map_or(&[][..], Vec::as_slice);
+                let uses = self.uses_of(&unit.name, *file, mentioned, is_state);
+                let unused = if Self::is_public(&unit.path, libraries) {
+                    Unused::Public
+                } else if !reaching.is_empty() {
+                    Unused::Dead
+                } else if self.scenes.libraries.contains(file) {
+                    Unused::UnreachedLibrary
+                } else {
+                    Unused::Unreached
+                };
+                UnitKind::Component(match callers.as_slice() {
+                    [] => Role::NeverCalled(unused),
+                    [caller] => Role::Own { caller: *caller, uses },
+                    _ if uses.is_empty() => Role::Generic { callers: callers.clone() },
+                    _ => Role::Shared { callers: callers.clone(), uses },
+                })
+            }
+        });
         for (unit, kind) in self.units.iter_mut().zip(kinds) {
             unit.kind = kind;
         }
@@ -683,28 +683,25 @@ impl<'files> Project<'files> {
     fn scene_maps(&self, roots: &[usize], contexts: &[&Reach]) -> Vec<SceneMap> {
         let aside = |unit: usize| self.units.get(unit).is_some_and(|unit| is_aside(&unit.path));
         let has_main = roots.iter().any(|&root| !aside(root));
-        let mut scenes: Vec<SceneMap> = roots
-            .iter()
-            .zip(contexts)
-            .map(|(&scene, context)| {
-                let reached = self.files.iter().enumerate();
-                let reached = reached.filter(|(unit, file)| *unit != scene && context.files.contains(file));
-                SceneMap {
-                    scene,
-                    reached: reached.map(|(unit, _)| unit).collect(),
-                    files: context.files.iter().map(|&file| self.path_of(file).to_owned()).collect(),
-                    missing: self.missing_from(context),
-                    ignored: Vec::new(),
-                    aside: has_main && aside(scene),
-                    state: self
-                        .state_of(context)
-                        .into_iter()
-                        .map(str::to_owned)
-                        .chain(self.library_state(context, self.sources.len()))
-                        .collect(),
-                }
-            })
-            .collect();
+        let numbered: Vec<(usize, &Reach)> = roots.iter().copied().zip(contexts.iter().copied()).collect();
+        let mut scenes = map_all(&numbered, |&(scene, context)| {
+            let reached = self.files.iter().enumerate();
+            let reached = reached.filter(|(unit, file)| *unit != scene && context.files.contains(file));
+            SceneMap {
+                scene,
+                reached: reached.map(|(unit, _)| unit).collect(),
+                files: context.files.iter().map(|&file| self.path_of(file).to_owned()).collect(),
+                missing: self.missing_from(context),
+                ignored: Vec::new(),
+                aside: has_main && aside(scene),
+                state: self
+                    .state_of(context)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .chain(self.library_state(context, self.sources.len()))
+                    .collect(),
+            }
+        });
         // Units are sorted by file: a stable sort keeps that order between scenes of one size.
         scenes.sort_by_key(|scene| (scene.aside, std::cmp::Reverse(scene.reached.len())));
         scenes

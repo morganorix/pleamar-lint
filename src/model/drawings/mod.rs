@@ -11,6 +11,7 @@ pub(in crate::model) use faces::Face;
 pub(in crate::model) use reading::{Drawn, drawn_by, push_new, written_of};
 pub(in crate::model) use redrawn::{Seen, Shape, ShapeScene, motions_by_scene, shapes_by_scene};
 
+use crate::core::parallel::map_all;
 use crate::model::answer::{Answer, COMMON, Unread};
 use crate::model::files::Files;
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
@@ -576,8 +577,8 @@ fn scene_drawings<'scene>(
 /// The judgement of the drawings of the project whose map is `map` and whose files are `files`.
 pub(in crate::model) fn drawings(files: &Files<'_>, map: &Construction) -> Drawings {
     let carriers = carriers(map);
-    let scenes: Vec<SceneDrawings> =
-        map.scenes.iter().filter_map(|scene| scene_drawings(files, map, scene, &carriers)).collect();
+    let scenes = map_all(&map.scenes, |scene| scene_drawings(files, map, scene, &carriers));
+    let scenes: Vec<SceneDrawings> = scenes.into_iter().flatten().collect();
     let main: Vec<&SceneMap> = map.scenes.iter().filter(|scene| !scene.aside).collect();
     let judged: Vec<&SceneDrawings> = scenes.iter().filter(|scene| !scene.aside).collect();
     let joined = map.groups();

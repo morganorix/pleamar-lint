@@ -2,6 +2,7 @@
 //! threads of one core to the rest of the machine, even when a work done in parallel does another one in parallel.
 //! A thread that waits for the end of such an inner work keeps its place: at worst, fewer run at once.
 
+use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Scope;
@@ -155,9 +156,35 @@ pub fn map_all<Item: Sync, Output: Send>(items: &[Item], run: impl Fn(&Item) -> 
     done.into_iter().map(|(_, output)| output).collect()
 }
 
+/// `items` with their places, that of the greatest `weight` first.
+fn longest_first<Item, Weight: Ord>(items: &[Item], weight: impl Fn(&Item) -> Weight) -> Vec<(usize, &Item)> {
+    let mut placed: Vec<(usize, &Item)> = items.iter().enumerate().collect();
+    placed.sort_by_key(|(_, item)| Reverse(weight(item)));
+    placed
+}
+
+/// What [`map_all`] gives, begun with the item of the greatest `weight`: begun last, a long one would run alone while the other
+/// cores wait.
+pub fn map_longest_first<Item: Sync, Output: Send, Weight: Ord>(
+    items: &[Item],
+    weight: impl Fn(&Item) -> Weight,
+    run: impl Fn(&Item) -> Output + Sync,
+) -> Vec<Output> {
+    let mut done = map_all(&longest_first(items, weight), |&(place, item)| (place, run(item)));
+    done.sort_unstable_by_key(|&(place, _)| place);
+    done.into_iter().map(|(_, output)| output).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_longest_begins_and_the_outputs_keep_the_order_of_the_items() {
+        let items = [1, 3, 2, 3];
+        assert_eq!(longest_first(&items, |&item| item), [(1, &3), (3, &3), (2, &2), (0, &1)]);
+        assert_eq!(map_longest_first(&items, |&item| item, |item| item * 10), [10, 30, 20, 30]);
+    }
 
     #[test]
     fn outputs_come_in_the_order_of_the_items() {

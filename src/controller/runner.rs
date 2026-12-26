@@ -5,7 +5,7 @@ use crate::controller::reading::read_into;
 use crate::controller::scope::decide;
 use crate::controller::structure::shown;
 use crate::core::fingerprint::fingerprint;
-use crate::core::parallel::map_all;
+use crate::core::parallel::{map_all, map_longest_first};
 use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Configuration;
@@ -426,7 +426,8 @@ fn check(
         .flat_map(|(path, file_rules)| file_rules.iter().map(|rule| (rule.name().to_owned(), (*path).to_owned())))
         .collect();
     let files: Vec<(&str, Vec<ActiveRule>)> = files.into_iter().collect();
-    let checked = map_all(&files, |(relative_path, file_rules)| {
+    let length = |(path, _): &(&str, Vec<ActiveRule>)| text_of(path).len();
+    let checked = map_longest_first(&files, length, |(relative_path, file_rules)| {
         let relative_path = *relative_path;
         let text = text_of(relative_path);
         let key = cache.map(|(cache, current)| {
@@ -526,60 +527,48 @@ struct Comparison<'run> {
     every_rule: bool,
 }
 
-/// What is done before the rules that need the definitions of a scene.
-enum First<'run> {
-    /// Making the definitions of this scene.
-    Scene(&'run str),
-    Rule(&'run ActiveRule),
-}
-
-/// What a [`First`] gave.
-enum FirstDone<'run> {
-    Scene(&'run str, Definitions),
-    Rule(Result<Vec<Finding>, Error>),
+/// What a run of the rules comparing several files does side by side, each rule with its place in the answer.
+enum Task<'run> {
+    /// Making the definitions of this scene, then the rules that need them.
+    Scene(&'run str, Vec<(usize, &'run ActiveRule)>),
+    Rule(usize, &'run ActiveRule),
 }
 
 impl<'run> Comparison<'run> {
-    /// The findings of those of `rules` that compare several files. The definitions of a scene take
-    /// seconds, as may a rule of the project that runs a program: both at once, then the rules that
-    /// need the definitions. A rule whose program fails gives an error, and the others go on.
+    /// The findings of those of `rules` that compare several files. A rule that needs the definitions of a scene
+    /// starts as soon as they are made: another one may run a program for seconds. A rule whose program fails gives
+    /// an error, and the others go on.
     fn findings(&self, rules: &[ActiveRule]) -> (Vec<Finding>, Vec<Error>) {
-        let (with_scene, others): (Vec<_>, Vec<_>) = rules
-            .iter()
-            .filter(|rule| rule.rule().several_files())
-            .map(|rule| (rule, rule.rule().tool().and_then(ToolRule::scene)))
-            .partition(|(_, scene)| scene.is_some());
-        let scenes: BTreeSet<String> = with_scene
-            .iter()
-            .filter(|(rule, _)| !self.files_of(rule).is_empty())
-            .filter_map(|(_, scene)| scene.map(str::to_owned))
-            .collect();
-        let environment = &self.environment;
-        let mut findings = Vec::new();
-        let mut errors = Vec::new();
-        let mut collect = |found: Result<Vec<Finding>, Error>| match found {
-            Ok(more) => findings.extend(more),
-            Err(error) => errors.push(error),
-        };
-        // The definitions first, being the longest.
-        let first: Vec<First<'_>> = scenes
-            .iter()
-            .map(|scene| First::Scene(scene))
-            .chain(others.iter().map(|(rule, _)| First::Rule(rule)))
-            .collect();
-        let mut definitions: BTreeMap<&str, Definitions> = BTreeMap::new();
-        for done in map_all(&first, |one| match one {
-            First::Scene(scene) => FirstDone::Scene(scene, tools::prepare(scene, environment)),
-            First::Rule(rule) => FirstDone::Rule(self.findings_of(rule, None)),
-        }) {
-            match done {
-                FirstDone::Scene(scene, made) => _ = definitions.insert(scene, made),
-                FirstDone::Rule(found) => collect(found),
+        let mut by_scene: BTreeMap<&str, Vec<(usize, &ActiveRule)>> = BTreeMap::new();
+        let mut alone = Vec::new();
+        for (place, rule) in rules.iter().enumerate().filter(|(_, rule)| rule.rule().several_files()) {
+            match rule.rule().tool().and_then(ToolRule::scene) {
+                // Told after the rules that need no scene.
+                Some(scene) => by_scene.entry(scene).or_default().push((rules.len() + place, rule)),
+                None => alone.push(Task::Rule(place, rule)),
             }
         }
-        map_all(&with_scene, |(rule, scene)| self.findings_of(rule, scene.and_then(|scene| definitions.get(scene))))
-            .into_iter()
-            .for_each(&mut collect);
+        // The definitions first, being the longest.
+        let scenes = by_scene.into_iter().map(|(scene, rules)| Task::Scene(scene, rules));
+        let tasks: Vec<Task<'_>> = scenes.chain(alone).collect();
+        let done = map_all(&tasks, |task| match task {
+            Task::Rule(place, rule) => vec![(*place, self.findings_of(rule, None))],
+            Task::Scene(scene, rules) => {
+                let is_needed = rules.iter().any(|(_, rule)| !self.files_of(rule).is_empty());
+                let definitions = is_needed.then(|| tools::prepare(scene, &self.environment));
+                map_all(rules, |(place, rule)| (*place, self.findings_of(rule, definitions.as_ref())))
+            }
+        });
+        let mut done: Vec<_> = done.into_iter().flatten().collect();
+        done.sort_unstable_by_key(|&(place, _)| place);
+        let mut findings = Vec::new();
+        let mut errors = Vec::new();
+        for (_, found) in done {
+            match found {
+                Ok(more) => findings.extend(more),
+                Err(error) => errors.push(error),
+            }
+        }
         (findings, errors)
     }
 

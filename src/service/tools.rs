@@ -3,7 +3,7 @@
 //! said, faults included, so that a file that did not change does not run it again.
 
 use crate::core::fingerprint::{fingerprint, joined};
-use crate::core::parallel::map_all;
+use crate::core::parallel::map_longest_first;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
 use crate::model::source::Source;
@@ -82,9 +82,8 @@ pub fn run(
     let definitions_path = definitions.as_ref().map(|(path, _)| path.display().to_string());
     let definitions_fingerprint = definitions.as_ref().map_or("", |(_, found)| found.as_str());
 
-    // `(file index, key, arguments)` of each file whose output is not already known.
     let mut found: Vec<(usize, LineFinding)> = Vec::new();
-    let mut pending: Vec<(usize, String, Vec<String>)> = Vec::new();
+    let mut pending: Vec<Pending> = Vec::new();
     for (index, source) in files.iter().enumerate() {
         let arguments = tool.arguments(source.path, source.text, definitions_path.as_deref());
         let mut parts = vec![
@@ -109,7 +108,10 @@ pub fn run(
         }
     }
 
-    let outputs = run_all(&program, environment.root, &pending);
+    // The time of a program follows the length of what it reads.
+    let length = |(index, ..): &Pending| files.get(*index).map_or(0, |source| source.text.len());
+    let outputs =
+        map_longest_first(&pending, length, |(_, _, arguments)| run_one(&program, environment.root, arguments));
     for ((index, key, _), output) in pending.iter().zip(outputs) {
         let source = files.get(*index).ok_or_else(|| error("internal: no such file".to_owned()))?;
         let output = output.map_err(|message| broken(format!("`{name}`: {message}")))?;
@@ -229,6 +231,9 @@ impl Reader<'_> {
     }
 }
 
+/// `(file index, key, arguments)` of a file whose output is not already known.
+type Pending = (usize, String, Vec<String>);
+
 /// The definitions of `scene`: the file and the fingerprint of its content. Made again only when a
 /// `.plm` file, the logic next to the scene or the program that writes them changed.
 fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
@@ -266,12 +271,6 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
         .remember_definitions(&key, &String::from_utf8_lossy(&output.stdout))
         .ok_or_else(|| "cannot keep the definitions in the cache folder".to_owned())?;
     Ok((path, fingerprint(&output.stdout)))
-}
-
-/// Runs `program` once for each of `jobs` (their arguments), several at once within the limit
-/// of [`map_all`]. The outputs come in the order of the jobs.
-fn run_all(program: &Path, root: &Path, jobs: &[(usize, String, Vec<String>)]) -> Vec<Result<ToolOutput, String>> {
-    map_all(jobs, |(_, _, arguments)| run_one(program, root, arguments))
 }
 
 /// One run: no shell, the arguments are given one by one.

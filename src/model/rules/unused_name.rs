@@ -9,6 +9,7 @@
 //!
 //! Options: `kinds` (`let`, `fact`, `component` and `event` by default).
 
+use crate::core::parallel::map_all;
 use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::exception::Exceptions;
@@ -143,11 +144,18 @@ impl Declared {
     fn cited(&self, scenes: &[Scene<'_, '_>]) -> BTreeSet<String> {
         let mut cited = BTreeSet::new();
         // A project writes the same words over and over: each is searched for only once.
-        let mut searched: BTreeMap<&str, BTreeSet<&String>> = BTreeMap::new();
+        let written: BTreeSet<&str> = scenes
+            .iter()
+            .flat_map(|scene| scene.file.said().cited.iter().map(|(written, _)| written.as_str()))
+            .collect();
+        let written: Vec<&str> = written.into_iter().collect();
+        let matching = map_all(&written, |written| self.matching(written));
+        let searched: BTreeMap<&str, BTreeSet<&String>> = written.into_iter().zip(matching).collect();
         for scene in scenes {
             for (written, position) in &scene.file.said().cited {
-                let matching = searched.entry(written).or_insert_with(|| self.matching(written));
-                self.cite(matching, scene.number, *position, &mut cited);
+                if let Some(matching) = searched.get(written.as_str()) {
+                    self.cite(matching, scene.number, *position, &mut cited);
+                }
             }
         }
         cited

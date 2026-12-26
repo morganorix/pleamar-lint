@@ -1,6 +1,7 @@
 //! Stage 3: the same sequence of calls to two different components or more, next to each other in
 //! one block, written three times or more (`docs/structure.md`). Data only.
 
+use crate::core::parallel::map_all;
 use crate::core::plm::tree::Tree;
 use crate::core::plm::{Kind, Token, name_of};
 use crate::model::ReadFile;
@@ -550,16 +551,13 @@ pub(in crate::model) fn assemblies(reads: &[Arc<ReadFile<'_>>], files: &Files<'_
         runs.extend(runs_of(read, map, &sites, is_generated, &mut bodies));
         in_file.insert(source.path, start..runs.len());
     }
-    let scenes: Vec<(&SceneMap, Vec<Candidate>, bool)> = map
-        .scenes
-        .iter()
-        .map(|scene| {
-            let here: Vec<usize> =
-                scene.files.iter().filter_map(|path| in_file.get(path.as_str())).cloned().flatten().collect();
-            let (found, is_hidden) = candidates(&runs, &here, &bodies);
-            (scene, found, is_hidden)
-        })
-        .collect();
+    let each = map_all(&map.scenes, |scene| {
+        let here: Vec<usize> =
+            scene.files.iter().filter_map(|path| in_file.get(path.as_str())).cloned().flatten().collect();
+        candidates(&runs, &here, &bodies)
+    });
+    let scenes: Vec<(&SceneMap, Vec<Candidate>, bool)> =
+        map.scenes.iter().zip(each).map(|(scene, (found, is_hidden))| (scene, found, is_hidden)).collect();
 
     let strokes = stroke_units(reads, map, &sites);
     let markers = markers_of(reads);

@@ -20,6 +20,7 @@
 
 mod world;
 
+use crate::core::parallel::map_all;
 use crate::model::facts::links::Links;
 use crate::model::facts::scenes::read_scenes;
 use crate::model::finding::LineFinding;
@@ -84,8 +85,9 @@ impl ReadingRule for CapturedName {
         let scenes = read_scenes(&maps.read(files));
         let mut seen = BTreeSet::new();
         let mut findings = Vec::new();
-        for world in Links::new(files).worlds(&scenes) {
-            for (read, binder) in world.captures(self.caller_first) {
+        let worlds = Links::new(files).worlds(&scenes);
+        for captures in map_all(&worlds, |world| world.captures(self.caller_first)) {
+            for (read, binder) in captures {
                 if !seen.insert((read.body.file, read.line, &read.name)) {
                     continue;
                 }

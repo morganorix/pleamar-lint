@@ -5,6 +5,7 @@ use super::faces::{Declared, Face, Fill, Places, covered, face_of, is_round, is_
 use super::measure::Env;
 use super::reading::Drawn;
 use super::{Candidate, Carriers, Lets, Outline, Spot, carrier_of, carriers, fixed_in, moves, outline_of, stacks_of};
+use crate::core::parallel::map_all;
 use crate::model::files::Files;
 use crate::model::maps::Maps;
 use crate::model::source::Source;
@@ -70,33 +71,33 @@ fn shapes_of<'files>(lets: &mut Lets<'files, 'files>, path: &'files str, drawn: 
 }
 
 /// What `seen` finds in each scene of the project whose scene files are `sources`.
-fn by_scene<'sources, Found>(
+fn by_scene<'sources, Found: Send>(
     maps: &Maps<'sources>,
     sources: &[Source<'sources>],
-    mut seen: impl for<'files> FnMut(
+    seen: impl for<'files> Fn(
         &mut Lets<'files, 'files>,
         &'files Construction,
         &Carriers<'_>,
         &'files Files<'files>,
         &'files SceneMap,
-    ) -> Found,
+    ) -> Found
+    + Sync,
 ) -> Vec<Found> {
     // The libraries only tell why a component is never called: it is no carrier either way.
     let mapped = maps.of(sources, &BTreeSet::new());
     let (map, files) = (mapped.map(), mapped.files());
     let carriers = carriers(map);
-    let each = map.scenes.iter().map(|scene| {
+    map_all(&map.scenes, |scene| {
         let mut lets = Lets { files, scene, seen: BTreeMap::new(), values: BTreeMap::new() };
         seen(&mut lets, map, &carriers, files, scene)
-    });
-    each.collect()
+    })
 }
 
 /// What `judged` tells of the shapes and faces of each scene, those of generated files left out.
-pub(in crate::model) fn shapes_by_scene<'sources, Found>(
+pub(in crate::model) fn shapes_by_scene<'sources, Found: Send>(
     maps: &Maps<'sources>,
     sources: &[Source<'sources>],
-    mut judged: impl FnMut(&ShapeScene<'_>) -> Found,
+    judged: impl Fn(&ShapeScene<'_>) -> Found + Sync,
 ) -> Vec<Found> {
     by_scene(maps, sources, |lets, map, _, files, scene| {
         let mut found = ShapeScene::default();

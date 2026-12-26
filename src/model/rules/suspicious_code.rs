@@ -62,21 +62,21 @@ impl Rule for SuspiciousCode {
 impl ReadingRule for SuspiciousCode {
     fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
         let outline = file.script().outline();
-        let code = LuauCode::new(file.source().text, file.script());
-        let blocks = Blocks::read(&code, file.script());
+        let code = file.code();
+        let blocks = Blocks::read(code, file.script());
         let mut found = Vec::new();
         for assignment in outline.assignments.iter().filter(|one| !one.is_compound) {
-            self_assignments(&code, assignment, &mut found);
+            self_assignments(code, assignment, &mut found);
         }
         for comparison in &outline.comparisons {
-            self_comparison(&code, comparison, &mut found);
+            self_comparison(code, comparison, &mut found);
         }
         for index in 0..code.count() {
             match code.text(index) {
-                "/" | "//" | "%" | "/=" | "//=" | "%=" => division_by_zero(&code, index, &mut found),
-                "then" | "else" | "do" | "repeat" => empty_block(&code, &blocks, index, &mut found),
+                "/" | "//" | "%" | "/=" | "//=" | "%=" => division_by_zero(code, index, &mut found),
+                "then" | "else" | "do" | "repeat" => empty_block(code, &blocks, index, &mut found),
                 "function" if self.unused_parameters && blocks.is_whole => {
-                    unused_parameters(&code, &blocks, index, &mut found);
+                    unused_parameters(code, &blocks, index, &mut found);
                 }
                 _ => {}
             }

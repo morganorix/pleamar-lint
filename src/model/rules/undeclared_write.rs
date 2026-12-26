@@ -10,7 +10,7 @@
 //! Options: `setters` (functions or methods of the project whose first argument is the name
 //! written; none by default).
 
-use crate::model::facts::luau_code::{Written, luau_codes};
+use crate::model::facts::luau_code::Written;
 use crate::model::facts::luau_project::{Place, Project};
 use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
@@ -114,13 +114,12 @@ impl ReadingRule for UndeclaredWrite {
         let scene = SceneNames::read(&maps.read(files));
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        let (indexes, codes): (Vec<usize>, Vec<_>) = luau_codes(files, maps).unzip();
-        let read = maps.read(files);
-        let logic = indexes.iter().zip(&codes).filter_map(|(&index, code)| Some((code, read.get(index)?.script())));
-        let project = Project::new(logic.collect());
+        let logic = maps.logic(files);
+        let project = Project::new(logic.iter().map(|(_, file)| (file.code(), file.script())).collect());
         // What is said of a followed name, once for the place where the logic holds it.
         let mut followed = BTreeSet::new();
-        for (file, (&index, code)) in indexes.iter().zip(&codes).enumerate() {
+        for (file, (index, read)) in logic.iter().enumerate() {
+            let (index, code) = (*index, read.code());
             let mut writes = code.writes(TABLES);
             writes.extend(code.setter_calls(&self.setters));
             writes.sort_by_key(|&(line, ..)| line);
@@ -157,7 +156,7 @@ impl ReadingRule for UndeclaredWrite {
                                 let by = files.get(index).map_or("", |source| source.path);
                                 let by = format!("`{write}` ({by}:{line})");
                                 for (held, line, name) in origins.names {
-                                    let Some(&held) = indexes.get(held) else { continue };
+                                    let Some(&(held, _)) = logic.get(held) else { continue };
                                     match scene.find(&name) {
                                         Declaration::Known => {}
                                         Declaration::MayBeIn(numbers) => unread.insert(numbers, &name),

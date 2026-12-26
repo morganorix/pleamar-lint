@@ -2,6 +2,7 @@
 //! and kept, so that the rules that judge the same file share them.
 
 use crate::core::{luau, plm};
+use crate::model::facts::luau_code::LuauCode;
 use crate::model::facts::outline::{Step, outline};
 use crate::model::facts::said::Said;
 use crate::model::source::Source;
@@ -13,6 +14,7 @@ pub struct ReadFile<'text> {
     source: Source<'text>,
     scene: OnceLock<plm::tree::Tree<'text>>,
     script: OnceLock<luau::tree::Tree>,
+    code: OnceLock<LuauCode<'text>>,
     outline: OnceLock<Vec<Step>>,
     said: OnceLock<Said>,
 }
@@ -25,6 +27,7 @@ impl<'text> ReadFile<'text> {
             source: Source { path, text },
             scene: OnceLock::new(),
             script: OnceLock::new(),
+            code: OnceLock::new(),
             outline: OnceLock::new(),
             said: OnceLock::new(),
         }
@@ -59,6 +62,11 @@ impl<'text> ReadFile<'text> {
     /// The text read as Luau.
     pub fn script(&self) -> &luau::tree::Tree {
         self.script.get_or_init(|| luau::tree::Tree::read(self.source.text))
+    }
+
+    /// The words of the Luau, and what binds them.
+    pub(in crate::model) fn code(&self) -> &LuauCode<'text> {
+        self.code.get_or_init(|| LuauCode::new(self.source.text, self.script()))
     }
 
     /// Whether some rule asked for the scene tree.

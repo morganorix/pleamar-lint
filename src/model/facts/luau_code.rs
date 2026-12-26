@@ -3,10 +3,6 @@
 
 use crate::core::luau::tree::{Outline, Span, Tree};
 use crate::core::luau::{Piece, constant_declarations, runs};
-use crate::core::parallel::map_all;
-use crate::core::path::extension;
-use crate::model::maps::Maps;
-use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The marks of several characters, the longest first.
@@ -171,17 +167,6 @@ pub(in crate::model) struct LuauCode<'text> {
     constants: BTreeMap<&'text str, &'text str>,
     /// The fields `Class.NAME` of a `local` of the file that are a text, never written again.
     fields: BTreeMap<(&'text str, &'text str), &'text str>,
-}
-
-/// The code of each Luau file of `files`, with its index, from the trees of the run.
-pub(in crate::model) fn luau_codes<'text>(
-    files: &[Source<'text>],
-    maps: &Maps<'text>,
-) -> impl Iterator<Item = (usize, LuauCode<'text>)> {
-    let reads = maps.read(files);
-    let logic = reads.iter().enumerate().filter(|(_, file)| extension(file.source().path) == Some("luau"));
-    let logic: Vec<_> = logic.collect();
-    map_all(&logic, |&(index, file)| (index, LuauCode::new(file.source().text, file.script()))).into_iter()
 }
 
 impl<'text> LuauCode<'text> {

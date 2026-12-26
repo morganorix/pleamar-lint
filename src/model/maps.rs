@@ -1,6 +1,8 @@
 //! The maps built during one run: the rules that judge exactly the same files share one map, and
 //! what is read on it. Above `structure`, which builds them.
 
+use crate::core::parallel::map_all;
+use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::files::Files;
 use crate::model::source::Source;
@@ -40,6 +42,16 @@ impl<'files> Maps<'files> {
             Arc::clone(file.or_insert_with(|| Arc::new(ReadFile::new(source.path, source.text))))
         };
         sources.iter().map(of).collect()
+    }
+
+    /// The Luau files of `sources` with their index, their words cut side by side.
+    pub(in crate::model) fn logic(&self, sources: &[Source<'files>]) -> Vec<(usize, Arc<ReadFile<'files>>)> {
+        let mut logic: Vec<_> = self.read(sources).into_iter().enumerate().collect();
+        logic.retain(|(_, file)| extension(file.source().path) == Some("luau"));
+        map_all(&logic, |(_, file)| {
+            file.code();
+        });
+        logic
     }
 
     /// What is built from `sources`, paths and contents, and `libraries`.

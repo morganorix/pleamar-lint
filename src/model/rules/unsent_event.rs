@@ -6,7 +6,6 @@
 //!
 //! Options: `listeners` (the names of the functions or methods that listen, `["on"]` by default).
 
-use crate::model::facts::luau_code::luau_codes;
 use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
@@ -107,8 +106,8 @@ impl ReadingRule for UnsentEvent {
         let scene = SceneNames::read(&maps.read(files));
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
-        for (index, code) in luau_codes(files, maps) {
-            for (line, name) in code.named_calls(&self.listeners) {
+        for (index, file) in maps.logic(files) {
+            for (line, name) in file.code().named_calls(&self.listeners) {
                 if scene.is_unsent(name) {
                     let message = format!(
                         "event `{name}` is listened to, but the scene declares `event {name}` without `->`: it is never sent to the logic"

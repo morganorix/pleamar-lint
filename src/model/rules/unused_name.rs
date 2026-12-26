@@ -13,7 +13,7 @@ use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::exception::Exceptions;
 use crate::model::facts::engine::{is_engine_event, is_engine_fact};
-use crate::model::facts::luau_code::luau_codes;
+use crate::model::facts::luau_code::LuauCode;
 use crate::model::facts::names::{SceneNames, can_make};
 use crate::model::facts::said::{HOLE, KINDS};
 use crate::model::finding::LineFinding;
@@ -250,10 +250,10 @@ impl ReadingRule for UnusedName {
         let declared = Declared::read(&scenes);
         let cited = declared.cited(&scenes);
         let names = SceneNames::read(&reads);
-        let logic: Vec<_> = luau_codes(files, maps).map(|(_, code)| code).collect();
-        let words: String = logic.iter().map(crate::model::facts::luau_code::LuauCode::cited_text).collect();
-        let built: Vec<(&str, &str)> =
-            logic.iter().flat_map(crate::model::facts::luau_code::LuauCode::built_parts).collect();
+        let logic = maps.logic(files);
+        let codes = || logic.iter().map(|(_, file)| file.code());
+        let words: String = codes().map(LuauCode::cited_text).collect();
+        let built: Vec<(&str, &str)> = codes().flat_map(LuauCode::built_parts).collect();
         let users = names.unread_users();
         // A declaration that an exception allows keeps a finding of its own, so that the exception
         // silences it rather than being told useless, and the doubts do not count it.

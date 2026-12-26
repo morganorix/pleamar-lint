@@ -26,7 +26,7 @@ const STACK: usize = 16 << 20;
 
 /// The place of a word that the library made up to go on after a mistake, such as a missing `end`:
 /// past any text, so that the block it closes goes on to the end of the file.
-const NOWHERE: usize = usize::MAX;
+const NOWHERE: usize = !0;
 
 /// The outermost function around a block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -456,8 +456,8 @@ impl OutlineReader<'_> {
     /// of a pair at their places, hence the search. From the end: the library moves all the words that
     /// are left each time it takes the first one.
     fn span(&self, node: &impl Node) -> Option<Span> {
-        let places = node.tokens().rev().map(|token| self.at(token)).filter(|&at| at != NOWHERE);
-        places.fold(None, |found, at| match found {
+        let places = node.tokens().map(|token| self.at(token)).filter(|&at| at != NOWHERE);
+        places.rfold(None, |found, at| match found {
             Some((first, last)) if at < first => Some((at, last)),
             Some((first, last)) if at > last => Some((first, at)),
             Some(span) => Some(span),

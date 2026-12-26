@@ -37,6 +37,7 @@ const EXTERNAL_MEMBERS: &[&str] = &[
     "is_dir",
     "len",
     "min",
+    "ptr",
     "push_str",
     "read_dir",
     "remove_dir_all",

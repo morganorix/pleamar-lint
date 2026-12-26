@@ -3,7 +3,7 @@
 
 use crate::core::list::first_of;
 use crate::model::instruction::Advice;
-use crate::model::layers::Folder;
+use crate::model::layers::{Breach, Folder};
 use crate::model::practices::UNRESOLVED_ANSWER;
 use crate::model::review::Review;
 use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unused};
@@ -13,6 +13,7 @@ use crate::view::drawings::drawing_summary;
 use crate::view::folders::folder_lines;
 use crate::view::foundation::foundation_lines;
 use crate::view::later::later_lines;
+use crate::view::order::proposed_lines;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many names of a list are shown.
@@ -141,7 +142,8 @@ fn below<'stage>(folder: &str, stage: &'stage str) -> &'stage str {
     stage.strip_prefix(folder).map_or(stage, |rest| rest.trim_start_matches('/'))
 }
 
-/// The order of the folders, the pairs whose direction is shared and the circles.
+/// The order of the folders, then what the calls do against it when it is written; else the pairs
+/// whose direction is shared and the circles.
 fn layer_lines(folders: &[Folder]) -> Vec<String> {
     if folders.is_empty() {
         return vec!["layers: none (no folder calls another)".to_owned()];
@@ -152,7 +154,21 @@ fn layer_lines(folders: &[Folder]) -> Vec<String> {
         let ranks: Vec<String> =
             one.ranks.iter().map(|rank| rank.iter().map(short).collect::<Vec<_>>().join(", ")).collect();
         let folder = if one.folder.is_empty() { "." } else { &one.folder };
-        lines.push(format!("  {folder}/: {}", ranks.join(" < ")));
+        let written = if one.written.is_some() { " (written)" } else { "" };
+        lines.push(format!("  {folder}/: {}{written}", ranks.join(" < ")));
+        if let Some(breaches) = &one.written {
+            lines.extend(breaches.iter().map(|breach| match breach {
+                Breach::Forbidden { caller, called, links, back, .. } => format!(
+                    "    against the written order: `{}` calls `{}` (links: {links}, the other way: {back})",
+                    short(caller),
+                    short(called)
+                ),
+                Breach::Unplaced { stage, .. } => {
+                    format!("    without a place in the written order: `{}`", short(stage))
+                }
+            }));
+            continue;
+        }
         for pair in one.pairs.iter().filter(|pair| !pair.is_clear()) {
             lines.push(format!(
                 "    shared: `{}` and `{}` call each other (links: {} and {})",
@@ -214,6 +230,7 @@ pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> 
     }
     lines.extend(layer_lines(&advice.layers));
     lines.extend(folder_lines(&advice.folders));
+    lines.extend(proposed_lines(&advice.proposed, &review.layering, &review.path));
     lines.push(format!("total: {}", totals(map)));
     let titles = [
         (DoubtKind::Unresolved, UNRESOLVED_ANSWER, unresolved),

@@ -3,6 +3,7 @@
 use crate::controller::arguments::{Request, Selection};
 use crate::controller::reading::read_into;
 use crate::controller::scope::decide;
+use crate::controller::structure::shown;
 use crate::core::fingerprint::fingerprint;
 use crate::core::parallel::map_all;
 use crate::model::ReadFile;
@@ -13,8 +14,11 @@ use crate::model::exception;
 use crate::model::finding::{Finding, Report};
 use crate::model::level::Levels;
 use crate::model::maps::Maps;
+use crate::model::orders::{misplaced, written_orders};
 use crate::model::plan::{Occurrences, PlanEntry, entries_of};
-use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_found, check_read_file, check_read_together};
+use crate::model::rules::{
+    ActiveRule, Context, Kind, active_rules, check_found, check_read_file, check_read_together, layer_call,
+};
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::source::Source;
 use crate::model::tool::ToolRule;
@@ -215,6 +219,12 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         let applied = noted.apply(std::mem::take(&mut report.findings), &judged);
         report.findings = applied.findings;
         report.baselined = applied.muted;
+        // After the baseline, which never takes them: they are told as long as they are true.
+        for (is_reported, finding) in misplaced_stages(request, &text, &rules, &configuration)? {
+            if is_reported { &mut report.reported } else { &mut report.findings }.push(finding);
+        }
+        report.reported.sort();
+        report.findings.sort();
     }
     let levels = configuration.levels().clone();
     if let Some(cache) = cache.as_ref().filter(|_| !request.plan) {
@@ -225,6 +235,34 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         return Ok(Outcome::Incomplete { report, summary: decision.summary, levels, errors });
     }
     Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary, levels }))
+}
+
+/// The folders and stages that a written order of `layer-call` names and that are not as it says,
+/// each a finding at its line of the configuration, with whether its rule is in report mode. Judged
+/// on the list of all the files, whatever the scope; no comment silences them.
+fn misplaced_stages(
+    request: &Request,
+    text: &str,
+    rules: &[ActiveRule],
+    configuration: &Configuration,
+) -> Result<Vec<(bool, Finding)>, Error> {
+    let mut written = written_orders(text, layer_call::NAME);
+    written.retain(|one| !one.orders.is_empty() && rules.iter().any(|rule| rule.name() == one.name));
+    if written.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files = listed_files(&request.root, configuration.ignored())?;
+    let path = shown(&request.root, &request.configuration);
+    let mut found = Vec::new();
+    for one in &written {
+        let Some(rule) = rules.iter().find(|rule| rule.name() == one.name) else { continue };
+        for (line, message) in one.orders.iter().flat_map(|order| misplaced(order, &files)) {
+            let source = text.lines().nth(line.saturating_sub(1)).unwrap_or_default().trim().to_owned();
+            let finding = Finding { path: path.clone(), line, rule: rule.name(), message, source, doubt: false };
+            found.push((rule.in_report(), finding));
+        }
+    }
+    Ok(found)
 }
 
 /// The plan of the findings of the rules in report mode, with the number of files they read that

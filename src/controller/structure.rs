@@ -11,8 +11,10 @@ use crate::model::configuration::{Ignored, Written};
 use crate::model::error::Error;
 use crate::model::folders::folder_review;
 use crate::model::format::Format;
-use crate::model::instruction::{Advice, advice};
+use crate::model::instruction::{Advice, Given, advice};
+use crate::model::orders::{Layering, Order, written_orders};
 use crate::model::review::{Facts, Review, leave_out, review};
+use crate::model::rules::layer_call;
 use crate::model::structure::{Construction, construction};
 use crate::service::cache::Cache;
 use crate::service::configuration::written_in;
@@ -183,11 +185,24 @@ fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
     fingerprint(joined(&parts).as_bytes())
 }
 
+/// The orders of the folders that `configuration` writes. A rule turned off still has a name.
+fn layering_of(configuration: &str) -> Layering {
+    let rules = written_orders(configuration, layer_call::NAME);
+    let rule = rules.iter().find(|rule| rule.is_enabled).or_else(|| rules.first()).map(|rule| rule.name.clone());
+    let mut orders: Vec<Order> = Vec::new();
+    for one in rules.into_iter().filter(|rule| rule.is_enabled).flat_map(|rule| rule.orders) {
+        if orders.iter().all(|order| order.folder != one.order.folder) {
+            orders.push(one.order);
+        }
+    }
+    Layering { orders, rule }
+}
+
 /// The report on what was read.
 fn answer(inputs: Inputs) -> Report {
     let Inputs {
         shown,
-        configuration: _,
+        configuration,
         written,
         files,
         texts,
@@ -201,7 +216,9 @@ fn answer(inputs: Inputs) -> Report {
     let reads = map_all(&texts, read_scene);
 
     let left_out: BTreeSet<&str> = left_out.iter().map(String::as_str).collect();
-    let mut review_start = Review { path: shown, ignored: left_out.len(), ..Review::default() };
+    let layering = configuration.as_deref().map(layering_of).unwrap_or_default();
+    let orders = layering.orders.clone();
+    let mut review_start = Review { path: shown, ignored: left_out.len(), layering, ..Review::default() };
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);
 
@@ -221,7 +238,7 @@ fn answer(inputs: Inputs) -> Report {
         leave_out(&mut review_start, &mut map, &full, &left_out);
     }
 
-    let advice = advice(&reads, &map, folder_review(&files, &map));
+    let advice = advice(&reads, &map, Given { folders: folder_review(&files, &map), orders: &orders, files: &files });
     let mut baseline = Vec::new();
     if let Some(text) = baseline_text {
         if let Ok(found) = Baseline::parse(&text) {
@@ -259,6 +276,6 @@ fn libraries_of(files: &[String]) -> BTreeSet<String> {
 }
 
 /// The configuration file as told: from the root of the project when it is in it.
-fn shown(root: &Path, configuration: &Path) -> String {
+pub(super) fn shown(root: &Path, configuration: &Path) -> String {
     configuration.strip_prefix(root).unwrap_or(configuration).display().to_string()
 }

@@ -57,7 +57,7 @@ The norms and good practices behind it, and what checks each one today: [docs/pr
   parameters ([docs/rules.md](docs/rules.md)).
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
 - Shapes and animations written again beside the component that carries them ([docs/rules.md](docs/rules.md)).
-- Calls that go up the folders, against the order that most calls follow ([docs/rules.md](docs/rules.md#layer-call)).
+- Calls that go up the folders, against the order written in the configuration, else the one that most calls follow ([docs/rules.md](docs/rules.md#layer-call)).
 - A `require` that finds no file, Luau files or folders in a circle, an import that serves no scene
   ([docs/rules.md](docs/rules.md#file-dependency)).
 - Security, for what a text shows: a value from outside in a command, a secret written in the project, a download run as

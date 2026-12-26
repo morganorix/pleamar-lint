@@ -6,6 +6,7 @@ mod destination;
 mod foundation;
 mod later;
 mod measures;
+mod order;
 mod project;
 
 use crate::model::ReadFile;
@@ -14,6 +15,7 @@ use crate::model::drawings::{Drawings, drawings};
 use crate::model::files::Files;
 use crate::model::folders::FolderReview;
 use crate::model::layers::{Folder, layers};
+use crate::model::orders::Order;
 use crate::model::stages::{Stages, stages};
 use crate::model::structure::Construction;
 use crate::model::values::{Judgement, Local, Place, Sort, Value, judgement};
@@ -30,6 +32,7 @@ pub use foundation::{
 };
 pub use later::{LaterStep, Task, TaskKind};
 pub use measures::{Taken, Unseen};
+pub use order::{Proposal, Question};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many values an instruction cites.
@@ -225,8 +228,10 @@ pub struct Advice {
     pub to_check_first: Option<&'static str>,
     /// What the folders and their names tell.
     pub folders: FolderReview,
-    /// The order of the folders, deduced from the calls.
+    /// The order of the folders, written or deduced from the calls.
     pub layers: Vec<Folder>,
+    /// The orders to write in the configuration.
+    pub proposed: Vec<Proposal>,
     /// What the foundation is worth, and what to aim at.
     pub foundation: Foundation,
 }
@@ -255,10 +260,21 @@ fn left_of(drawn: &Drawings) -> Vec<later::Drawn> {
         .collect()
 }
 
+/// What the advice takes from outside the scenes.
+#[derive(Debug)]
+pub struct Given<'files> {
+    /// What the folders and their names tell.
+    pub folders: FolderReview,
+    /// The orders written in the configuration.
+    pub orders: &'files [Order],
+    /// Every file of the project.
+    pub files: &'files [String],
+}
+
 /// The judgement of the project and, when something is to be done, the first step: one at a time.
-/// `folders` is what the folders and their names tell.
 #[must_use]
-pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction, folders: FolderReview) -> Advice {
+pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction, given: Given<'_>) -> Advice {
+    let Given { folders, orders, files: listed } = given;
     let files = Files::new(reads, map);
     let judgement = judgement(&files, map);
     let drawn = drawings(&files, map);
@@ -276,15 +292,18 @@ pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction, folders: FolderRe
     } else {
         None
     };
-    let layers = layers(map);
-    let foundation = project.foundation(&Known {
+    let layers = layers(map, orders);
+    let known = Known {
         drawn: &drawn,
         layers: &layers,
         targets: step.as_ref().map(|step| step.targets.as_slice()),
         components: components.as_ref(),
         has_folder_faults: !folders.faults.is_empty(),
         to_check_first,
-    });
+    };
+    let goal = project.goal(&known);
+    let proposed = project.proposed(&goal.stages, &layers, listed);
+    let foundation = project.foundation(&known, goal);
     // One step at a time: the calls between folders come before the last three stages.
     let is_open = is_open && !foundation.starts_with_calls();
     let later = is_open.then(|| project.later(&found, &left_of(&drawn))).flatten();
@@ -323,6 +342,7 @@ pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction, folders: FolderRe
         to_check_first,
         folders,
         layers,
+        proposed,
         foundation,
     }
 }

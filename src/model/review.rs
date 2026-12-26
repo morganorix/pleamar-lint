@@ -7,6 +7,7 @@ use crate::core::pattern::{Pattern, is_matched};
 use crate::model::baseline::{self, Entry};
 use crate::model::configuration::{Setting, Written, WrittenRule};
 use crate::model::exception;
+use crate::model::orders::Layering;
 use crate::model::rules::{duplicate, function_length, literal_outside_let, nesting_depth, similar_code};
 use crate::model::structure::Construction;
 use crate::model::values::Judgement;
@@ -87,6 +88,8 @@ pub struct Review {
     pub kept: usize,
     /// What is only told: nothing to fix.
     pub notes: Vec<String>,
+    /// The orders of the folders that it writes.
+    pub layering: Layering,
 }
 
 /// Marks in `map`, built without the ignored files, what `full`, built with them, reaches among

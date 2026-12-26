@@ -415,7 +415,32 @@ layers, from the bottom up
 
 Without two stages that call each other: `layers: none (no folder calls another)`. In JSON, `layers` is a list of
 `folder` (`""` for the root), `order` (ranks from the bottom, each a list of stages), `shared` (`from`, `to`, `links`,
-`back`) and `loops` (each a list of stages, in the order of the calls).
+`back`), `loops` (each a list of stages, in the order of the calls) and `written`.
+
+An order [written in the configuration](rules.md#a-written-order) is told as `(written)`, followed by what the calls do
+against it, with both counts, instead of the pairs and the circles. In JSON, `written` is then the list of these
+(`from`, `to`, `same_rank`, `links`, `back`, or `unplaced`), and `null` for a deduced order. Only the `.plm` are read
+here: the `require` between folders are judged by `layer-call` alone.
+
+```
+  src/View/: Theme < Component < Widget (written)
+    against the written order: `Component` calls `Widget` (links: 1, the other way: 71)
+```
+
+**The proposed order.** After the folders, one block gives the order to write for each common folder that has none, as
+TOML ready to be copied; nothing is written in the project. It is the order of the target (see
+[the foundation](#the-foundation)), not a copy of what is there:
+
+- the calls decide wherever they go one way; elsewhere the stages go from the most generic to the most specific, by what
+  the target puts in them;
+- a folder of the target that is not made yet is in `planned`;
+- what the facts do not settle is a question in a comment: two stages that call each other, a circle, a folder that
+  holds scenes beside shared pieces, a call that goes against the target;
+- when no folder calls another, a comment says that the order is only that of the practice `generic-to-specific`; when
+  everything has the same rank, that there is no order to write yet.
+
+In JSON, `proposed` is a list of `folder`, `stages`, `planned`, `called` (whether calls support the order) and
+`questions`.
 
 ## Folders and their names
 

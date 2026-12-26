@@ -868,8 +868,8 @@ Exception: `// pleamar-lint: allow redrawn-motion -- two on purpose` on the line
 ## layer-call
 
 **Purpose:** a project sorts its components by stages (tokens, bricks, pages…). A call that goes up, from a low stage to
-a high one, breaks that order: the brick can no longer be used alone. The order is **never declared**: it is the way
-most calls go.
+a high one, breaks that order: the brick can no longer be used alone. The order is the one [written](#a-written-order)
+in the configuration; for a folder without one, it is the way most calls go.
 
 - For a call from a file to a unit of another file, their deepest common folder is taken; the two stages are its direct
   subfolders that lead to each file (`src/View/Page/x.plm` to `src/View/Widget/Links/y.plm`: `src/View/Page` and
@@ -889,7 +889,34 @@ most calls go.
   clear direction.
 - A project without two stages that call each other has no finding.
 
-`--structure` tells the order that is deduced ([structure](structure.md#layers)).
+`--structure` tells the order, deduced or written, and proposes the one to write ([structure](structure.md#layers)).
+
+### A written order
+
+An order that the project has approved is written with the option `orders`, one entry per common folder:
+
+```toml
+[rules.layer-call]
+files = ["**/*.plm"]
+
+[[rules.layer-call.options.orders]]
+folder = "src/View"                                             # "" for the root
+stages = ["Theme", "Component", "Widget", ["Layout", "Page"]]   # from the bottom up; a list is one rank
+planned = ["Widget"]                                            # optional: stages that are not made yet
+```
+
+In that folder the written order replaces the deduction: no majority, no circle, no call over a stage.
+
+- A call to a **higher rank**, or to another stage of the **same rank**, is a **fault** on each line, however many
+  calls go that way. A call to any lower rank is allowed.
+- A stage that takes part in a call and has no place in the order: one **fault**, on its first call.
+- A folder or a stage that holds no `.plm` nor `.luau` file (renamed, mistyped) is a **fault** on its line of the
+  configuration, unless it is in `planned`; a stage in `planned` that is made is one too, until it is removed from
+  there. They are told by every check, even of a few files; no exception and no baseline silences them.
+- When `files` also takes the `.luau` files, their `require` count like calls, between the folders of a written order
+  only.
+- Refused, with exit code 2: fewer than two ranks, an empty rank, a stage named twice or holding a `/`, a planned stage
+  that is not in `stages`, two orders for one folder.
 
 ```toml
 [rules.layer-call]

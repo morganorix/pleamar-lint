@@ -7,7 +7,7 @@ use crate::model::instruction::{
     Advice, Called, ComponentStep, Entry, Home, Instruction, LaterStep, Moved, Piece, Refused, Repeat, SameName,
     Skipped, Target, Task, TaskKind, Why,
 };
-use crate::model::layers::Folder;
+use crate::model::layers::{Breach, Folder};
 use crate::model::pages::LongFile;
 use crate::model::review::Review;
 use crate::model::sequence::{Near, Sequence};
@@ -18,6 +18,7 @@ use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::common::{json_list, json_optional, json_place, json_strings};
 use crate::view::folders::folder_json;
 use crate::view::foundation::foundation_json;
+use crate::view::order::proposed_json;
 use crate::view::structure::{said, structure_lines};
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
@@ -339,9 +340,22 @@ fn units(map: &Construction) -> String {
     }))
 }
 
-/// The layers of one common folder: its order, its shared pairs and its circles.
+fn breach(one: &Breach) -> String {
+    match one {
+        Breach::Forbidden { caller, called, is_same_rank, links, back, .. } => format!(
+            "{{\"from\":{},\"to\":{},\"same_rank\":{is_same_rank},\"links\":{links},\"back\":{back}}}",
+            quoted(caller),
+            quoted(called)
+        ),
+        Breach::Unplaced { stage, .. } => format!("{{\"unplaced\":{}}}", quoted(stage)),
+    }
+}
+
+/// The layers of one common folder: its order, its shared pairs, its circles and, when its order is
+/// written, what the calls do against it. A written order answers the pairs and the circles.
 fn folder(one: &Folder) -> String {
-    let shared = one.pairs.iter().filter(|pair| !pair.is_clear()).map(|pair| {
+    let is_deduced = one.written.is_none();
+    let shared = one.pairs.iter().filter(|pair| is_deduced && !pair.is_clear()).map(|pair| {
         format!(
             "{{\"from\":{},\"to\":{},\"links\":{},\"back\":{}}}",
             quoted(&pair.upper),
@@ -351,11 +365,12 @@ fn folder(one: &Folder) -> String {
         )
     });
     format!(
-        "{{\"folder\":{},\"order\":{},\"shared\":{},\"loops\":{}}}",
+        "{{\"folder\":{},\"order\":{},\"shared\":{},\"loops\":{},\"written\":{}}}",
         quoted(&one.folder),
         json_list(one.ranks.iter().map(json_strings)),
         json_list(shared),
-        json_list(one.loops.iter().map(|found| json_strings(&found.stages))),
+        json_list(one.loops.iter().filter(|_| is_deduced).map(|found| json_strings(&found.stages))),
+        one.written.as_ref().map_or_else(|| "null".to_owned(), |found| json_list(found.iter().map(breach))),
     )
 }
 
@@ -583,6 +598,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         to_check_first,
         folders: in_folders,
         layers,
+        proposed,
         foundation,
     } = advice;
     let step = step.as_ref();
@@ -592,7 +608,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"foundation\":{},\"layers\":{},\"folders\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"foundation\":{},\"layers\":{},\"proposed\":{},\"folders\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         json_list(judgement.sorts.iter().map(sort)),
@@ -610,6 +626,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         later(stages, step_later.as_ref(), *to_check_first),
         foundation_json(foundation),
         json_list(layers.iter().map(folder)),
+        proposed_json(proposed),
         folder_json(in_folders),
     )
 }

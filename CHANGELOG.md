@@ -76,6 +76,11 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- `layer-call`, option `orders`: the order of the folders, written and approved. A call to a higher or the same rank is
+  then a fault, whatever the counts, also between folders of `.luau` files; `planned` names the stages to be made
+  ([rules](docs/rules.md#a-written-order)). Without this option nothing changes.
+- `--structure` proposes the order to write, ready to be copied, and tells what the calls do against a written one
+  (`proposed` and `written` in JSON) ([structure](docs/structure.md#layers)).
 - Rules of security, in the starting configuration: `injected-command` (a value from outside in the script of an
   interpreter), `written-secret` (a known key, or a text given to a name that says a secret; never repeated in any
   output), `unsafe-script` (a download run as it comes, any certificate accepted, a file that everyone may write) and

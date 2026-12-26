@@ -1,16 +1,22 @@
-//! `layer-call`: a call that goes up the folders. The order of the folders is not declared: it is
-//! the way most calls go (`model::layers`). When a pair of stages has a clear direction, each call
-//! against it is a fault; when its direction is shared, one doubt is told. A circle of three stages
-//! or more, and a stage that calls over the one between, are doubts too.
+//! `layer-call`: a call that goes up the folders (`model::layers`).
+//!
+//! For a folder whose order is written in `orders`, that order decides alone: each call to a stage
+//! above or beside is a fault, and a stage the order does not name is one too; the `require` of the
+//! Luau files count there like calls. For the other folders the order is the way most calls go: when
+//! a pair of stages has a clear direction, each call against it is a fault; when its direction is
+//! shared, one doubt is told. A circle of three stages or more, and a stage that calls over the one
+//! between, are doubts too.
 
 use crate::core::path::extension;
-use crate::model::configuration::NoOptions;
+use crate::model::facts::links::Links;
 use crate::model::finding::LineFinding;
-use crate::model::layers::{Folder, Pair, Site, layers};
+use crate::model::layers::{Breach, Folder, Pair, Site, layers_with};
 use crate::model::maps::Maps;
+use crate::model::orders::{Order, OrderOption, orders_of};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
-use crate::model::rules::common::{links_of, with_file_index};
+use crate::model::rules::common::{links_of, require_links, with_file_index};
 use crate::model::source::Source;
+use serde::Deserialize;
 use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
@@ -18,13 +24,23 @@ pub const NAME: &str = "layer-call";
 
 /// See the module documentation.
 #[derive(Debug, Clone)]
-pub struct LayerCall;
+pub struct LayerCall {
+    orders: Vec<Order>,
+}
+
+/// The options of the rule.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Options {
+    #[serde(default)]
+    orders: Vec<OrderOption>,
+}
 
 impl Configurable for LayerCall {
-    type Options = NoOptions;
+    type Options = Options;
 
-    fn configured(_: NoOptions) -> Result<Self, String> {
-        Ok(Self)
+    fn configured(options: Options) -> Result<Self, String> {
+        Ok(Self { orders: orders_of(options.orders)? })
     }
 }
 
@@ -47,8 +63,28 @@ fn of_pair(pair: &Pair) -> Vec<(&Site, bool, String)> {
     }
 }
 
+/// The findings of one breach of the written order of `folder`.
+fn of_breach<'folder>(folder: &str, breach: &'folder Breach) -> Vec<(&'folder Site, bool, String)> {
+    match breach {
+        Breach::Forbidden { caller, called, is_same_rank, sites, .. } => {
+            let place = if *is_same_rank { "both have the same rank" } else { "it is above" };
+            let message = format!("`{caller}` calls `{called}`, which the written order forbids: {place}");
+            sites.iter().map(|site| (site, false, message.clone())).collect()
+        }
+        Breach::Unplaced { stage, site } => {
+            let folder = if folder.is_empty() { "." } else { folder };
+            let message =
+                format!("`{stage}` has no place in the written order of `{folder}/`: give it one in `stages`");
+            vec![(site, false, message)]
+        }
+    }
+}
+
 /// The findings of one folder.
 fn of_folder(folder: &Folder) -> Vec<(&Site, bool, String)> {
+    if let Some(breaches) = &folder.written {
+        return breaches.iter().flat_map(|breach| of_breach(&folder.folder, breach)).collect();
+    }
     let mut found: Vec<_> = folder.pairs.iter().flat_map(of_pair).collect();
     for one in &folder.loops {
         let message = format!(
@@ -90,7 +126,11 @@ impl ReadingRule for LayerCall {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let scenes: Vec<Source<'files>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
-        let folders = layers(maps.of(&scenes, &BTreeSet::new()).map());
+        let mapped = maps.of(&scenes, &BTreeSet::new());
+        let (links, reads) = (Links::new(files), maps.cut(files));
+        // Without a written order the Luau files say nothing here: they are not looked at.
+        let requires = (!self.orders.is_empty()).then(|| require_links(&links, &reads, mapped.map()).1);
+        let folders = layers_with(mapped.map(), requires.into_iter().flatten(), &self.orders);
         // Two calls of one line that say the same thing are one finding.
         let found: BTreeSet<(&Site, bool, String)> = folders.iter().flat_map(of_folder).collect();
         let findings = found.into_iter().map(|(site, is_doubt, message)| {

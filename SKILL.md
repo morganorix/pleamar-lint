@@ -109,7 +109,8 @@ an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`
 `same-value`) give as many named rules as the project declares, each with its own message. Two more kinds judge
 quality: `similar-code` (blocks copied, names changed) and `comment-language` (a comment not in English).
 `redrawn-shape` and `redrawn-motion` report a shape or an animation written again beside its component.
-`layer-call` reports a call that goes up the folders, against the order deduced from the calls.
+`layer-call` reports a call that goes up the folders, against the order written in its option `orders`, else the one deduced
+from the calls. `--structure` proposes the order to write: show it to the user, who approves it, before copying it.
 `file-dependency` reports a `require` that finds no file, files or folders in a circle, and an import that serves
 no scene.
 Security: `injected-command` (a value from outside in the script of an interpreter), `written-secret`, `unsafe-script` and

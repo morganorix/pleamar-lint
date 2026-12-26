@@ -22,6 +22,7 @@ pub mod layers;
 pub mod level;
 pub mod logic;
 pub mod maps;
+pub mod orders;
 pub mod pages;
 pub mod phrases;
 pub mod plan;

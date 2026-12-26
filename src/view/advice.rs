@@ -386,6 +386,7 @@ pub fn advice_lines(advice: &Advice) -> Vec<String> {
         to_check_first,
         folders: _,
         layers: _,
+        proposed: _,
         foundation,
     } = advice;
     let mut lines = Vec::new();

@@ -320,7 +320,7 @@ pub(super) struct Known<'files> {
 
 impl Placement<'_> {
     /// The verdict on the foundation, and what to aim at when it is to rebuild.
-    pub(super) fn foundation(&self, known: &Known<'_>) -> Foundation {
+    pub(super) fn foundation(&self, known: &Known<'_>, goal: Goal) -> Foundation {
         let mut faults = Faults::default();
         let mut unread = BTreeSet::new();
         let mut scenes = Vec::new();
@@ -355,7 +355,7 @@ impl Placement<'_> {
         }
         let each: Vec<Verdict> = scenes.iter().map(|scene| scene.verdict).collect();
         let verdict = Verdict::of_project(&each, known.has_folder_faults);
-        let goal = (verdict == Verdict::ToRebuild).then(|| self.goal(known));
+        let goal = (verdict == Verdict::ToRebuild).then_some(goal);
         Foundation {
             verdict,
             scenes,
@@ -383,7 +383,7 @@ impl Placement<'_> {
     }
 
     /// What to aim at. Its order is that of the practice, whatever the calls tell.
-    fn goal(&self, known: &Known<'_>) -> Goal {
+    pub(super) fn goal(&self, known: &Known<'_>) -> Goal {
         let mut values = Stage { role: StageRole::Values, aims: Vec::new(), pieces: Vec::new() };
         if let Some(targets) = known.targets {
             let aim = |target: &Target| Aim { path: target.path.clone(), is_new: target.is_new };

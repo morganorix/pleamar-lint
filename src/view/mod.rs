@@ -13,6 +13,7 @@ mod groups;
 pub mod help;
 pub mod json;
 pub mod later;
+mod order;
 pub mod output;
 pub mod report;
 pub mod structure;

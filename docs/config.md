@@ -17,7 +17,7 @@ files = ["src/**/*.plm"]       # required, not empty: patterns of the files the 
 exclude = ["tests/old.plm"]    # optional: patterns left out among `files`
 references = ["src/list.plm"]  # optional: files the rule reads to judge the others (scope.md)
 
-[rules.<rule>.options]         # optional: options of the rule (see rules.md)
+[rules.<rule>.options]         # optional: options of the rule (see rules.md), such as the order of the folders
 
 [[scope.links]]                # optional: links that names do not show (scope.md)
 from = "src/View/Page/*.plm"

@@ -9,15 +9,15 @@ use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::configuration::NoOptions;
 use crate::model::facts::links::Links;
-use crate::model::facts::requires::{Missing, Requires, is_module_name, module_file};
+use crate::model::facts::requires::{Missing, is_module_name, module_file};
 use crate::model::finding::LineFinding;
 use crate::model::imports::unused_imports;
 use crate::model::layers::{Below, FileLink, Folder, folders, layers, shortest};
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
-use crate::model::rules::common::links_of;
+use crate::model::rules::common::{file_link, links_of, require_links, scene_files};
 use crate::model::source::Source;
-use crate::model::structure::{Construction, UnitKind};
+use crate::model::structure::Construction;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -138,28 +138,8 @@ struct Dependencies<'run, 'files> {
 }
 
 impl<'files> Dependencies<'_, 'files> {
-    fn path(&self, file: usize) -> &'files str {
-        self.links.files.get(file).map_or("", |source| source.path)
-    }
-
-    /// The files that hold a scene.
-    fn scenes(&self) -> impl Iterator<Item = usize> {
-        let scenes = self.map.units.iter().filter(|unit| unit.kind == UnitKind::Scene);
-        scenes.filter_map(|unit| self.links.number(&unit.path))
-    }
-
-    /// The logics that a scene or a library starts.
-    fn logics(&self) -> Vec<usize> {
-        let is_scene = |file: &ReadFile<'_>| extension(file.source().path) == Some("plm");
-        let libraries =
-            self.reads.iter().enumerate().filter(|(_, file)| is_scene(file) && file.said().library.is_some());
-        let started: BTreeSet<usize> = self.scenes().chain(libraries.map(|(file, _)| file)).collect();
-        let logic = |file: usize| self.links.number(&format!("{}luau", self.path(file).strip_suffix("plm")?));
-        started.into_iter().filter_map(logic).collect()
-    }
-
     fn link(&self, from: usize, line: usize, to: usize) -> FileLink<'files> {
-        FileLink { from: self.path(from), line, to: self.path(to), caller: None, called: to }
+        file_link(self.links, from, line, to)
     }
 
     /// The doubts on the folders of `links`, joined by `verb`, that neither `circles` nor `told` say.
@@ -171,7 +151,7 @@ impl<'files> Dependencies<'_, 'files> {
         told: &[Folder],
     ) -> Vec<(usize, LineFinding)> {
         let judged = links.iter().copied().filter(|link| self.map.is_judged(link.from) && self.map.is_judged(link.to));
-        let folders = folders(judged);
+        let folders = folders(judged, &[]);
         let told: BTreeSet<Vec<&str>> = folder_circles(told, verb).into_iter().map(|(stages, ..)| stages).collect();
         let asked = folder_circles(&folders, verb).into_iter();
         let asked = asked.filter(|(stages, ..)| !told.contains(stages) && !is_said(stages, circles));
@@ -179,8 +159,7 @@ impl<'files> Dependencies<'_, 'files> {
     }
 
     fn of_logic(&self) -> Vec<(usize, LineFinding)> {
-        let requires = Requires::new(self.links, self.reads, &self.logics());
-        let links: Vec<_> = requires.links.iter().map(|one| self.link(one.from, one.line, one.to)).collect();
+        let (requires, links) = require_links(self.links, self.reads, self.map);
         let circles = circles(&links);
         let mut found = self.of_folders(&links, "require", &circles, &[]);
         let is_unread = |one: &Missing<'_>| {
@@ -200,7 +179,7 @@ impl<'files> Dependencies<'_, 'files> {
 
     fn of_scenes(&self) -> Vec<(usize, LineFinding)> {
         let mounted = self.map.mounted.iter().filter_map(|path| self.links.number(path));
-        let starts = self.scenes().chain(mounted).collect();
+        let starts = scene_files(self.links, self.map).chain(mounted).collect();
         let unused = unused_imports(self.links, self.reads, &starts).into_iter();
         let mut found: Vec<_> = unused
             .map(|(file, joined)| {
@@ -217,7 +196,7 @@ impl<'files> Dependencies<'_, 'files> {
         });
         let links: Vec<_> = imports.collect();
         // `layer-call` already asks about the folders whose components call each other.
-        found.extend(self.of_folders(&links, "import", &circles(&links), &layers(self.map)));
+        found.extend(self.of_folders(&links, "import", &circles(&links), &layers(self.map, &[])));
         found
     }
 }

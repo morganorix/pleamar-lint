@@ -1,13 +1,19 @@
 //! What the rules and the other readers of a source line share: options, patterns, comments.
 
+use crate::core::path::extension;
+use crate::model::ReadFile;
+use crate::model::facts::links::Links;
 use crate::model::facts::luau_text::code_lines;
+use crate::model::facts::requires::Requires;
 use crate::model::finding::LineFinding;
+use crate::model::layers::FileLink;
 use crate::model::source::Source;
+use crate::model::structure::{Construction, UnitKind};
 use regex::Regex;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// The `message` option of a rule, refused when empty.
 pub(crate) fn required_message(message: String) -> Result<String, String> {
@@ -119,6 +125,41 @@ pub(super) fn with_file_index(
     findings
         .filter_map(|(path, finding)| Some((files.iter().position(|source| source.path == path)?, finding)))
         .collect()
+}
+
+/// The line `line` of the file `from` that needs the file `to`, both by number.
+pub(in crate::model) fn file_link<'files>(
+    links: &Links<'files>,
+    from: usize,
+    line: usize,
+    to: usize,
+) -> FileLink<'files> {
+    let path = |file: usize| links.files.get(file).map_or("", |source| source.path);
+    FileLink { from: path(from), line, to: path(to), caller: None, called: to }
+}
+
+/// The files that hold a scene.
+pub(in crate::model) fn scene_files(links: &Links<'_>, map: &Construction) -> impl Iterator<Item = usize> {
+    let scenes = map.units.iter().filter(|unit| unit.kind == UnitKind::Scene);
+    scenes.filter_map(|unit| links.number(&unit.path))
+}
+
+/// What the `require` of the Luau files find, from the logics that a scene or a library starts, and
+/// the links that they make.
+pub(in crate::model) fn require_links<'files>(
+    links: &Links<'files>,
+    reads: &[Arc<ReadFile<'files>>],
+    map: &Construction,
+) -> (Requires<'files>, Vec<FileLink<'files>>) {
+    let is_library =
+        |file: &ReadFile<'_>| extension(file.source().path) == Some("plm") && file.said().library.is_some();
+    let libraries = reads.iter().enumerate().filter(|(_, file)| is_library(file)).map(|(file, _)| file);
+    let started: BTreeSet<usize> = scene_files(links, map).chain(libraries).collect();
+    let logic = |file: usize| links.number(&format!("{}luau", links.files.get(file)?.path.strip_suffix("plm")?));
+    let logics: Vec<usize> = started.into_iter().filter_map(logic).collect();
+    let requires = Requires::new(links, reads, &logics);
+    let found = requires.links.iter().map(|one| file_link(links, one.from, one.line, one.to)).collect();
+    (requires, found)
 }
 
 #[cfg(test)]

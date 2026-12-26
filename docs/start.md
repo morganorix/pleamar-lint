@@ -69,7 +69,7 @@ They are matters of quality or of convention, which a project that starts has by
 - copied code: `duplicate-function`, `duplicate-component`, `copied-instruction`, `similar-code-luau`, `similar-code-plm`;
 - comments: `comment-language-luau`, `comment-language-plm`, `component-header`, `function-header`;
 - `redrawn-shape`, `redrawn-motion`: a shape or an animation written again beside its component;
-- `layer-call`: a call that goes up the folders, against the order that most calls follow;
+- `layer-call`: a call that goes up the folders, against the order written in the configuration, else the one that most calls follow;
 - `file-dependency`: a `require` that finds no file, files or folders in a circle, an import that serves no scene;
 - `luau-global`: a project may share names between its files through globals on purpose.
 

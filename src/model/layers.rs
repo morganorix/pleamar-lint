@@ -1,11 +1,13 @@
-//! The layers of a project: its folders, ordered by the way most calls go between them. Nothing is
-//! declared and no file is read again: the calls are those of the [`Construction`].
+//! The layers of a project: its folders, ordered as the configuration writes it, or by the way most
+//! calls go between them. No file is read again: the calls are those of the [`Construction`].
 //!
 //! A call between two files counts between the two direct subfolders, the stages, of their deepest
 //! common folder. A link is one caller and one called component, however often it is written.
 
 use crate::core::path::parent_folder;
+use crate::model::orders::Order;
 use crate::model::structure::Construction;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A direction is clear when at most one link in this many goes the other way.
@@ -78,12 +80,40 @@ pub struct Skip {
     pub site: Site,
 }
 
+/// What the calls do against a written order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Breach {
+    /// A stage calls one that is above it, or beside it.
+    Forbidden {
+        /// The caller.
+        caller: String,
+        /// What it calls.
+        called: String,
+        /// Whether both are of the same rank.
+        is_same_rank: bool,
+        /// The links this way.
+        links: usize,
+        /// The links the other way.
+        back: usize,
+        /// Every call.
+        sites: Vec<Site>,
+    },
+    /// The order does not name a stage that calls or is called.
+    Unplaced {
+        /// The stage.
+        stage: String,
+        /// Its first call, or the first call to it.
+        site: Site,
+    },
+}
+
 /// The stages under one common folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     /// The common folder, from the root of the project, `""` being the root.
     pub folder: String,
-    /// The stages from the bottom up; those without an order between them share a rank.
+    /// The stages from the bottom up, in the written order when there is one; those without an
+    /// order between them share a rank.
     pub ranks: Vec<Vec<String>>,
     /// Every pair of stages that call each other.
     pub pairs: Vec<Pair>,
@@ -91,6 +121,8 @@ pub struct Folder {
     pub loops: Vec<Loop>,
     /// The stages skipped.
     pub skips: Vec<Skip>,
+    /// What the calls do against the written order; none when no order is written.
+    pub written: Option<Vec<Breach>>,
 }
 
 /// The calls from one stage to another.
@@ -315,23 +347,87 @@ fn ranks(pairs: &[Pair], below: &Below<'_>) -> Vec<Vec<String>> {
     found.into_values().collect()
 }
 
-/// The layers of the project, by common folder; none when no stage calls another.
-#[must_use]
-pub fn layers(map: &Construction) -> Vec<Folder> {
-    folders(calls(map))
+/// What the calls of `directions` do against the written `order`.
+fn breaches(order: &Order, directions: &Directions) -> Vec<Breach> {
+    let ranks = order.ranks.iter().enumerate();
+    let rank: BTreeMap<String, usize> =
+        ranks.flat_map(|(rank, names)| names.iter().map(move |name| (order.path_of(name), rank))).collect();
+    let mut found = Vec::new();
+    let mut unplaced: BTreeMap<&str, &Site> = BTreeMap::new();
+    for ((from, to), direction) in directions {
+        let Some(first) = direction.sites.first() else { continue };
+        let (low, high) = (rank.get(from), rank.get(to));
+        let Some(way) = low.zip(high).map(|(low, high)| high.cmp(low)) else {
+            for (stage, _) in [(from, low), (to, high)].into_iter().filter(|(_, place)| place.is_none()) {
+                let kept = unplaced.entry(stage).or_insert(first);
+                *kept = first.min(*kept);
+            }
+            continue;
+        };
+        if way != Ordering::Less {
+            found.push(Breach::Forbidden {
+                caller: from.clone(),
+                called: to.clone(),
+                is_same_rank: way == Ordering::Equal,
+                links: direction.links.len(),
+                back: directions.get(&(to.clone(), from.clone())).map_or(0, |other| other.links.len()),
+                sites: direction.sites.iter().cloned().collect(),
+            });
+        }
+    }
+    let unplaced = unplaced.into_iter();
+    found.extend(unplaced.map(|(stage, site)| Breach::Unplaced { stage: stage.to_owned(), site: site.clone() }));
+    found
 }
 
-/// The stages that `links` join, by common folder.
-pub(in crate::model) fn folders<'files>(links: impl Iterator<Item = FileLink<'files>>) -> Vec<Folder> {
-    counted(links)
+/// The layers of the project, by common folder: those with an order in `orders`, and those where a
+/// stage calls another.
+#[must_use]
+pub fn layers(map: &Construction, orders: &[Order]) -> Vec<Folder> {
+    folders(calls(map), orders)
+}
+
+/// [`layers`], where `requires`, between Luau files, count too in the folders of `orders`: elsewhere
+/// they would change the order that the calls give.
+pub(in crate::model) fn layers_with<'files>(
+    map: &'files Construction,
+    requires: impl Iterator<Item = FileLink<'files>>,
+    orders: &[Order],
+) -> Vec<Folder> {
+    let is_ordered = |link: &FileLink<'_>| {
+        let common = stages(link.from, link.to).map(|(common, ..)| common);
+        common.is_some_and(|common| orders.iter().any(|order| order.folder == common))
+    };
+    let judged = requires.filter(|link| map.is_judged(link.from) && map.is_judged(link.to));
+    folders(calls(map).chain(judged.filter(is_ordered)), orders)
+}
+
+/// The stages that `links` join, by common folder, and those of `orders`.
+pub(in crate::model) fn folders<'files>(
+    links: impl Iterator<Item = FileLink<'files>>,
+    orders: &[Order],
+) -> Vec<Folder> {
+    let mut found = counted(links);
+    for order in orders {
+        found.entry(order.folder.clone()).or_default();
+    }
+    found
         .into_iter()
         .map(|(folder, directions)| {
             let pairs = pairs(&directions);
             let mut below = Below::new();
             let loops = loops(&pairs, &mut below);
-            let ranks = ranks(&pairs, &below);
             let skips = skips(&pairs);
-            Folder { folder, ranks, pairs, loops, skips }
+            let order = orders.iter().find(|order| order.folder == folder);
+            let ranks = order.map_or_else(
+                || ranks(&pairs, &below),
+                |order| {
+                    let written = order.ranks.iter();
+                    written.map(|rank| rank.iter().map(|name| order.path_of(name)).collect()).collect()
+                },
+            );
+            let written = order.map(|order| breaches(order, &directions));
+            Folder { folder, ranks, pairs, loops, skips, written }
         })
         .collect()
 }

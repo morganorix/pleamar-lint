@@ -121,7 +121,8 @@ blank lines and comments included. Measured: `function a.b:c()`, `local function
 a name, a field or a key (`local f = function`, `t.f = function`, `{ f = function … end }`). A function given
 as an argument or returned by `return` is not measured apart: its lines count in the one around it. A named
 function defined in another is measured apart, and its lines count in the other too. In `a, b = function … end,
-function … end`, only the first is measured. A file whose blocks do not match each other gets no finding.
+function … end`, only the first is measured. A file that cannot be read whole gets no finding: it has a syntax
+error, or more than about 60 blocks or chained operators inside one another.
 
 ## nesting-depth
 
@@ -152,8 +153,8 @@ The level is the number of blocks open in the body of a function: `if`, `for`, `
 `do`, a function (with or without a name) defined inside. `elseif` and `else` stay at the level of their `if`;
 the `do` of a `for` or a `while` adds nothing. An `if … then … else …` expression has no `end` and does not
 count. One finding for each block that crosses the limit, on its opening line, not for the blocks inside
-it; it names the outermost function. Code outside any function is counted the same way, from 0. A file whose
-blocks do not match each other gets no finding.
+it; it names the outermost function. Code outside any function is counted the same way, from 0. A file that
+cannot be read whole gets no finding, as in `function-length`.
 
 ## suspicious-code
 

@@ -10,6 +10,7 @@
 //! chain far from any function included. [`Tree::lines`] is read from the words of the whole file, so
 //! it does not depend on the errors.
 
+use super::starts_name;
 use full_moon::ast::{self, luau};
 use full_moon::node::Node;
 use full_moon::tokenizer::{Lexer, LexerResult, Symbol, Token, TokenReference, TokenType};
@@ -179,7 +180,7 @@ fn target_name(variable: &[String]) -> String {
             start = opening.unwrap_or(0);
             continue;
         }
-        if !at(last).starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_') {
+        if !starts_name(at(last)) {
             break;
         }
         start = last;
@@ -372,7 +373,7 @@ fn lines(code: &str, marked: bool) -> BTreeMap<usize, Line> {
 
 fn name_of(token: &Token) -> Option<String> {
     let text = token.to_string();
-    text.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_').then_some(text)
+    starts_name(&text).then_some(text)
 }
 
 /// The write that `first` starts, `rest` being the words that follow it on its line.
@@ -381,8 +382,7 @@ fn write_of(code: &str, first: &Token, rest: &[&Token]) -> Option<Write> {
     match (first.token_type(), rest) {
         (TokenType::Identifier { identifier }, [equals, ..]) => {
             let is_equals = matches!(equals.token_type(), TokenType::Symbol { symbol: Symbol::Equal });
-            let has_value =
-                !after(equals).trim_end_matches(['\r', '\n']).is_empty() && !after(equals).starts_with(['\r', '\n']);
+            let has_value = !after(equals).is_empty() && !after(equals).starts_with(['\r', '\n']);
             (is_equals && has_value).then(|| Write::Variable(identifier.as_str().to_owned()))
         }
         (TokenType::Symbol { symbol: Symbol::Function }, [name, parenthesis, ..]) => {
@@ -503,6 +503,11 @@ mod tests {
             assert_eq!(tree.blocks(), [], "{text}");
         }
         assert_eq!(Tree::read("a = \"b\ncount = 1\n").lines()[&2].write, Some(Write::Variable("count".to_owned())));
+        // Neither does a character that Luau has not silence the other lines.
+        let tree = Tree::read("a = 1 ? 2\n\u{7f}\ncount = _G\n");
+        assert_ne!(tree.errors(), [""; 0]);
+        let write = Some(Write::Variable("count".to_owned()));
+        assert_eq!(tree.lines()[&3], Line { write, uses_global_table: true, ..Line::default() });
     }
 
     #[test]

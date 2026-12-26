@@ -54,6 +54,11 @@ pub fn is_text(kind: Piece, piece: &str) -> bool {
     matches!(kind, Piece::LongText | Piece::QuotedText) || (kind == Piece::Code && piece.starts_with('`'))
 }
 
+/// Whether `word` starts as a name does.
+fn starts_name(word: &str) -> bool {
+    word.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
+}
+
 /// Places, among the `words` of a code, of each `const` that opens a declaration, which is read like
 /// `local`. `const` stays a name elsewhere: `t.const`, `const and x`.
 #[must_use]
@@ -61,8 +66,7 @@ pub fn constant_declarations<'text>(words: impl IntoIterator<Item = &'text str>)
     let mut found = Vec::new();
     let (mut before, mut last) = ("", "");
     for (index, word) in words.into_iter().enumerate() {
-        let is_name = word.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_');
-        if last == "const" && !matches!(before, "." | ":") && is_name && !AFTER_VALUE.contains(&word) {
+        if last == "const" && !matches!(before, "." | ":") && starts_name(word) && !AFTER_VALUE.contains(&word) {
             found.push(index - 1);
         }
         (before, last) = (last, word);

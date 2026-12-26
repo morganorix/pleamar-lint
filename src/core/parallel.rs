@@ -2,8 +2,8 @@
 //! threads of one core to the rest of the machine, even when a work done in parallel does another one in parallel.
 //! A thread that waits for the end of such an inner work keeps its place: at worst, fewer run at once.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Scope;
 
 /// The real cores, once told by [`use_real_cores`].
@@ -18,6 +18,9 @@ static LIMIT: LazyLock<usize> = LazyLock::new(|| {
 
 /// How many threads may still be added to the first one.
 static SPARE: LazyLock<Mutex<usize>> = LazyLock::new(|| Mutex::new(*LIMIT - 1));
+
+/// Told when a thread comes back, or when a work has no item left to share.
+static CHANGED: Condvar = Condvar::new();
 
 /// Tells how many real cores there are (one at least), before the first work. Without it, those the system counts.
 pub fn use_real_cores(count: usize) {
@@ -48,6 +51,7 @@ impl Helper {
 impl Drop for Helper {
     fn drop(&mut self) {
         *locked(&SPARE) += 1;
+        wake_all();
     }
 }
 
@@ -56,37 +60,95 @@ fn locked<Held>(mutex: &Mutex<Held>) -> MutexGuard<'_, Held> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Wakes the threads that wait for a place. Under the lock: each one either sees what changed, or already sleeps.
+fn wake_all() {
+    let _spare = locked(&SPARE);
+    CHANGED.notify_all();
+}
+
+/// Leaves the other items when one panics: nobody will read what they give, and the thread that waits for a place
+/// would wait for the one its own work keeps.
+struct Abandon<'work> {
+    next: &'work AtomicUsize,
+    count: usize,
+}
+
+impl Drop for Abandon<'_> {
+    fn drop(&mut self) {
+        self.next.store(self.count, Ordering::Relaxed);
+        wake_all();
+    }
+}
+
 /// The items left and what the work gave for the others.
 struct Work<'items, Item, Output, Run> {
     items: &'items [Item],
     next: AtomicUsize,
+    /// A thread sleeps until another work gives a place back.
+    awaiting: AtomicBool,
     done: Mutex<Vec<(usize, Output)>>,
     run: Run,
 }
 
 impl<Item: Sync, Output: Send, Run: Fn(&Item) -> Output + Sync> Work<'_, Item, Output, Run> {
-    /// Takes the items left one by one. A thread that another work gives back in the meantime joins in.
+    /// Takes the items left one by one, with one more thread as soon as there is a place for it.
     fn advance<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>) {
         loop {
             let position = self.next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = self.items.get(position) else { return };
-            if position + 1 < self.items.len()
-                && let Some(helper) = Helper::hire()
-            {
-                scope.spawn(move || {
-                    let _helper = helper;
-                    self.advance(scope);
-                });
+            if position + 1 < self.items.len() {
+                self.share(scope);
+            } else {
+                wake_all();
             }
+            let abandon = Abandon { next: &self.next, count: self.items.len() };
             let output = (self.run)(item);
+            std::mem::forget(abandon);
             locked(&self.done).push((position, output));
         }
+    }
+
+    /// Adds a thread now, or leaves one asleep until a place comes back: an item may last longer than the other works.
+    fn share<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>) {
+        if let Some(helper) = Helper::hire() {
+            scope.spawn(move || {
+                let _helper = helper;
+                self.advance(scope);
+            });
+        } else if *LIMIT > 1 && !self.awaiting.swap(true, Ordering::Relaxed) {
+            scope.spawn(move || {
+                let helper = self.wait();
+                self.awaiting.store(false, Ordering::Relaxed);
+                if helper.is_some() {
+                    self.advance(scope);
+                }
+            });
+        }
+    }
+
+    /// The first place given back, unless no item is left before that.
+    fn wait(&self) -> Option<Helper> {
+        let mut spare = locked(&SPARE);
+        while self.next.load(Ordering::Relaxed) < self.items.len() {
+            if let Some(left) = spare.checked_sub(1) {
+                *spare = left;
+                return Some(Helper);
+            }
+            spare = CHANGED.wait(spare).unwrap_or_else(PoisonError::into_inner);
+        }
+        None
     }
 }
 
 /// What `run` gives for each of `items`, in their order.
 pub fn map_all<Item: Sync, Output: Send>(items: &[Item], run: impl Fn(&Item) -> Output + Sync) -> Vec<Output> {
-    let work = Work { items, next: AtomicUsize::new(0), done: Mutex::new(Vec::with_capacity(items.len())), run };
+    let work = Work {
+        items,
+        next: AtomicUsize::new(0),
+        awaiting: AtomicBool::new(false),
+        done: Mutex::new(Vec::with_capacity(items.len())),
+        run,
+    };
     std::thread::scope(|scope| work.advance(scope));
     let mut done = work.done.into_inner().unwrap_or_else(PoisonError::into_inner);
     done.sort_unstable_by_key(|&(position, _)| position);
@@ -149,6 +211,34 @@ mod tests {
         let seen = locked(&seen);
         assert_eq!(seen.len(), items.len() * items.len());
         assert!(seen.iter().all(|&count| count <= *LIMIT), "too many works at once: {seen:?}");
+    }
+
+    #[test]
+    fn a_place_given_back_joins_a_work_that_has_begun() {
+        // Every place is taken when the work begins, and its first item ends only once another one has begun.
+        let taken: Vec<Helper> = std::iter::from_fn(Helper::hire).collect();
+        if taken.is_empty() {
+            return;
+        }
+        let taken = Mutex::new(taken);
+        let begun = AtomicUsize::new(0);
+        let joined = map_all(&[(); 2], |()| {
+            begun.fetch_add(1, Ordering::Relaxed);
+            locked(&taken).clear();
+            let start = std::time::Instant::now();
+            while begun.load(Ordering::Relaxed) < 2 && start.elapsed() < std::time::Duration::from_millis(10_000) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            begun.load(Ordering::Relaxed)
+        });
+        assert_eq!(joined, [2, 2]);
+    }
+
+    #[test]
+    fn a_panic_within_a_work_leaves_no_thread_waiting() {
+        let items = [(); 32];
+        let stopped = std::panic::catch_unwind(|| map_all(&items, |()| map_all(&items, |()| panic!("inner"))));
+        assert!(stopped.is_err());
     }
 
     #[test]

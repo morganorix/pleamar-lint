@@ -27,11 +27,19 @@ pub(super) fn atoms(tokens: &[Token], local: impl Fn(&str) -> Option<Vec<Atom>>)
     let mut found = Vec::new();
     for token in tokens {
         match &token.kind {
-            Kind::Number(written) => found.push(
-                thousandths(written.strip_suffix("px").or_else(|| written.strip_suffix("deg")).unwrap_or(written))
-                    .and_then(|number| i64::try_from(number).ok())
-                    .map_or(Atom::Unfixed, Atom::Number),
-            ),
+            Kind::Number(written) => {
+                let (number, is_percentage) =
+                    written.strip_suffix('%').map_or((written.as_str(), false), |number| (number, true));
+                found.push(
+                    thousandths(number.strip_suffix("px").or_else(|| number.strip_suffix("deg")).unwrap_or(number))
+                        .and_then(|number| i64::try_from(number).ok())
+                        .map_or(Atom::Unfixed, Atom::Number),
+                );
+                // A share of something: its value is not fixed.
+                if is_percentage {
+                    found.push(Atom::Unfixed);
+                }
+            }
             Kind::Name(name) => match local(name) {
                 Some(value) => {
                     found.push(Atom::Mark("("));

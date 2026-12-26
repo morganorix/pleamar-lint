@@ -8,6 +8,9 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `body-shape-property` and `literal-outside-let` read the scene as the engine does, not line by line.
+  `literal-outside-let` now judges what follows a `let` on its line (`let a = 1; box { width: 12 }`) and leaves a
+  `let` written over several lines in parentheses whole.
 - The default output changes: a finding written twice is written once, and three alike findings or more of one
   rule may make one group (a first line, then the line numbers of each file). `--each` gives back one line per
   finding, repeats included. Doubts are sorted by level, then file and line.

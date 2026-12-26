@@ -1,24 +1,21 @@
 //! `literal-outside-let`: in `.plm`, a number outside the allowed values, or a percentage,
-//! only on a `let` or `spring` line. Durations (`ms`, `s`) are allowed anywhere; quoted text and
-//! `//` comments are ignored.
+//! outside a `let` or `spring` declaration. Durations (`ms`, `s`) are allowed anywhere; quoted text and
+//! `//` comments are ignored. Read on the tree of the scene (`core::plm::tree`): what is skipped is the
+//! header of the declaration, over the lines of its parentheses, not the rest of its line.
 //!
 //! A number is a run of digits with an optional fraction (or `.7` alone) and an optional `%`, `ms`, `s`,
 //! `px` or `deg`, not glued
 //! to a letter, a digit, `_`, `.` or (before it) `#`: `w2`, `1.2.3` and `#202020` hold none.
 
+use crate::core::plm::tree::{Shape, Tree};
+use crate::core::plm::{Kind, name_of};
 use crate::model::facts::language::UNITS;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::common::{QUOTED, code_of, compiled};
-use crate::model::source::numbered_lines;
-use regex::Regex;
 use serde::Deserialize;
-use std::sync::LazyLock;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "literal-outside-let";
-
-static DECLARATION: LazyLock<Regex> = LazyLock::new(|| compiled(r"^\s*(let|spring)(\s|$)"));
 
 /// Options of `literal-outside-let`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -55,6 +52,37 @@ impl LiteralOutsideLet {
             }
         }
     }
+
+    /// The findings of a scene already read: one per line, its numbers in order.
+    #[must_use]
+    pub fn judge(&self, tree: &Tree<'_>) -> Vec<LineFinding> {
+        let mut is_declared = vec![false; tree.words.len()];
+        for entry in &tree.entries {
+            let Shape::Element { head, tail, .. } = &entry.shape else { continue };
+            if matches!(name_of(tree.words.get(head.start)), Some("let" | "spring")) {
+                for range in [head, tail] {
+                    is_declared.get_mut(range.clone()).unwrap_or_default().fill(true);
+                }
+            }
+        }
+        let mut lines: Vec<(usize, Vec<String>)> = Vec::new();
+        for ((word, span), is_declared) in tree.words.iter().zip(&tree.spans).zip(is_declared) {
+            if is_declared || !matches!(word.kind, Kind::Number(_)) || is_glued(tree.text, span.start) {
+                continue;
+            }
+            let Some(number) = number_at(tree.text, span.start).filter(|number| !self.is_allowed(number)) else {
+                continue;
+            };
+            match lines.last_mut() {
+                Some((line, numbers)) if *line == word.line => numbers.push(number.to_string()),
+                _ => lines.push((word.line, vec![number.to_string()])),
+            }
+        }
+        lines
+            .into_iter()
+            .map(|(line, numbers)| LineFinding::new(line, format!("number outside let: {}", numbers.join(" "))))
+            .collect()
+    }
 }
 
 impl Configurable for LiteralOutsideLet {
@@ -67,20 +95,7 @@ impl Configurable for LiteralOutsideLet {
 
 impl Rule for LiteralOutsideLet {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        let mut findings = Vec::new();
-        for (number, line) in numbered_lines(text) {
-            let unquoted = QUOTED.replace_all(line, "\"\"");
-            let code = code_of(&unquoted, Some("//"));
-            if DECLARATION.is_match(code) {
-                continue;
-            }
-            let bad: Vec<String> =
-                numbers(code).iter().filter(|found| !self.is_allowed(found)).map(Number::to_string).collect();
-            if !bad.is_empty() {
-                findings.push(LineFinding::new(number, format!("number outside let: {}", bad.join(" "))));
-            }
-        }
-        findings
+        self.judge(&Tree::read(text))
     }
 }
 
@@ -110,35 +125,15 @@ fn digit_run(bytes: &[u8], start: usize) -> usize {
     start + bytes.iter().skip(start).take_while(|byte| byte.is_ascii_digit()).count()
 }
 
-/// Numbers of `code`, left to right.
-fn numbers(code: &str) -> Vec<Number<'_>> {
-    let bytes = code.as_bytes();
-    let mut found = Vec::new();
-    let mut position = 0;
-    while let Some(&byte) = bytes.get(position) {
-        let glued = position
-            .checked_sub(1)
-            .and_then(|before| bytes.get(before))
-            .is_some_and(|&before| is_word(before) || before == b'.' || before == b'#');
-        let is_fraction = byte == b'.' && bytes.get(position + 1).is_some_and(u8::is_ascii_digit);
-        if !(byte.is_ascii_digit() || is_fraction) || glued {
-            position += 1;
-            continue;
-        }
-        match number_at(code, position) {
-            Some((number, end)) => {
-                found.push(number);
-                position = end;
-            }
-            None => position += 1,
-        }
-    }
-    found
+/// Whether the number at `start` is the end of something else (`w2`, `1.2.3`, `#202020`).
+fn is_glued(text: &str, start: usize) -> bool {
+    let before = start.checked_sub(1).and_then(|before| text.as_bytes().get(before));
+    before.is_some_and(|&before| is_word(before) || before == b'.' || before == b'#')
 }
 
-/// The number starting at `start` and the position after it, if one ends there properly.
-fn number_at(code: &str, start: usize) -> Option<(Number<'_>, usize)> {
-    let bytes = code.as_bytes();
+/// The number starting at `start`, if one ends there properly.
+fn number_at(text: &str, start: usize) -> Option<Number<'_>> {
+    let bytes = text.as_bytes();
     let integer_end = digit_run(bytes, start);
     let fraction_end =
         if bytes.get(integer_end) == Some(&b'.') && bytes.get(integer_end + 1).is_some_and(u8::is_ascii_digit) {
@@ -146,14 +141,14 @@ fn number_at(code: &str, start: usize) -> Option<(Number<'_>, usize)> {
         } else {
             integer_end
         };
-    let digits = code.get(start..fraction_end)?;
+    let digits = text.get(start..fraction_end)?;
     let rest = bytes.get(fraction_end..).unwrap_or_default();
     let unit =
         UNITS.iter().find(|unit| rest.starts_with(unit.as_bytes()) && ends_here(bytes, fraction_end + unit.len()));
     if let Some(&unit) = unit {
-        return Some((Number { digits, unit }, fraction_end + unit.len()));
+        return Some(Number { digits, unit });
     }
-    ends_here(bytes, fraction_end).then_some((Number { digits, unit: "" }, fraction_end))
+    ends_here(bytes, fraction_end).then_some(Number { digits, unit: "" })
 }
 
 #[cfg(test)]
@@ -186,8 +181,18 @@ mod tests {
 
     #[test]
     fn number_glued_to_a_letter_is_not_a_number() {
-        assert_eq!(numbers("a12 12a 12ms3"), Vec::new());
-        assert_eq!(numbers("(12)").first().map(ToString::to_string).as_deref(), Some("12"));
-        assert_eq!(numbers("10%.").first().map(ToString::to_string).as_deref(), Some("10"));
+        assert_eq!(lines("box { a12 12a 12ms3 }\n"), []);
+        assert_eq!(lines("box (12)\n"), [(1, "number outside let: 12".to_owned())]);
+        assert_eq!(lines("box 10%.\n"), [(1, "number outside let: 10".to_owned())]);
+    }
+
+    #[test]
+    fn what_follows_a_declaration_on_its_line_is_judged() {
+        assert_eq!(lines("let a = 7; box { width: 12 }\n"), [(1, "number outside let: 12".to_owned())]);
+    }
+
+    #[test]
+    fn a_declaration_goes_on_through_its_parentheses() {
+        assert_eq!(lines("let a = max(7,\n    12)\n"), []);
     }
 }

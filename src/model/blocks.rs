@@ -2,7 +2,7 @@
 //! the component it declares and the call of the project that it is. What a reader does with them
 //! is its own.
 
-use crate::core::plm::{Token, name_of, tokens};
+use crate::core::plm::{Token, name_of, split_tokens};
 use crate::model::facts::scenes::statements;
 use crate::model::source::Source;
 use crate::model::structure::{Construction, UnitKind};
@@ -56,7 +56,7 @@ pub(in crate::model) fn walk<Read: Reader>(
     reader: &mut Read,
 ) {
     let mut blocks = vec![root];
-    for (statement, ends) in statements(&tokens(source.text)) {
+    for (statement, ends) in statements(&split_tokens(source.text)) {
         let head = name_of(statement.first());
         let line = statement.first().map_or(0, |token| token.line);
         let site = head.and_then(|head| sites.get(&(source.path, line, head))).map(|&unit| Call { unit });

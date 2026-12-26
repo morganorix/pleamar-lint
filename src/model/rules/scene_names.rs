@@ -1,7 +1,7 @@
 //! What the `.plm` files declare, for the rules that judge the logic against the scene.
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
+use crate::core::plm::{Kind, Token, is_mark, name_of, split_tokens, written};
 use crate::model::facts::links::{EngineLibrary, Links, engine_library};
 use crate::model::facts::scenes::{Declaring, declaring};
 use crate::model::finding::LineFinding;
@@ -130,7 +130,7 @@ pub(super) const HOLE: char = 'ǂ';
 
 /// The tokens of the scene `text`, each `$` read as a `HOLE`.
 pub(super) fn scene_tokens(text: &str) -> Vec<Token> {
-    tokens(&text.replace('$', &HOLE.to_string()))
+    split_tokens(&text.replace('$', &HOLE.to_string()))
 }
 
 /// Whether `template`, such as `ws.$i.there`, can make `name`.

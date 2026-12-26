@@ -1,7 +1,7 @@
 //! The literal values a `.plm` file writes (colours, durations, text sizes) and the values it names
 //! with a `let`. Only the places where the language takes a name are told as nameable.
 
-use crate::core::plm::{Kind, Token, is_mark, name_of, written};
+use crate::core::plm::{Kind, Token, is_mark, name_of, spaced, written};
 use crate::model::facts::generated::says_generated;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -160,10 +160,11 @@ fn size_of(token: &Token) -> Option<(Key, &str)> {
 /// A token as written.
 fn text_of(token: &Token) -> String {
     match &token.kind {
-        Kind::Name(text) | Kind::Colour(text) | Kind::Number(text) => text.clone(),
+        Kind::Number(text) => spaced(text),
+        Kind::Name(text) | Kind::Colour(text) => text.clone(),
         Kind::Text { written, .. } => format!("\"{written}\""),
         Kind::Mark(mark) => (*mark).to_owned(),
-        Kind::Line => String::new(),
+        Kind::Line | Kind::Other(_) => String::new(),
     }
 }
 
@@ -187,6 +188,9 @@ fn shown_of(value: &[Token]) -> String {
 fn canonical_of(token: &Token) -> String {
     match &token.kind {
         Kind::Colour(written) => colour_key(written).map_or_else(|| written.clone(), |key| format!("#{key:08x}")),
+        Kind::Number(written) if written.ends_with('%') => {
+            written.strip_suffix('%').and_then(thousandths).map_or_else(|| text_of(token), |key| format!("{key}m %"))
+        }
         Kind::Number(written) => duration_key(written)
             .map(|key| format!("{key}us"))
             .or_else(|| size_of(token).map(|(key, _)| format!("{key}m")))
@@ -295,9 +299,10 @@ impl Walk<'_> {
         let shown = shown_of(value);
         let canonical: Vec<String> = value.iter().map(canonical_of).collect();
         let is_literal = !value.is_empty()
-            && value
-                .iter()
-                .all(|token| matches!(token.kind, Kind::Colour(_) | Kind::Number(_) | Kind::Mark("," | "-")));
+            && value.iter().all(|token| match &token.kind {
+                Kind::Number(written) => !written.ends_with('%'),
+                kind => matches!(kind, Kind::Colour(_) | Kind::Mark("," | "-")),
+            });
         self.found.declarations.push(Declaration {
             name: name.to_owned(),
             line: statement.first().map_or(0, |token| token.line),

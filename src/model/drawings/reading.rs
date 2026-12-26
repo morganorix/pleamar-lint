@@ -1,7 +1,7 @@
 //! The shapes and animations one `.plm` file writes. The statements are given: the file is cut once.
 
 use super::measure::{Atom, atoms};
-use crate::core::plm::{Kind, Token, is_mark, name_of};
+use crate::core::plm::{Kind, Token, is_mark, name_of, spaced};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The elements that are drawn and may have a `size:` or a `radius:` (language reference, §8).
@@ -177,13 +177,14 @@ fn length(words: &[Word]) -> usize {
 
 /// The tokens as written, one space between them.
 pub(in crate::model) fn written_of(tokens: &[Token]) -> String {
-    let each: Vec<&str> = tokens
+    let each: Vec<String> = tokens
         .iter()
         .map(|token| match &token.kind {
-            Kind::Name(text) | Kind::Colour(text) | Kind::Number(text) => text.as_str(),
-            Kind::Text { written, .. } => written.as_str(),
-            Kind::Mark(mark) => mark,
-            Kind::Line => "",
+            Kind::Number(text) => spaced(text),
+            Kind::Name(text) | Kind::Colour(text) => text.clone(),
+            Kind::Text { written, .. } => written.clone(),
+            Kind::Mark(mark) => (*mark).to_owned(),
+            Kind::Line | Kind::Other(_) => String::new(),
         })
         .collect();
     each.join(" ")
@@ -262,7 +263,11 @@ impl Walk {
         let mut rest = tokens.iter().enumerate().peekable();
         while let Some((at, token)) = rest.next() {
             let Kind::Name(first) = &token.kind else {
-                found.push(Word::Written(written_of(std::slice::from_ref(token))));
+                let written = written_of(std::slice::from_ref(token));
+                // A percentage counts as two words, the number and its `%`.
+                found.extend(written.strip_suffix(" %").map(|number| Word::Written(number.to_owned())));
+                let written = if written.ends_with(" %") { "%".to_owned() } else { written };
+                found.push(Word::Written(written));
                 continue;
             };
             if is_mark(tokens.get(at + 1), "(") {

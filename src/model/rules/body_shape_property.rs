@@ -2,25 +2,22 @@
 //! `body`: `opacity`, and `show` before pleamar 0.9.0-exp.12. The shape is drawn all the same. They work
 //! on the `body` itself, and on a shape outside a `body`.
 //!
-//! Option: `show_is_ignored` (the engine of the project is older than 0.9.0-exp.12). Quoted text and `//` comments are ignored.
+//! Read on the tree of the scene (`core::plm::tree`): texts and comments hold no property.
+//!
+//! Option: `show_is_ignored` (the engine of the project is older than 0.9.0-exp.12).
 
+use crate::core::plm::name_of;
+use crate::core::plm::tree::{Shape, Tree};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::common::{QUOTED, code_of, compiled};
-use crate::model::source::numbered_lines;
-use regex::Regex;
 use serde::Deserialize;
-use std::sync::LazyLock;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "body-shape-property";
 
 /// The shapes a `body` is made of.
 const SHAPES: &[&str] = &["ellipse", "box", "arc", "line", "path"];
-
-/// A brace, the end of a statement, or a word with the colon that makes it a property.
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| compiled(r"[{};]|([\p{L}_][\p{L}\p{M}\p{N}_]*)(\s*:)?|[^\s{};]"));
 
 /// Options of `body-shape-property`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -42,6 +39,26 @@ impl BodyShapeProperty {
     fn ignores(&self, word: &str) -> bool {
         word == "opacity" || (word == "show" && self.show_is_ignored)
     }
+
+    /// The findings of a scene already read.
+    #[must_use]
+    pub fn judge(&self, tree: &Tree<'_>) -> Vec<LineFinding> {
+        let mut findings = Vec::new();
+        for entry in &tree.entries {
+            let Shape::Property { name, .. } = entry.shape else { continue };
+            let Some(token) = tree.words.get(name) else { continue };
+            let Some(word) = name_of(Some(token)) else { continue };
+            if self.ignores(word) && in_body_shape(tree, entry.parent, word) {
+                findings.push(LineFinding::new(
+                    token.line,
+                    format!(
+                        "`{word}` has no effect on a shape inside a `body`: put it on the `body`, or move the shape"
+                    ),
+                ));
+            }
+        }
+        findings
+    }
 }
 
 impl Configurable for BodyShapeProperty {
@@ -58,48 +75,22 @@ impl Rule for BodyShapeProperty {
     }
 
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        let mut findings = Vec::new();
-        // The first word of each open block, and that of the statement being read.
-        let mut blocks: Vec<String> = Vec::new();
-        let mut statement: Option<String> = None;
-        for (number, line) in numbered_lines(text) {
-            let unquoted = QUOTED.replace_all(line, "\"\"");
-            // An opening brace may stand alone on its line: the statement survives the end of a line
-            // only for it.
-            let mut fresh = true;
-            for token in TOKEN.captures_iter(code_of(&unquoted, Some("//"))) {
-                let whole = token.get(0).map_or("", |found| found.as_str());
-                match whole {
-                    "{" => blocks.push(statement.take().unwrap_or_default()),
-                    "}" => {
-                        blocks.pop();
-                        statement = None;
-                    }
-                    ";" => statement = None,
-                    _ if fresh || statement.is_none() => {
-                        let word = token.get(1).map_or("", |found| found.as_str());
-                        if token.get(2).is_some() && self.ignores(word) && in_body_shape(&blocks, word) {
-                            findings.push(LineFinding::new(
-                                number,
-                                format!("`{word}` has no effect on a shape inside a `body`: put it on the `body`, or move the shape"),
-                            ));
-                        }
-                        statement = Some(word.to_owned());
-                    }
-                    _ => {}
-                }
-                fresh = false;
-            }
-        }
-        findings
+        self.judge(&Tree::read(text))
     }
 }
 
-/// Whether the innermost of the open `blocks` is a shape directly inside a `body`.
-fn in_body_shape(blocks: &[String], word: &str) -> bool {
+/// Whether the element `inner`, which holds the property `word`, is a shape directly inside a `body`.
+fn in_body_shape(tree: &Tree<'_>, inner: Option<usize>, word: &str) -> bool {
+    // The first word of an element says what it is.
+    let kind_of = |at: usize| {
+        let entry = tree.entries.get(at)?;
+        let Shape::Element { head, .. } = &entry.shape else { return None };
+        Some((name_of(tree.words.get(head.start)).unwrap_or_default(), entry.parent))
+    };
+    let Some((shape, outer)) = inner.and_then(kind_of) else { return false };
     // A `figure` in a `body` is a shape of it too: the engine does not read its `opacity`.
-    let is_shape = |shape: &str| SHAPES.contains(&shape) || (shape == "figure" && word == "opacity");
-    matches!(blocks, [.., outer, shape] if outer == "body" && is_shape(shape))
+    let is_shape = SHAPES.contains(&shape) || (shape == "figure" && word == "opacity");
+    is_shape && outer.and_then(kind_of).is_some_and(|(outer, _)| outer == "body")
 }
 
 #[cfg(test)]

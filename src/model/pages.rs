@@ -5,7 +5,7 @@
 //! a `surface` or `popup` block that draws something itself (§6, §8). A block shown according to
 //! a value may be a page too: that is only a doubt.
 
-use crate::core::plm::{Kind, Token, is_mark, name_of, tokens};
+use crate::core::plm::{Kind, Token, is_mark, name_of, split_tokens};
 use crate::model::answer::{Answer, Unread};
 use crate::model::drawings::written_of;
 use crate::model::facts::scenes::statements;
@@ -91,7 +91,7 @@ fn condition(statement: &[Token]) -> Option<(String, String)> {
 }
 
 fn read(text: &str) -> Read {
-    let all = tokens(text);
+    let all = split_tokens(text);
     let lines: BTreeSet<usize> = all.iter().filter(|token| token.kind != Kind::Line).map(|token| token.line).collect();
     let mut found = Read { code_lines: lines.len(), ..Read::default() };
     let mut shown: Vec<(String, String, Block)> = Vec::new();

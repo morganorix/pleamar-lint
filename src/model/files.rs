@@ -1,7 +1,7 @@
 //! What each file of a project writes, read once: what the steps that judge the values, the
 //! drawings and the instruction share.
 
-use crate::core::plm::tokens;
+use crate::core::plm::split_tokens;
 use crate::model::drawings::{Drawn, drawn_by};
 use crate::model::facts::links::Links;
 use crate::model::facts::scenes::statements;
@@ -30,7 +30,7 @@ impl<'files> Files<'files> {
             .collect();
         let (mut by_path, mut drawn) = (BTreeMap::new(), BTreeMap::new());
         for source in sources {
-            let cut = statements(&tokens(source.text));
+            let cut = statements(&split_tokens(source.text));
             by_path.insert(source.path, written_by(source.text, &cut, &components));
             drawn.insert(source.path, drawn_by(&cut));
         }

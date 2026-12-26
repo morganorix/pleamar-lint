@@ -2,7 +2,7 @@
 //! which files join them. Read by `captured-name` and by the map of `--structure`.
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
+use crate::core::plm::{Kind, Token, is_mark, name_of, split_tokens, written};
 use crate::model::facts::language::CURSORS;
 use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
@@ -401,13 +401,9 @@ pub(in crate::model) fn statements(all: &[Token]) -> Vec<(Vec<Token>, Option<&'s
             Kind::Line => {
                 let next = all.iter().skip(position + 1).find(|later| later.kind != Kind::Line);
                 let goes_on = |mark: &Kind| matches!(mark, Kind::Mark(mark) if !matches!(*mark, ")" | "]" | "{" | "}" | ";" | "~"));
-                // `->` closes the declaration of an event, and the `%` of `50%` is the unit of its number:
-                // nothing follows either. `%` is never an operator (language reference §2: the remainder is `mod`).
-                let is_unit = matches!(current.as_slice(), [.., number, sign]
-                    if matches!(number.kind, Kind::Number(_)) && sign.kind == Kind::Mark("%"));
-                let open =
-                    current.last().is_some_and(|last| goes_on(&last.kind) && last.kind != Kind::Mark("->") && !is_unit)
-                        || next.is_some_and(|later| goes_on(&later.kind) || later.kind == Kind::Mark("{"));
+                // `->` closes the declaration of an event: nothing follows it.
+                let open = current.last().is_some_and(|last| goes_on(&last.kind) && last.kind != Kind::Mark("->"))
+                    || next.is_some_and(|later| goes_on(&later.kind) || later.kind == Kind::Mark("{"));
                 if depth == 0 && !open {
                     found.push((std::mem::take(&mut current), None));
                 }
@@ -920,7 +916,7 @@ fn default_of(statement: &[Token]) -> Option<&[Token]> {
 /// What `files` declare, read and call.
 pub(in crate::model) fn read_scenes(files: &[Source<'_>]) -> Scenes {
     let mut scenes = Scenes::default();
-    let all: Vec<Vec<Token>> = files.iter().map(|source| tokens(source.text)).collect();
+    let all: Vec<Vec<Token>> = files.iter().map(|source| split_tokens(source.text)).collect();
     // The names of the components first: a call may be written before its component.
     for (number, file) in all.iter().enumerate() {
         for pair in file.windows(2) {

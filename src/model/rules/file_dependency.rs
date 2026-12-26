@@ -9,7 +9,7 @@ use crate::core::path::extension;
 use crate::model::ReadFile;
 use crate::model::configuration::NoOptions;
 use crate::model::facts::links::Links;
-use crate::model::facts::requires::{Missing, Requires, module_file};
+use crate::model::facts::requires::{Missing, Requires, is_module_name, module_file};
 use crate::model::finding::LineFinding;
 use crate::model::imports::unused_imports;
 use crate::model::layers::{Below, FileLink, Folder, folders, layers, shortest};
@@ -117,6 +117,11 @@ fn folder_circles<'map>(folders: &'map [Folder], verb: &str) -> Vec<(Vec<&'map s
 /// The message of a `require` that finds no file.
 fn not_found(one: &Missing<'_>) -> String {
     let Missing { module, folders, .. } = one;
+    if !is_module_name(module) {
+        return format!(
+            "`require(\"{module}\")` is refused by the engine: name the file from the folder of the scene's logic, without `.`, `..` nor extension"
+        );
+    }
     let folder = folders.first().copied().unwrap_or_default();
     let place = if folder.is_empty() { String::new() } else { format!(", `{folder}`") };
     format!(
@@ -179,7 +184,8 @@ impl<'files> Dependencies<'_, 'files> {
         let circles = circles(&links);
         let mut found = self.of_folders(&links, "require", &circles, &[]);
         let is_unread = |one: &Missing<'_>| {
-            one.folders.iter().any(|folder| self.maps.is_unread_file(NAME, &module_file(folder, one.module)))
+            let mut files = one.folders.iter().filter_map(|folder| module_file(folder, one.module));
+            files.any(|file| self.maps.is_unread_file(NAME, &file))
         };
         let missing = requires.missing.iter().filter(|one| !is_unread(one));
         found.extend(missing.map(|one| (one.file, LineFinding::new(one.line, not_found(one)))));

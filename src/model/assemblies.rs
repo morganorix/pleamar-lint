@@ -9,6 +9,7 @@ use crate::model::blocks::{Call, Reader, Sites, Written, walk};
 use crate::model::drawings::{Spot, written_of};
 use crate::model::facts::outline::words_of;
 use crate::model::facts::scenes::{names_in, root_of};
+use crate::model::facts::secrets::without_keys;
 use crate::model::files::Files;
 use crate::model::sequence::{Near, Sequence};
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
@@ -364,7 +365,7 @@ fn fit_of(own: &Run, body: &Body, length: usize, places: &[Vec<&Item>]) -> Optio
     let mut all = places.to_vec();
     all.push(own.items.iter().collect());
     let own_values: Vec<String> =
-        compared(&all).0.into_iter().filter(|one| !depends(one)).map(|one| one.told).collect();
+        compared(&all).0.into_iter().filter(|one| !depends(one)).map(|one| without_keys(one.told)).collect();
     if own_values.is_empty() {
         return Some(Fit::Original);
     }
@@ -500,8 +501,8 @@ fn described(runs: &[Run], map: &Construction, strokes: &BTreeSet<usize>, one: C
     let sequence = Sequence {
         calls: places.first().into_iter().flatten().map(|item| item.name.clone()).collect(),
         places: spots,
-        varies: varies.into_iter().map(|one| one.told).collect(),
-        fixed,
+        varies: varies.into_iter().map(|one| without_keys(one.told)).collect(),
+        fixed: fixed.into_iter().map(without_keys).collect(),
         original: original.map(|unit| unit.name.clone()),
         original_in: original.map(|unit| unit.path.clone()),
         near,

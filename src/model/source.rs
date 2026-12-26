@@ -15,6 +15,11 @@ pub fn numbered_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.strip_suffix('\n').unwrap_or(text).split('\n').enumerate().map(|(index, line)| (index + 1, line))
 }
 
+/// The line of `text`, from 1, that holds the byte `offset`.
+pub(in crate::model) fn line_of(text: &str, offset: usize) -> usize {
+    text.bytes().take(offset).filter(|&byte| byte == b'\n').count() + 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

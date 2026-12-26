@@ -40,6 +40,7 @@ use crate::model::ReadFile;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
 use crate::model::facts::language;
+use crate::model::facts::secrets::without_keys;
 use crate::model::finding::{Finding, LineFinding};
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
@@ -244,14 +245,20 @@ fn source_of(lines: &[&str], line: usize) -> String {
     line.checked_sub(1).and_then(|index| lines.get(index)).copied().unwrap_or_default().to_owned()
 }
 
-/// A finding of the file `path`, whose trimmed `lines` are given; the known keys it quotes are hidden.
-fn located<'file>(path: &'file str, lines: &'file [&str]) -> impl Fn(usize, &'static str, String) -> Finding + 'file {
+/// A finding of the file `path`, whose trimmed `lines` are given; `hidden` takes the secrets out of
+/// what it quotes.
+fn located<'file>(
+    path: &'file str,
+    lines: &'file [&str],
+    hidden: impl Fn(String) -> String + 'file,
+) -> impl Fn(usize, &'static str, String) -> Finding + 'file {
+    let hidden = move |text| without_keys(hidden(text));
     move |line, rule, message| Finding {
         path: path.to_owned(),
         line,
         rule,
-        message: written_secret::hidden(message),
-        source: written_secret::hidden(source_of(lines, line)),
+        message: hidden(message),
+        source: hidden(source_of(lines, line)),
         doubt: false,
     }
 }
@@ -303,7 +310,7 @@ pub fn check_read_file(file: &ReadFile<'_>, rules: &[ActiveRule], context: Conte
     let Source { path: relative_path, text } = file.source();
     let (exceptions, malformed) = exceptions_of(relative_path, text, context.known_rules);
     let lines = trimmed_lines(text);
-    let finding = located(relative_path, &lines);
+    let finding = located(relative_path, &lines, |quoted| file.secrets().hide(quoted));
     let mut findings: Vec<Finding> =
         malformed.into_iter().map(|found| finding(found.line, exception::RULE, found.message)).collect();
     let mut used = BTreeSet::new();
@@ -348,7 +355,7 @@ pub fn check_read_together<'files>(
         Some(rule) => rule.check_read_files(files, maps),
         None => active.rule().check_files(files),
     };
-    check_found(active, files, &found, known_rules)
+    found_together(active, files, &found, known_rules, maps)
 }
 
 /// Like [`check_together`], with the findings `found` already made (those of a rule that runs a
@@ -360,11 +367,25 @@ pub fn check_found(
     found: &[(usize, LineFinding)],
     known_rules: &[&str],
 ) -> Vec<Finding> {
+    found_together(active, files, found, known_rules, &Maps::default())
+}
+
+/// [`check_found`], the files being those that `maps` read. What a finding quotes may come from any
+/// of them.
+fn found_together<'files>(
+    active: &ActiveRule,
+    files: &[Source<'files>],
+    found: &[(usize, LineFinding)],
+    known_rules: &[&str],
+    maps: &Maps<'files>,
+) -> Vec<Finding> {
+    let reads = maps.read(files);
+    let hidden = |quoted| reads.iter().fold(quoted, |shown, file| file.secrets().hide(shown));
     let mut findings = Vec::new();
     for (index, source) in files.iter().enumerate() {
         let (exceptions, _) = exceptions_of(source.path, source.text, known_rules);
         let lines = trimmed_lines(source.text);
-        let finding = located(source.path, &lines);
+        let finding = located(source.path, &lines, hidden);
         let mut used = BTreeSet::new();
         let own = found.iter().filter(|(found_index, _)| *found_index == index).map(|(_, one)| one.clone());
         let kept = unsilenced(&exceptions, active.name(), own, &mut used);

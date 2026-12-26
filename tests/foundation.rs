@@ -229,6 +229,23 @@ fn a_piece_that_two_folders_call_is_to_put_in_a_common_one() {
 }
 
 #[test]
+fn a_piece_that_is_already_at_the_root_is_not_to_move_there() {
+    let menu = scene("Menu", &["Tile.plm", "two/A.plm", "three/B.plm"], &["A", "B"]);
+    let red = lines(&["1", "2", "3"], "  box { at: 0, 0; size: ", ", 9; color: #ff0000 }");
+    let menu = menu.replace("  A()", &format!("{red}  A()"));
+    let files = [
+        ("menu.plm", menu),
+        ("Tile.plm", component("Tile", &[], &[])),
+        ("Knob.plm", component("Knob", &[], &[])),
+        ("two/A.plm", component("A", &["../Tile.plm", "../Knob.plm"], &["Tile", "Knob"])),
+        ("three/B.plm", component("B", &["../Tile.plm", "../Knob.plm"], &["Tile", "Knob"])),
+    ];
+    let all = foundation("root", &files.each_ref().map(|(path, content)| (*path, content.as_str()))).join("\n");
+    assert!(all.contains("generic components: `./`"), "{all}");
+    assert!(!all.contains("to put in `./`"), "{all}");
+}
+
+#[test]
 fn the_json_holds_the_verdict_and_what_to_aim_at() {
     let said = Project::new("json", &[("bar.plm", UNNAMED)]).structure(&["--format", "json"]);
     let (_, said) = said.split_once("\"foundation\":").unwrap_or_else(|| panic!("{said}"));

@@ -5,6 +5,7 @@
 use crate::core::pattern::Pattern;
 use crate::model::level::{Level, Levels};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
+use crate::model::source::line_of;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -466,11 +467,6 @@ fn validate(name: &str, configured: &ConfiguredRule) -> Result<(), ParseError> {
         Some((text, fault)) => Err(refused(format!("pattern `{text}`: {fault}"))),
         None => Ok(()),
     }
-}
-
-/// Line (from 1) of the byte `offset` in `text`.
-fn line_of(text: &str, offset: usize) -> usize {
-    text.as_bytes().iter().take(offset).filter(|&&byte| byte == b'\n').count() + 1
 }
 
 #[cfg(test)]

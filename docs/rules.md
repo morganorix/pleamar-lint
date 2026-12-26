@@ -909,8 +909,9 @@ reads the `.plm` and the `.luau` files together; it has no option.
 
 - **A `require` that finds no file** is a **fault**. The engine looks for a module from the folder of the logic that a
   scene or a library starts (`app/s.luau` for `app/s.plm`), whatever the file that asks for it; one of these folders is
-  enough. Not judged: a path that is computed (`require("page/" .. name)`), a file that no scene reaches, a `require`
-  under `pcall` or `xpcall`.
+  enough. A name that the engine refuses (`./b`, `../b`, `b.luau`) is one too, even when that file exists. Not judged:
+  a path that is computed (`require("page/" .. name)`), a file that no scene reaches, a `require` under `pcall` or
+  `xpcall`.
 - **Luau files that require each other in a circle**: one **fault** per circle, on its first `require` in the order of
   the paths; the message gives the round.
 - **An `import` that serves no scene** is a **fault**: no name of the library, nor of what it alone brings, is read in
@@ -947,7 +948,7 @@ of a scene, which the engine gives to `sh -c`.
 | a written text, a number, `tonumber(...)`, `#list`, a calculation, a choice between written texts, a loop over a written list of texts, a parameter that every call gives as a written text | nothing |
 | any other parameter, a field, what the logic receives from outside | **fault** |
 | the result of another function, which may protect it | **doubt** |
-| what cannot be read; a whole script or list of arguments that comes from a variable | **doubt** |
+| what cannot be read; a whole script or list of arguments that comes from a variable, or a list that is changed after it is written | **doubt** |
 
 **Options:** `runners`: the names of the functions or methods that start a program (default `["run", "spawn"]`). Add those
 of the project, or what they start is not checked: `options = { runners = ["run", "spawn", "start"] }`.
@@ -977,7 +978,8 @@ the `launch "..."` of the scenes.
   bit (`1777`), nor for `+w` alone, which the system limits.
 - **An address in `http://`** is a **doubt** (CWE-319), unless it is the machine itself (`localhost`, `127.0.0.1`).
 
-A line whose place in the script is not sure gives a doubt instead of a fault. Comments, texts that are only shown
+The program that `find` starts (`-exec`, `-execdir`, `-ok`, `-okdir`) is read too. A line whose place in the script is
+not sure (a quote never closed, commands held in each other more than 32 deep) gives a doubt instead of a fault. Comments, texts that are only shown
 (`echo`) and here-documents say nothing.
 
 **Options:** `runners`, as for [`injected-command`](#injected-command).
@@ -1006,8 +1008,10 @@ keeps it. Any text file can be given to the rule; comments are read too.
 - **A name that says a secret** (`password`, `token`, `apiKey`...) and receives a text of 12 characters or more, without
   space, that mixes letters and digits, is a **doubt**.
 
-The secret is never repeated, in no output, in the cache nor in the baseline: a finding holds the kind of the key with its
-fingerprint, or the name that receives the text. The rule has no option.
+The secret is not repeated in a finding, in the cache nor in the baseline: a finding holds the kind of the key with its
+fingerprint, or the name that receives the text. The findings of the other rules show `<GitHub token>` or
+``<text of `password`>`` instead, also where they cut it; only the last line of a private key, when it is shorter than 12
+characters, can be quoted. The rule has no option.
 
 Faulty: `local API_TOKEN = "..."` with a real token.
 Correct: the token is read from a file out of the project, and the one that was written is revoked: removing the line

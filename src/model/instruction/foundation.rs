@@ -491,7 +491,7 @@ impl Placement<'_> {
                 |folder| Aim { path: written(folder), is_new: false },
             );
             let to = home.path.clone();
-            let outside = units.into_iter().filter(|unit| !unit.path.starts_with(&to));
+            let outside = units.into_iter().filter(|unit| !is_inside(&unit.path, &to));
             stage.pieces.extend(outside.map(|unit| Displaced {
                 name: unit.name.clone(),
                 path: unit.path.clone(),
@@ -548,6 +548,11 @@ impl Placement<'_> {
         let aims = kept.into_iter().map(|folder| Aim { path: written(folder), is_new: false }).collect();
         Stage { role: StageRole::Pages, aims, pieces: Vec::new() }
     }
+}
+
+/// Whether the file `path` is somewhere under `folder`, written as [`written`] does.
+fn is_inside(path: &str, folder: &str) -> bool {
+    folder == "./" || path.starts_with(folder)
 }
 
 /// `folder` with its last `/`, the root being `./`.

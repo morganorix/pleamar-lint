@@ -13,7 +13,7 @@
 use crate::core::path::extension;
 use crate::core::plm::Kind;
 use crate::core::script::is_shell;
-use crate::core::shell::{Command, Word, commands};
+use crate::core::shell::{Command, Redirection, Word, commands};
 use crate::model::facts::commands::{Interpreter, Script, launches, starts};
 use crate::model::facts::luau_project::Project;
 use crate::model::finding::LineFinding;
@@ -22,6 +22,7 @@ use crate::model::maps::{Maps, logic};
 use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::runner_names;
 use crate::model::source::Source;
+use core::net::Ipv4Addr;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -102,6 +103,9 @@ const DOWNLOADERS: [Downloader; 2] = [
     },
 ];
 
+/// The options of `find` that start the program after them.
+const FIND_STARTS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
+
 /// What a command that downloads asks for.
 #[derive(Debug, Default)]
 struct Download<'command> {
@@ -111,7 +115,7 @@ struct Download<'command> {
 
 /// The program of `command`, without its folder, and the words after it.
 fn invoked(command: &Command) -> Option<(&str, Vec<&Word>)> {
-    let mut words = command.words.iter().filter(|word| !word.is_target).peekable();
+    let mut words = command.words.iter().filter(|word| word.redirection.is_none()).peekable();
     let mut is_prefixed = false;
     while let Some(word) = words.next() {
         let text = word.text.as_str();
@@ -121,7 +125,10 @@ fn invoked(command: &Command) -> Option<(&str, Vec<&Word>)> {
         if is_assignment {
             continue;
         }
-        if BEFORE_PROGRAM.contains(&text) {
+        // `command -v name` only looks for a program.
+        let is_search = text == "command"
+            && words.peek().is_some_and(|next| next.text.starts_with('-') && next.text.contains(['v', 'V']));
+        if BEFORE_PROGRAM.contains(&text) && !is_search {
             is_prefixed = true;
             continue;
         }
@@ -149,7 +156,8 @@ fn download(command: &Command) -> Option<(Downloader, Download<'_>)> {
             continue;
         }
         if text.starts_with("--") {
-            let option = text.split_once('=').map_or(text, |(option, _)| option);
+            let (option, value) = text.split_once('=').unwrap_or((text, ""));
+            found.addresses.extend(Some(value).filter(|value| option == "--url" && !value.is_empty()));
             is_value = option == text && downloader.long_valued.contains(&option);
             found.options.push(option.to_owned());
         } else if let Some(letters) = text.strip_prefix('-').filter(|letters| !letters.is_empty()) {
@@ -178,7 +186,8 @@ fn host(address: &str) -> &str {
 /// Whether `address` is on the machine that runs the script.
 fn is_local(address: &str) -> bool {
     let host = host(address);
-    matches!(host, "localhost" | "::1" | "0.0.0.0") || host.starts_with("127.") || host.ends_with(".localhost")
+    let is_own = |number: Ipv4Addr| number.is_loopback() || number.is_unspecified();
+    matches!(host, "localhost" | "::1") || host.ends_with(".localhost") || host.parse().is_ok_and(is_own)
 }
 
 /// Whether `command` downloads from another machine, or may do so.
@@ -207,8 +216,9 @@ fn runs_input(name: &str, words: &[&Word]) -> bool {
         if matches!(text, "-" | "-s" | "/dev/stdin") {
             return true;
         }
-        // `sh -n` reads without running.
-        if interpreter.takes_script(text) || text == "-n" || text == "--version" || !text.starts_with(['-', '+']) {
+        // `sh -n` reads without running, `python -m json.tool` runs the module.
+        let is_other = text == "-n" || interpreter.name == "python" && text.starts_with("-m");
+        if interpreter.takes_script(text) || is_other || text == "--version" || !text.starts_with(['-', '+']) {
             return false;
         }
         is_value = Interpreter::is_valued(text);
@@ -260,6 +270,17 @@ fn mode<'words>(words: &[&'words Word]) -> Option<&'words str> {
     words.iter().map(|word| word.text.as_str()).find(|text| !text.starts_with('-'))
 }
 
+/// The commands that `find` starts, when `command` is one.
+fn found_and_started(command: &Command) -> Vec<Command> {
+    let Some(("find", words)) = invoked(command) else { return Vec::new() };
+    let starts = words.iter().enumerate().filter(|(_, word)| FIND_STARTS.contains(&word.text.as_str()));
+    let started = starts.map(|(at, _)| {
+        let words = words.iter().skip(at + 1).take_while(|word| !matches!(word.text.as_str(), ";" | "+"));
+        Command { words: words.map(|&word| word.clone()).collect(), is_piped: false, ..*command }
+    });
+    started.collect()
+}
+
 /// What to say of the commands `script`, one after the other.
 fn faults(script: &[Command], found: &mut Vec<LineFinding>) {
     // The line of the download whose output the next command reads.
@@ -268,6 +289,7 @@ fn faults(script: &[Command], found: &mut Vec<LineFinding>) {
         for word in &command.words {
             faults(&word.commands, found);
         }
+        faults(&found_and_started(command), found);
         let line = command.line;
         let mut fault = |line: usize, message: String| {
             found.push(if command.in_doubt {
@@ -280,7 +302,11 @@ fn faults(script: &[Command], found: &mut Vec<LineFinding>) {
             arriving = None;
         }
         let Some((name, words)) = invoked(command) else { continue };
+        // `sh < <(curl …)`, `sh <<< "$(curl …)"`
+        let is_read =
+            command.words.iter().any(|word| word.redirection == Some(Redirection::Read) && holds_download(word));
         let is_run = runs_download(name, &words)
+            || is_read && runs_input(name, &words)
             || command.words.first().is_some_and(|word| word.text == "$()" && holds_download(word));
         if let Some(line) = arriving.filter(|_| runs_input(name, &words)).or(is_run.then_some(line)) {
             let by = if name == "$()" { "the shell" } else { name };
@@ -341,18 +367,26 @@ fn faults_of_logic(project: &Project<'_, '_>, runners: &BTreeSet<String>) -> Vec
     for start in starts(project, runners) {
         for list in start.lists.iter().flatten() {
             let mut direct = Vec::new();
-            let texts = list.iter().map(|&place| project.script_text(place).map_or_else(String::new, |(_, text)| text));
+            let texts =
+                list.items.iter().map(|&place| project.script_text(place).map_or_else(String::new, |(_, text)| text));
             faults(&[Command::started(start.line, &start.program, texts)], &mut direct);
             found.extend(direct.into_iter().map(|one| (start.file, one)));
         }
         let Some(interpreter) = start.interpreter().filter(|one| one.is_shell) else { continue };
         for script in start.scripts(project, interpreter) {
-            let Script::Given(place, _) = script else { continue };
+            let Script::Given { place, is_sure, .. } = script else { continue };
             let Some((at, text)) = project.script_text(place) else { continue };
             let Some(code) = project.code(at.file) else { continue };
-            let is_long = code.text(at.from).starts_with(['[', '`']);
-            let said = faults_of(&text, code.line(at.from), is_long);
-            found.extend(said.into_iter().map(|one| (at.file, one)));
+            // Only a text in long brackets has the lines of the file.
+            let is_long = code.text(at.from).starts_with('[');
+            let said = faults_of(&text, code.line(at.from), is_long).into_iter();
+            let asked = |one: LineFinding| {
+                if is_sure || one.is_doubt() {
+                    return one;
+                }
+                LineFinding::doubt(one.line, format!("{}. Is it this script that runs?", one.message))
+            };
+            found.extend(said.map(|one| (at.file, asked(one))));
         }
     }
     found

@@ -62,10 +62,16 @@ pub(in crate::model) struct Missing<'files> {
     pub folders: BTreeSet<&'files str>,
 }
 
-/// The file of `module` looked for from `folder`.
-pub(in crate::model) fn module_file(folder: &str, module: &str) -> String {
+/// Whether the engine looks for a file named `module`: it refuses `..`, `.`, full paths and extensions.
+pub(in crate::model) fn is_module_name(module: &str) -> bool {
+    let holds = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-');
+    module.split('/').all(|step| !step.is_empty() && step.chars().all(holds))
+}
+
+/// The file of `module` looked for from `folder`, when the engine looks for one.
+pub(in crate::model) fn module_file(folder: &str, module: &str) -> Option<String> {
     let slash = if folder.is_empty() { "" } else { "/" };
-    format!("{folder}{slash}{module}.luau")
+    is_module_name(module).then(|| format!("{folder}{slash}{module}.luau"))
 }
 
 /// How the Luau files are joined.
@@ -85,7 +91,7 @@ impl<'files> Requires<'files> {
         let asked: Vec<Vec<Asked<'files>>> =
             reads.iter().map(|file| if file.is_logic() { asked(file.code()) } else { Vec::new() }).collect();
         let of = |file: usize| asked.get(file).into_iter().flatten();
-        let found = |folder: &str, module: &str| links.number(&module_file(folder, module));
+        let found = |folder: &str, module: &str| links.number(&module_file(folder, module)?);
         let folder_of = |file: usize| links.files.get(file).map_or("", |source| parent_folder(source.path));
         let mut folders: BTreeMap<usize, BTreeSet<&'files str>> = BTreeMap::new();
         for &start in starts {

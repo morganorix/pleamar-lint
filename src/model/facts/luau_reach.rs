@@ -59,6 +59,23 @@ impl Reach {
     }
 }
 
+/// What happens to a list after it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::model) enum Later {
+    Nothing,
+    /// Values are added after the ones it has.
+    Appended,
+    /// The ones it has may be replaced or removed.
+    Replaced,
+}
+
+/// A list that an expression may be.
+#[derive(Debug, Clone)]
+pub(in crate::model) struct List {
+    pub items: Vec<Place>,
+    pub later: Later,
+}
+
 /// The names already followed: the file, the start of what binds them, and the name.
 type Seen = BTreeSet<(usize, usize, String)>;
 
@@ -202,8 +219,24 @@ impl Project<'_, '_> {
             [class, name] if self.constant(class, name).is_some() => {
                 self.constant(class, name).map_or(Reach::Written, |value| self.reach_of(value, seen))
             }
-            _ => Reach::Outside(hole.to_owned()),
+            ["self", name] => self.reach_of_own_field(place.file, name, hole, seen),
+            [name, ..] if self.is_parameter(place, name) => Reach::Outside(hole.to_owned()),
+            _ => Reach::Unknown(hole.to_owned()),
         }
+    }
+
+    /// What reaches the field `name` of the object itself, which the file `file` reads as `cited`.
+    fn reach_of_own_field(&self, file: usize, name: &str, cited: &str, seen: &mut Seen) -> Reach {
+        let values = self.field_values(file, name).filter(|values| !values.is_empty());
+        let is_written = values.is_some_and(|values| self.worst(values.into_iter(), seen) == Reach::Written);
+        if is_written { Reach::Written } else { Reach::Outside(cited.to_owned()) }
+    }
+
+    /// Whether `name`, read at `place`, is a parameter.
+    fn is_parameter(&self, place: Place, name: &str) -> bool {
+        let known = self.code(place.file).zip(self.blocks(place.file));
+        let origin = known.and_then(|(code, blocks)| blocks.origin_of(code, name, place.from));
+        matches!(origin, Some(Origin::Parameter { .. }))
     }
 
     /// What reaches `name`, read in the word at `place`.
@@ -247,23 +280,38 @@ impl Project<'_, '_> {
     /// Whether the parameter at `position` of the function `number` is a number, or only receives values
     /// written in the code.
     fn is_all_written(&self, file: usize, number: usize, position: usize, seen: &mut Seen) -> bool {
-        let Some((code, blocks)) = self.code(file).zip(self.blocks(file)) else { return false };
-        let Some(function) = blocks.functions.get(number) else { return false };
-        let shift = usize::from(function.is_method);
-        let name = position.checked_sub(shift).and_then(|rank| function.parameters.get(rank));
-        let open = code.opening_of(function.closing).unwrap_or(function.closing);
-        let is_number = (open..function.closing).any(|index| {
-            Some(&code.text(index)) == name
-                && code.text(index + 1) == ":"
-                && matches!(code.text(index + 2), "number" | "boolean")
-        });
-        let Some((calls, _)) = self.calls(file, number).filter(|_| !is_number) else { return is_number };
+        if matches!(self.parameter_type(file, number, position), Some("number" | "boolean")) {
+            return true;
+        }
+        let Some((calls, _)) = self.calls(file, number) else { return false };
         !calls.is_empty()
             && calls.iter().all(|call| match call.given(position) {
                 Given::Value(place) => self.reach_of(place, seen) == Reach::Written,
                 Given::Nothing => true,
                 Given::Unknown => false,
             })
+    }
+
+    /// The first word of the type written after the parameter at `position` of the function `number`.
+    fn parameter_type(&self, file: usize, number: usize, position: usize) -> Option<&str> {
+        let (code, blocks) = self.code(file).zip(self.blocks(file))?;
+        let function = blocks.functions.get(number)?;
+        let name = function.parameters.get(position.checked_sub(usize::from(function.is_method))?)?;
+        let open = code.opening_of(function.closing).unwrap_or(function.closing);
+        let written = (open..function.closing).find(|&at| code.text(at) == *name && code.text(at + 1) == ":")?;
+        Some(code.text(written + 2))
+    }
+
+    /// Whether the expression at `place` is a text for sure: any other object may have a method named
+    /// as those of a text.
+    fn is_text(&self, place: Place, seen: &mut Seen) -> bool {
+        let known = self.code(place.file).zip(self.blocks(place.file)).filter(|_| place.to == place.from + 1);
+        match known.and_then(|(code, blocks)| blocks.origin(code, place.from)) {
+            Some(Origin::Parameter { function, position }) => {
+                self.parameter_type(place.file, function, position) == Some("string")
+            }
+            _ => self.reach_of(place, seen) == Reach::Written,
+        }
     }
 
     /// What reaches the values of the list at `place`, `pairs(…)` and `ipairs(…)` left out.
@@ -304,7 +352,12 @@ impl Project<'_, '_> {
             _ if open == place.from + 1 && name == "tostring" => {
                 return given.first().map_or_else(unknown, |one| self.reach_of(*one, seen));
             }
-            _ if is_method => given.insert(0, owner),
+            _ if is_method => {
+                if MEASURES.contains(&name) && !self.is_text(owner, seen) {
+                    return unknown();
+                }
+                given.insert(0, owner);
+            }
             _ => return unknown(),
         }
         if MEASURES.contains(&name) {
@@ -332,9 +385,7 @@ impl Project<'_, '_> {
                 return self.reach_of(value, seen);
             }
             if owner.to == place.from + 1 && code.text(place.from) == "self" {
-                let values = self.field_values(place.file, code.text(last)).filter(|values| !values.is_empty());
-                let is_written = values.is_some_and(|values| self.worst(values.into_iter(), seen) == Reach::Written);
-                return if is_written { Reach::Written } else { Reach::Outside(cited) };
+                return self.reach_of_own_field(place.file, code.text(last), &cited, seen);
             }
         }
         match self.is_followed(place) {
@@ -345,20 +396,23 @@ impl Project<'_, '_> {
         }
     }
 
-    /// The lists that the expression at `place` may be, each with its items; nothing when one of them
-    /// is not written in the code. What is added to a list after it is written is left out.
-    pub(in crate::model) fn lists(&self, place: Place) -> Option<Vec<Vec<Place>>> {
+    /// The lists that the expression at `place` may be; nothing when one of them is not written in the
+    /// code. What a list becomes in another function that receives it is not followed.
+    pub(in crate::model) fn lists(&self, place: Place) -> Option<Vec<List>> {
         self.lists_of(place, &mut Seen::new())
     }
 
-    fn lists_of(&self, place: Place, seen: &mut Seen) -> Option<Vec<Vec<Place>>> {
+    fn lists_of(&self, place: Place, seen: &mut Seen) -> Option<Vec<List>> {
         let code = self.code(place.file)?;
         let choices = self.alternatives(place);
         if choices.as_slice() != [place] {
             return self.all_lists(choices.into_iter(), seen);
         }
         match code.text(place.from) {
-            "{" if code.skip(place.from) == place.to => return Some(vec![self.items(place.file, place.from)?.0]),
+            "{" if code.skip(place.from) == place.to => {
+                let (items, _) = self.items(place.file, place.from)?;
+                return Some(vec![List { items, later: Later::Nothing }]);
+            }
             "(" if code.skip(place.from) == place.to => {
                 return self.lists_of(Place { from: place.from + 1, to: place.to - 1, ..place }, seen);
             }
@@ -382,10 +436,37 @@ impl Project<'_, '_> {
         let starts = first.into_iter().chain(bound.writes.iter().map(|index| index + 2));
         let values = starts.map(|from| Place { file: place.file, from, to: self.value_end(place.file, from) });
         // An empty list is filled somewhere else.
-        self.all_lists(values, seen).filter(|lists| lists.iter().all(|items| !items.is_empty()))
+        let mut lists = self.all_lists(values, seen).filter(|lists| lists.iter().all(|list| !list.items.is_empty()))?;
+        let later = self.later(place.file, bound.from, name);
+        for list in &mut lists {
+            list.later = list.later.max(later);
+        }
+        Some(lists)
     }
 
-    fn all_lists(&self, places: impl Iterator<Item = Place>, seen: &mut Seen) -> Option<Vec<Vec<Place>>> {
+    /// What the file `file` does with the list `name`, bound at `from`, after it is written.
+    fn later(&self, file: usize, from: usize, name: &str) -> Later {
+        let Some((code, blocks)) = self.code(file).zip(self.blocks(file)) else { return Later::Nothing };
+        let changes = (0..code.count()).filter(|&index| {
+            code.text(index) == name
+                && !code.is_field(index)
+                && code.is_changed(index)
+                && blocks.bound(code, name, index).is_some_and(|bound| bound.from == from)
+        });
+        let is_added = |index: usize| {
+            // `table.insert(name, value)`, `name[#name + 1] = value`
+            let is_inserted = index.checked_sub(2).is_some_and(|function| {
+                code.text(function) == "insert"
+                    && self.items(file, function + 1).is_some_and(|(items, _)| items.len() == 2)
+            });
+            let after = ["[", "#", name, "+", "1", "]", "="];
+            is_inserted || after.iter().zip(index + 1..).all(|(&awaited, at)| code.text(at) == awaited)
+        };
+        let done = changes.map(|index| if is_added(index) { Later::Appended } else { Later::Replaced });
+        done.max().unwrap_or(Later::Nothing)
+    }
+
+    fn all_lists(&self, places: impl Iterator<Item = Place>, seen: &mut Seen) -> Option<Vec<List>> {
         let lists = places.map(|place| self.lists_of(place, seen)).collect::<Option<Vec<_>>>()?;
         Some(lists.into_iter().flatten().collect())
     }

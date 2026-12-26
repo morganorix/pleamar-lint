@@ -46,15 +46,15 @@ fn finding(project: &Project<'_, '_>, one: &Start, interpreter: Interpreter, scr
                 "`{name}` receives its arguments from `{arguments}`, which cannot be read here: do they hold a script made of a value from outside?"
             ),
         )),
-        Script::Given(place, option) => match project.reach(*place) {
+        Script::Given { place, option, is_sure } => match project.reach(*place) {
             Reach::Written => None,
-            Reach::Outside(value) => Some(LineFinding::new(
+            Reach::Outside(value) if *is_sure => Some(LineFinding::new(
                 one.line,
                 format!(
                     "`{value}` comes from outside and is part of the script of `{name} {option}`, which runs whatever it contains: {remedy}"
                 ),
             )),
-            Reach::Unknown(value) => Some(LineFinding::doubt(
+            Reach::Outside(value) | Reach::Unknown(value) => Some(LineFinding::doubt(
                 one.line,
                 format!(
                     "`{value}` is part of the script of `{name} {option}` and cannot be read here: can it hold a value from outside? If so, {remedy}"

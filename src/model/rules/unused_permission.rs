@@ -72,7 +72,7 @@ fn is_computed(code: &LuauCode<'_>, index: usize, kind: &str) -> bool {
         "services" if word == "sys" && code.text(index + 1) == "." => index + 2,
         _ => return false,
     };
-    code.text(called + 1) == "(" && content(code.text(called + 2)).is_none()
+    code.text(called + 1) == "(" && code.text(called + 2) != ")" && content(code.text(called + 2)).is_none()
 }
 
 /// The path of the file `file` of `reads`.

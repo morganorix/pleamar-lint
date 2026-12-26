@@ -3,6 +3,9 @@
 
 use crate::core::script::shell_states;
 
+/// How many commands may hold each other; past it, what they hold is read as if it stood beside them.
+const DEEPEST: usize = 32;
+
 /// One command of a script.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Command {
@@ -22,8 +25,17 @@ pub(crate) struct Word {
     pub text: String,
     /// The commands whose output it holds.
     pub commands: Vec<Command>,
-    /// The file of a redirection.
-    pub is_target: bool,
+    /// What a redirection does with it, when it is the file of one.
+    pub redirection: Option<Redirection>,
+}
+
+/// What a redirection does with its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Redirection {
+    /// The command reads it (`<`, `<<<`).
+    Read,
+    /// The command writes it.
+    Written,
 }
 
 impl Command {
@@ -46,7 +58,7 @@ pub(crate) fn commands(text: &str) -> Vec<Command> {
         kept.push('\n');
     }
     let in_doubt = states.iter().map(|state| state.in_doubt).collect();
-    Reader { letters: kept, position: 0, line: 1, in_doubt }.commands(None)
+    Reader { letters: kept, position: 0, line: 1, in_doubt, nesting: 0, is_lost: false }.commands(None)
 }
 
 /// Reads a script from its first letter to its last.
@@ -56,6 +68,10 @@ struct Reader {
     line: usize,
     /// For each line, whether what it holds cannot be told.
     in_doubt: Vec<bool>,
+    /// How many commands hold the one that is read.
+    nesting: usize,
+    /// Too many commands held each other: what comes is no longer sure.
+    is_lost: bool,
 }
 
 impl Reader {
@@ -83,7 +99,7 @@ impl Reader {
     }
 
     fn started(&self, is_piped: bool) -> Command {
-        let in_doubt = self.in_doubt.get(self.line - 1).copied().unwrap_or(true);
+        let in_doubt = self.is_lost || self.in_doubt.get(self.line - 1).copied().unwrap_or(true);
         Command { line: self.line, words: Vec::new(), is_piped, in_doubt }
     }
 
@@ -92,9 +108,10 @@ impl Reader {
         let mut found = Vec::new();
         let mut current = self.started(false);
         let mut depth = 0_usize;
-        let mut is_target = false;
+        let mut redirection = None;
         while let Some(letter) = self.letter(0) {
-            if Some(letter) == end && depth == 0 {
+            // A second accent grave always closes, even after a `(` that nothing closed.
+            if Some(letter) == end && (depth == 0 || letter == '`') {
                 self.take();
                 break;
             }
@@ -106,12 +123,10 @@ impl Reader {
                     }
                 }
                 '<' | '>' if self.letter(1) != Some('(') => {
-                    self.redirection(&mut current);
-                    is_target = true;
+                    redirection = Some(self.redirection(&mut current));
                 }
                 '&' if self.letter(1) == Some('>') => {
-                    self.redirection(&mut current);
-                    is_target = true;
+                    redirection = Some(self.redirection(&mut current));
                 }
                 '\n' | ';' | '&' | '|' | '(' | ')' => {
                     let is_pipe = letter == '|' && self.letter(1) != Some('|');
@@ -127,7 +142,7 @@ impl Reader {
                     let next = self.started(is_pipe || is_awaited);
                     let ended = std::mem::replace(&mut current, next);
                     found.extend(Some(ended).filter(|command| !command.words.is_empty()));
-                    is_target = false;
+                    redirection = None;
                 }
                 _ if letter.is_whitespace() => self.skip(1),
                 _ => {
@@ -135,8 +150,7 @@ impl Reader {
                         current = self.started(current.is_piped);
                     }
                     let word = self.word(end);
-                    current.words.push(Word { is_target, ..word });
-                    is_target = false;
+                    current.words.push(Word { redirection: redirection.take(), ..word });
                 }
             }
         }
@@ -144,26 +158,46 @@ impl Reader {
         found
     }
 
+    /// The commands that `end` closes, after an opening of `opening` letters; nothing is taken when too
+    /// many commands already hold each other.
+    fn nested(&mut self, opening: usize, end: char) -> Option<Vec<Command>> {
+        if self.nesting == DEEPEST {
+            self.is_lost = true;
+            return None;
+        }
+        self.skip(opening);
+        self.nesting += 1;
+        let found = self.commands(Some(end));
+        self.nesting -= 1;
+        Some(found)
+    }
+
     /// Takes the marks of a redirection, and the number before them (`2>`).
-    fn redirection(&mut self, command: &mut Command) {
+    fn redirection(&mut self, command: &mut Command) -> Redirection {
         let is_after_number = self.position.checked_sub(1).and_then(|before| self.letters.get(before));
         let is_number = |word: &Word| !word.text.is_empty() && word.text.chars().all(|letter| letter.is_ascii_digit());
         if is_after_number.is_some_and(char::is_ascii_digit) && command.words.last().is_some_and(is_number) {
             command.words.pop();
         }
+        let redirection = if self.is_at("<") { Redirection::Read } else { Redirection::Written };
         while self.letter(0).is_some_and(|letter| "<>&|".contains(letter)) && !self.is_at("<(") && !self.is_at(">(") {
             self.take();
         }
+        redirection
     }
 
     /// The word that starts here, inside commands that `end` closes.
     fn word(&mut self, end: Option<char>) -> Word {
         let mut word = Word::default();
         if self.is_at("<(") || self.is_at(">(") {
-            word.text.extend(self.take());
-            self.take();
-            word.commands = self.commands(Some(')'));
-            word.text.push_str("()");
+            word.text.extend(self.letter(0));
+            match self.nested(2, ')') {
+                Some(commands) => {
+                    word.commands = commands;
+                    word.text.push_str("()");
+                }
+                None => self.skip(1),
+            }
         }
         while let Some(letter) = self.letter(0) {
             match letter {
@@ -182,7 +216,7 @@ impl Reader {
                     self.take();
                     word.text.extend(self.take().filter(|&letter| letter != '\n'));
                 }
-                '$' | '`' => self.expansion(&mut word),
+                '$' | '`' => self.expansion(&mut word, end),
                 _ if letter.is_whitespace() || ";&|<>()".contains(letter) => break,
                 _ => word.text.extend(self.take()),
             }
@@ -207,34 +241,47 @@ impl Reader {
                     word.text.extend(next.filter(|&letter| letter != '\n'));
                 }
                 '`' if end == Some('`') => return,
-                '$' | '`' => self.expansion(word),
+                '$' | '`' => self.expansion(word, end),
                 _ => word.text.extend(self.take()),
             }
         }
     }
 
-    /// Adds to `word` the `$…` or the `` `…` `` that starts here.
-    fn expansion(&mut self, word: &mut Word) {
-        if self.is_at("$((") {
-            self.enclosed(word, '(', ')');
-        } else if self.is_at("$(") || self.is_at("`") {
-            let end = if self.is_at("`") { '`' } else { ')' };
-            self.skip(if end == '`' { 1 } else { 2 });
-            word.commands.extend(self.commands(Some(end)));
-            word.text.push_str("$()");
-        } else if self.is_at("${") {
-            self.enclosed(word, '{', '}');
-        } else {
-            word.text.extend(self.take());
-        }
+    /// Whether a `$(…)` or a `` `…` `` starts here.
+    fn is_at_command(&self) -> bool {
+        self.is_at("`") || self.is_at("$(") && !self.is_at("$((")
     }
 
-    /// Adds to `word` all the letters up to the `close` of the first `open`.
-    fn enclosed(&mut self, word: &mut Word, open: char, close: char) {
+    /// Adds to `word` the `$…` or the `` `…` `` that starts here.
+    fn expansion(&mut self, word: &mut Word, end: Option<char>) {
+        if self.is_at_command() {
+            let (opening, close) = if self.is_at("`") { (1, '`') } else { (2, ')') };
+            if let Some(commands) = self.nested(opening, close) {
+                word.commands.extend(commands);
+                word.text.push_str("$()");
+                return;
+            }
+        } else if self.is_at("$((") {
+            return self.enclosed(word, '(', ')', end);
+        } else if self.is_at("${") {
+            return self.enclosed(word, '{', '}', end);
+        }
+        word.text.extend(self.take());
+    }
+
+    /// Adds to `word` all the letters up to the `close` of the first `open`, and the commands among them.
+    fn enclosed(&mut self, word: &mut Word, open: char, close: char, end: Option<char>) {
         let mut depth = 0_usize;
-        while let Some(letter) = self.take() {
+        while !(self.is_at("`") && end == Some('`')) {
+            if self.is_at_command() {
+                self.expansion(word, end);
+                continue;
+            }
+            let Some(letter) = self.take() else { return };
             word.text.push(letter);
-            if letter == open {
+            if letter == '\\' {
+                word.text.extend(self.take());
+            } else if letter == open {
                 depth += 1;
             } else if letter == close {
                 depth = depth.saturating_sub(1);

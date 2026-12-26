@@ -2,10 +2,12 @@
 //! and kept, so that the rules that judge the same file share them.
 
 use crate::core::path::extension;
+use crate::core::script::is_shell;
 use crate::core::{luau, plm};
 use crate::model::facts::luau_code::LuauCode;
 use crate::model::facts::outline::{Step, outline};
 use crate::model::facts::said::Said;
+use crate::model::facts::secrets::Secrets;
 use crate::model::source::Source;
 use std::sync::OnceLock;
 
@@ -18,6 +20,7 @@ pub struct ReadFile<'text> {
     code: OnceLock<LuauCode<'text>>,
     outline: OnceLock<Vec<Step>>,
     said: OnceLock<Said>,
+    secrets: OnceLock<Secrets>,
 }
 
 impl<'text> ReadFile<'text> {
@@ -31,6 +34,7 @@ impl<'text> ReadFile<'text> {
             code: OnceLock::new(),
             outline: OnceLock::new(),
             said: OnceLock::new(),
+            secrets: OnceLock::new(),
         }
     }
 
@@ -68,6 +72,17 @@ impl<'text> ReadFile<'text> {
     /// The words of the Luau, and what binds them.
     pub(in crate::model) fn code(&self) -> &LuauCode<'text> {
         self.code.get_or_init(|| LuauCode::new(self.source.text, self.script()))
+    }
+
+    /// The secrets written in it.
+    pub(in crate::model) fn secrets(&self) -> &Secrets {
+        let Source { path, text } = self.source;
+        self.secrets.get_or_init(|| match extension(path) {
+            Some("luau") => Secrets::of_logic(text, self.code()),
+            Some("plm") => Secrets::of_scene(text, self.scene()),
+            other if is_shell(text, other.unwrap_or_default()) => Secrets::of_script(text),
+            _ => Secrets::of_text(text),
+        })
     }
 
     /// Whether it is a Luau file.

@@ -464,7 +464,7 @@ foundation: to rebuild (3 main scenes: 2 to rebuild, 0 to improve, 1 sound, 0 to
 
 | Verdict | Of a main scene | Of the project |
 |---|---|---|
-| to rebuild | a sort of values or the generic components are `absent`, or it uses a folder that is in a circle of calls, or one of two folders that call each other as often both ways | more than half of the scenes that could be judged are |
+| to rebuild | a sort of values or the generic components are `absent`, or it uses a folder that is in a circle of calls, or one of two folders that call each other with no usual way (more than 1 link in 5 goes against the others) | more than half of the scenes that could be judged are |
 | to check | none of this, and an answer is `to check` | the scenes that could not be judged may change the verdict, or there is no scene |
 | to improve | none of this, and an answer is `bypassed` | a scene is `to rebuild` or `to improve`, or a folder or file has a fault of writing |
 | sound | none of this | none of this |

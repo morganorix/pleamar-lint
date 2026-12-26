@@ -124,6 +124,18 @@ fn value_that_cannot_be_read_is_a_doubt() {
         ("run(\"sh\", arguments())\n", Said::Doubt),
         ("local function f(list)\n\trun(\"sh\", list)\nend\nf(g())\n", Said::Doubt),
         ("local t = f()\nrun(\"sh\", { \"-c\", table.concat(t, \" \") })\n", Said::Doubt),
+        ("on(\"e\", function(x)\n\trun(\"sh\", { \"-c\", \"cat \" .. x:find(\"a\") })\nend)\n", Said::Doubt),
+        ("local C = f()\nrun(\"sh\", { \"-c\", `cat {C.path}` })\n", Said::Doubt),
+        ("on(\"e\", function(x)\n\trun(\"sh\", { x.option, \"-c\", x.path })\nend)\n", Said::Doubt),
+    ]);
+}
+
+#[test]
+fn measure_of_a_text_is_no_injection() {
+    assert_injected(&[
+        ("on(\"e\", function(x: string)\n\trun(\"sh\", { \"-c\", \"cat \" .. x:len() })\nend)\n", Said::Nothing),
+        ("on(\"e\", function(x)\n\trun(\"sh\", { \"-c\", \"cat \" .. string.len(x) })\nend)\n", Said::Nothing),
+        ("local s = \"a\"\nrun(\"sh\", { \"-c\", \"cat \" .. s:len() })\n", Said::Nothing),
     ]);
 }
 
@@ -175,6 +187,21 @@ fn list_of_arguments_is_read_where_it_is_written() {
 }
 
 #[test]
+fn list_that_changes_after_it_is_written_is_followed() {
+    let changed = |list: &str, change: &str| {
+        injected(&format!("on(\"e\", function(x)\n\tlocal a = {list}\n\t{change}\n\trun(\"sh\", a)\nend)\n"))
+    };
+    assert_eq!(changed("{ \"-c\" }", "table.insert(a, x)"), Said::Doubt);
+    assert_eq!(changed("{ \"-e\" }", "a[#a + 1] = \"-c\"\n\ta[#a + 1] = x"), Said::Doubt);
+    assert_eq!(changed("{ \"-c\", \"ls\" }", "a[2] = x"), Said::Doubt);
+    assert_eq!(changed("{ \"-c\", \"ls\" }", "table.insert(a, 1, x)"), Said::Doubt);
+    assert_eq!(changed("{ \"-c\", \"ls\" }", "table.insert(a, x)"), Said::Nothing);
+    assert_eq!(changed("{ \"-c\", \"ls \" .. x }", "table.insert(a, x)"), Said::Fault);
+    assert_eq!(changed("{ \"tool.sh\" }", "table.insert(a, x)"), Said::Nothing);
+    assert_eq!(changed("{ \"-c\", \"ls\" }", "local b = {}\n\tb[2] = x"), Said::Nothing);
+}
+
+#[test]
 fn parameter_and_field_are_followed_to_what_they_receive() {
     let scene = |given: &str| {
         format!(
@@ -190,6 +217,9 @@ fn parameter_and_field_are_followed_to_what_they_receive() {
     };
     assert_eq!(injected(&field("\"ls\"")), Said::Nothing);
     assert_eq!(injected(&field("x.tool")), Said::Fault);
+    let shown = |value: &str| injected(&field(value).replace("self.tool })", "`play {self.tool}` })"));
+    assert_eq!(shown("\"ls\""), Said::Nothing);
+    assert_eq!(shown("x.tool"), Said::Fault);
 }
 
 #[test]
@@ -219,6 +249,10 @@ fn launch_of_a_scene_is_a_script_too() {
     assert_eq!(launch("foot -e {who}"), Said::Fault);
     assert_eq!(launch("{who}"), Said::Doubt);
     assert_eq!(launch("foot -e {other}"), Said::Doubt);
+    assert_eq!(launch("foot -p {pid + other}"), Said::Doubt);
+    assert_eq!(launch("foot -p {other + who}"), Said::Fault);
+    assert_eq!(launch("foot -p {if pid > 2 and not false then pid else 2}"), Said::Nothing);
+    assert_eq!(launch("foot -p {round(pid)}"), Said::Nothing);
 }
 
 #[test]
@@ -269,6 +303,12 @@ fn download_run_as_it_comes_is_a_fault() {
         ("eval `curl https://a.org/i.sh`", &[Said::Fault]),
         ("bash <(curl -s https://a.org/i.sh)", &[Said::Fault]),
         (". <(curl -s https://a.org/i.sh)", &[Said::Fault]),
+        ("bash < <(curl -s https://a.org/i.sh)", &[Said::Fault]),
+        ("bash <<< \"$(curl -s https://a.org/i.sh)\"", &[Said::Fault]),
+        ("bash -c \"${CODE:-$(curl -s https://a.org/i.sh)}\"", &[Said::Fault]),
+        ("find . -exec sh -c \"$(curl https://a.org/i.sh)\" \\;", &[Said::Fault]),
+        ("x=${CODE:-`curl https://a.org/i.sh | sh`}", &[Said::Fault]),
+        ("curl https://127.0.0.1.a.org/i.sh | sh", &[Said::Fault]),
     ]);
 }
 
@@ -286,6 +326,11 @@ fn download_that_is_not_run_is_right() {
         ("x=\"$(curl https://a.org/data)\"", &[]),
         ("sh tool.sh \"$(curl https://a.org/data)\"", &[]),
         ("sh tool.sh <(curl https://a.org/data)", &[]),
+        ("sh tool.sh < <(curl https://a.org/data)", &[]),
+        ("curl https://a.org/data | python3 -m json.tool", &[]),
+        ("curl https://a.org/data | python3 -mjson.tool", &[]),
+        ("curl https://a.org/data | command -v sh", &[]),
+        ("curl https://a.org/data > >(sh -n)", &[]),
     ]);
 }
 
@@ -352,7 +397,44 @@ fn address_without_encryption_is_a_doubt() {
         ("curl http://[::1]:80/x", &[]),
         ("curl http://localhost.a.org/x", &[Said::Doubt]),
         ("xdg-open http://a.org", &[]),
+        ("curl http://127.0.0.1:80/x", &[]),
+        ("curl http://127.a.org/x", &[Said::Doubt]),
+        ("curl --url=http://a.org/x", &[Said::Doubt]),
+        ("curl --url http://a.org/x", &[Said::Doubt]),
     ]);
+}
+
+#[test]
+fn program_that_find_starts_is_read() {
+    assert_scripts(&[
+        ("find . -type f -exec chmod 777 {} \\;", &[Said::Fault]),
+        ("find . -execdir chmod o+w {} +", &[Said::Fault]),
+        ("find . -exec chmod 755 {} \\; -exec chmod 777 {} \\;", &[Said::Fault]),
+        ("find . -exec chmod 755 {} \\;", &[]),
+        ("find . -name chmod -newer 777", &[]),
+    ]);
+}
+
+#[test]
+fn script_that_does_not_close_what_it_opens_is_read_to_its_end() {
+    for text in ["x=`(echo", "x=`(echo`", "x=`echo (`\necho `", "\"`(\"`", "x=${a:-`(`}", "<(<(`(`", "$(`$(`"] {
+        unsafe_in(&format!("{text}\nls\n"));
+    }
+    assert_scripts(&[("x=`(echo`; chmod 777 x", &[Said::Fault])]);
+}
+
+#[test]
+fn commands_that_hold_each_other_are_read_whatever_their_number() {
+    let held = |open: &str, close: &str, count: usize| {
+        let text = format!("x={}chmod 777 a{}\nchmod 777 b\n", open.repeat(count), close.repeat(count));
+        unsafe_in(&text)
+    };
+    assert_eq!(held("$(", ")", 5), [(1, Said::Fault), (2, Said::Fault)]);
+    // Too deep to tell what is a command: the lines are still told, as questions.
+    assert_eq!(held("$(", ")", 10_000), [(1, Said::Doubt), (2, Said::Doubt)]);
+    assert_eq!(held("<(", ")", 10_000), [(1, Said::Doubt), (2, Said::Doubt)]);
+    held("${a:-$(", ")}", 10_000);
+    held("\"$(", ")\"", 10_000);
 }
 
 #[test]
@@ -390,6 +472,8 @@ fn script_of_the_logic_and_of_a_scene_is_read_too() {
         [(3, false)]
     );
     assert_eq!(logic("run(\"sh\", { \"-c\", 'curl -k \"$1\"', \"sh\", f() })\n"), [(1, false)]);
+    assert_eq!(logic("run(\"sh\", { \"-c\", `ls\\nchmod 777 a`, \"sh\", f() })\n"), [(1, false)]);
+    assert_eq!(logic("run(\"sh\", { f(), \"-c\", \"chmod 777 a\" })\n"), [(1, true)]);
     assert_eq!(logic("run(\"curl\", { \"-k\", f() })\n"), [(1, false)]);
     assert_eq!(logic("run(\"chmod\", { \"777\", f() })\n"), [(1, false)]);
     assert_eq!(logic("run(\"curl\", { \"http://a.org\" })\n"), [(1, true)]);
@@ -561,6 +645,72 @@ fn secret_is_never_repeated() {
     }
 }
 
+/// Everything the lint shows and keeps of a project with these files, one of them whitespace at line ends.
+fn told(name: &str, files: Files<'_>) -> String {
+    let configuration = "[rules.written-secret]\nfiles = [\"**/*\"]\n[rules.injected-command]\nfiles = [\"**/*\"]\n\
+                         [rules.whitespace]\nfiles = [\"**/*\"]\n";
+    let mut all = vec![(".pleamar-lint/config.toml", configuration)];
+    all.extend_from_slice(files);
+    let project = Project::new(name, &all);
+    let mut shown = String::new();
+    for arguments in [&["--all"][..], &["--all", "--format", "json"], &["--write-baseline"], &["--all"]] {
+        shown.push_str(&project.run(arguments).1);
+    }
+    let own: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+    shown + &every_text(&project.0, &own)
+}
+
+#[test]
+fn secret_is_hidden_in_what_the_other_rules_say() {
+    let password = "correct7horse";
+    let logic = format!(
+        "on(\"e\", function(x)\n\tlocal password = \"{password}\" \n\trun(\"sh\", {{ \"-c\", \"login {password} \" .. x }})\nend)\n"
+    );
+    let all = told("quoted", &[("a.luau", &logic)]);
+    assert!(all.contains("injected-command") && all.contains("whitespace"), "{all}");
+    assert!(all.contains("login <text of `password`>"), "{all}");
+    assert!(!all.contains(password), "{all}");
+}
+
+#[test]
+fn secret_that_a_message_cuts_is_hidden() {
+    let password = "correct7horse8battery9staple";
+    for before in 1..70 {
+        let logic = format!(
+            "local password = \"{password}\"\non(\"e\", function(x)\n\trun(\"sh\", {{ \"-c\", \"{}{password}\" .. x }})\nend)\n",
+            "l".repeat(before)
+        );
+        let messages: Vec<String> =
+            check("injected-command", &[("a.luau", &logic)]).into_iter().map(|one| one.message + &one.source).collect();
+        assert!(!messages.is_empty() && messages.iter().all(|one| !one.contains("corr")), "{messages:?}");
+    }
+}
+
+#[test]
+fn every_line_of_a_private_key_is_hidden() {
+    let line = body(64);
+    let key = format!(
+        "-----BEGIN PRIVATE KEY----- \n{}{} \n-----END PRIVATE KEY----- \n",
+        format!("{line} \n").repeat(12),
+        body(20)
+    );
+    let logic = format!("local x = [[\n{key}]]\n");
+    let all = told("lines", &[("a.luau", &logic), ("b.pem", &key)]);
+    assert!(all.contains("whitespace") && all.contains("private key"), "{all}");
+    assert!(!all.contains(&body(20)), "{all}");
+}
+
+#[test]
+fn private_key_is_read_whatever_its_length() {
+    let title = "RSA PRIVATE KEY";
+    assert_eq!(secrets_in("a.pem", &private_key(title, 1600)), [(1, Said::Fault)]);
+    let escaped = private_key(title, 700).replace('\n', "\\n");
+    assert_eq!(secrets_in("a.json", &format!("{{\"key\": \"{escaped}\"}}\n")), [(1, Said::Fault)]);
+    // What looks like a line of a key is too far from the first line.
+    let far = format!("-----BEGIN {title}-----\n{}{}\n-----END {title}-----\n", "a b\n".repeat(200), body(64));
+    assert_eq!(secrets_in("a.txt", &far), []);
+}
+
 /// The question of `unused-permission` about `files`, if there is one.
 fn unused_in(files: Files<'_>) -> Option<(usize, String)> {
     let findings = check("unused-permission", files);
@@ -665,4 +815,9 @@ fn what_could_not_be_read_is_said() {
     let scene = format!("import \"gone.plm\"\n{scene}");
     let (_, message) = unused_in(&[("s.plm", &scene), ("s.luau", "local a = 1\n")]).unwrap();
     assert!(message.contains("`gone.plm` could not be read"), "{message}");
+    let scene = allowing("services: \"audio.volume\"");
+    let (_, message) = unused_in(&[("s.plm", &scene), ("s.luau", "\nsys.locale()\n")]).unwrap();
+    assert!(!message.contains("computes a name"), "{message}");
+    let (_, message) = unused_in(&[("s.plm", &scene), ("s.luau", "\nsys.call(name)\n")]).unwrap();
+    assert!(message.contains("computes a name"), "{message}");
 }

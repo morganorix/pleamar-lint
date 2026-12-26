@@ -57,6 +57,18 @@ fn module_is_looked_for_from_the_logic_of_the_scene() {
 }
 
 #[test]
+fn name_that_the_engine_refuses_is_a_fault_even_when_the_file_exists() {
+    for module in ["../shared/b", "./b", "b.luau", "/b", "part//b", ""] {
+        let logic = format!("\nrequire(\"{module}\")\n");
+        let files =
+            [SCENE, ("app/s.luau", logic.as_str()), ("app/b.luau", "return 1\n"), ("shared/b.luau", "return 1\n")];
+        let findings = found(&files);
+        assert_eq!(places(&findings), [("app/s.luau", 2, false)], "{module}: {findings:?}");
+        assert!(findings[0].message.contains("refused by the engine"), "{findings:?}");
+    }
+}
+
+#[test]
 fn module_found_from_one_of_two_scenes_is_no_fault() {
     let files = [
         SCENE,

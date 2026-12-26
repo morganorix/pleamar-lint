@@ -13,5 +13,6 @@ pub(in crate::model) mod luau_project;
 pub(in crate::model) mod luau_text;
 pub(in crate::model) mod names;
 pub(in crate::model) mod outline;
+pub(in crate::model) mod requires;
 pub(in crate::model) mod said;
 pub(in crate::model) mod scenes;

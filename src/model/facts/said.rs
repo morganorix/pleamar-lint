@@ -2,7 +2,7 @@
 //! the words it cites. Read once from its tree.
 
 use crate::core::path::extension;
-use crate::core::plm::tree::Tree;
+use crate::core::plm::tree::{Shape, Tree};
 use crate::core::plm::{Kind, Token, is_mark, name_of, written};
 use std::collections::BTreeSet;
 
@@ -80,6 +80,9 @@ pub(in crate::model) struct Rebound {
     pub last: usize,
 }
 
+/// What a library may hold that does nothing until its name is used.
+const NAMING: &[&str] = &["let", "component", "spring", "figure", "shader"];
+
 /// What one scene file says.
 ///
 /// `library`, `names` and `events` answer what the logic may write or listen to (a `text` is one of
@@ -87,6 +90,9 @@ pub(in crate::model) struct Rebound {
 #[derive(Debug, Default)]
 pub(in crate::model) struct Said {
     pub library: Option<String>,
+    /// The names that the library gives, when it only gives names: `None` for what does something
+    /// without being named (a fact, a font, translations) and for what is no library.
+    pub given: Option<Vec<String>>,
     pub names: Vec<String>,
     pub events: Vec<String>,
     /// The events declared with `->`.
@@ -157,13 +163,30 @@ fn block_end(found: &[Token], from: usize) -> usize {
     found.len()
 }
 
+/// The names that the library of `tree` gives; `None` when it holds more than names.
+fn given(tree: &Tree<'_>) -> Option<Vec<String>> {
+    let word = |at: usize| name_of(tree.words.get(at));
+    let head = |shape: &Shape| if let Shape::Element { head, .. } = shape { Some(head.start) } else { None };
+    let library = tree.entries.iter().position(|entry| {
+        entry.parent.is_none() && head(&entry.shape).is_some_and(|start| word(start) == Some("library"))
+    })?;
+    let inside = tree.entries.iter().filter(|entry| entry.parent == Some(library));
+    inside
+        .map(|entry| {
+            let start = head(&entry.shape)?;
+            let start = start + usize::from(word(start) == Some("share"));
+            word(start).filter(|kind| NAMING.contains(kind)).and_then(|_| word(start + 1)).map(str::to_owned)
+        })
+        .collect()
+}
+
 impl Said {
     /// What the scene of `tree` says.
     pub(in crate::model) fn read(tree: &Tree<'_>) -> Self {
         // An end of line inside parentheses or before a `{` still tells a name from a property.
         let words: Vec<Token> = tree.words_by_line().into_iter().map(|(word, _)| word).collect();
         let found = words.as_slice();
-        let mut said = Self::default();
+        let mut said = Self { given: given(tree), ..Self::default() };
         let mut depth = 0_usize;
         for (position, token) in found.iter().enumerate() {
             match token.kind {

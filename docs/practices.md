@@ -85,7 +85,7 @@ Why: No piece of a circle can be understood or changed alone.
 
 - international standard: [ISO/IEC 5055:2021](https://cwe.mitre.org/data/definitions/1047.html), CWE-1047.
 
-Checked by: rule `layer-call`.
+Checked by: rule `layer-call`; rule `file-dependency`.
 
 ### `declared-imports`
 
@@ -96,7 +96,7 @@ Why: What a file depends on is then read in the file itself.
 - pleamar language: [pleamar language reference](https://github.com/k4ditano/pleamar/blob/main/docs/11-language-reference.md), `import`. The engine refuses a path that leads to no file, imports in a circle, and a `strict` library that reads a name of the scene; the rest of the practice is usage.
 - common practice: [ESLint](https://eslint.org/docs/latest/rules/no-unused-vars), `no-unused-vars`. Meaning extended here: The source is about variables of JavaScript; we apply it to imports.
 
-Checked by: `--structure`: unresolved calls and missing files.
+Checked by: `--structure`: unresolved calls and missing files; rule `file-dependency`.
 
 ### `no-dead-part`
 

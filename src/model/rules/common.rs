@@ -99,6 +99,11 @@ fn ends_inside_text(code: &str, comment: &str) -> bool {
     open.is_some()
 }
 
+/// `number` links.
+pub(super) fn links_of(number: usize) -> String {
+    if number == 1 { "1 link".to_owned() } else { format!("{number} links") }
+}
+
 /// Each finding of `findings`, given with the path of its file, with the index of that file in
 /// `files` instead: what a rule that compares several files returns.
 pub(super) fn with_file_index(

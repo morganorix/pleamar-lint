@@ -72,6 +72,8 @@ All notable changes to this project are written here. The format follows
 
 ### Added
 
+- Rule `file-dependency`: a `require` that finds no file, Luau files that require each other in a circle, an `import`
+  that serves no scene; folders that depend on each other are a doubt ([rules](docs/rules.md#file-dependency)).
 - Rules `redrawn-shape` (a shape of the size and corner that a component declares to be, written again; an
   ellipse counts, an image does not, and a fault needs a `let` that both sizes are written with) and
   `redrawn-motion` (one animation written twice or more in a scene, the members of one group counting as one), in

@@ -58,6 +58,8 @@ The norms and good practices behind it, and what checks each one today: [docs/pr
 - Functions too long and blocks too deep in the Luau ([docs/rules.md](docs/rules.md)).
 - Shapes and animations written again beside the component that carries them ([docs/rules.md](docs/rules.md)).
 - Calls that go up the folders, against the order that most calls follow ([docs/rules.md](docs/rules.md#layer-call)).
+- A `require` that finds no file, Luau files or folders in a circle, an import that serves no scene
+  ([docs/rules.md](docs/rules.md#file-dependency)).
 - The map of a project, its pieces and who calls them, and whether its common values (colours, durations, text
   sizes) have names, which drawings and animations are written several times, and the step to take, names first,
   then a component for each copied drawing, assembled pieces, long files holding several pages:

@@ -6,6 +6,7 @@ pub mod captured_name;
 pub mod comment_language;
 pub mod declared_names;
 pub mod duplicate;
+pub mod file_dependency;
 pub mod forbidden_pattern;
 pub mod function_length;
 pub mod header_comment;
@@ -51,6 +52,7 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (comment_language::NAME, ConfiguredRule::load::<comment_language::CommentLanguage>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
+    (file_dependency::NAME, ConfiguredRule::load_reading::<file_dependency::FileDependency>),
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
     (function_length::NAME, ConfiguredRule::load_reading::<function_length::FunctionLength>),
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),

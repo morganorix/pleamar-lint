@@ -9,7 +9,7 @@ use crate::model::finding::LineFinding;
 use crate::model::layers::{Folder, Pair, Site, layers};
 use crate::model::maps::Maps;
 use crate::model::rule::{Configurable, ReadingRule, Rule};
-use crate::model::rules::common::with_file_index;
+use crate::model::rules::common::{links_of, with_file_index};
 use crate::model::source::Source;
 use std::collections::BTreeSet;
 
@@ -28,25 +28,20 @@ impl Configurable for LayerCall {
     }
 }
 
-/// `number` links.
-fn links(number: usize) -> String {
-    if number == 1 { "1 link".to_owned() } else { format!("{number} links") }
-}
-
 /// The findings of one pair, each with its place: what says whether it is a doubt, then its message.
 fn of_pair(pair: &Pair) -> Vec<(&Site, bool, String)> {
     let Pair { upper, lower, forward, backward, .. } = pair;
     if pair.is_clear() {
         let message = format!(
             "`{lower}` calls `{upper}`, against the layers: {} this way, {forward} the other way",
-            links(*backward)
+            links_of(*backward)
         );
         pair.backward_sites.iter().map(|site| (site, false, message.clone())).collect()
     } else {
         let message = format!(
             "`{lower}` and `{upper}` call each other: {} from `{lower}` to `{upper}`, {} back: which one is below?",
-            links(*backward),
-            links(*forward)
+            links_of(*backward),
+            links_of(*forward)
         );
         pair.backward_sites.first().map(|site| (site, true, message)).into_iter().collect()
     }
@@ -59,7 +54,7 @@ fn of_folder(folder: &Folder) -> Vec<(&Site, bool, String)> {
         let message = format!(
             "layers in a circle: {}; this is its weakest step ({}): which call is wrong?",
             one.round(|stage| format!("`{stage}`")),
-            links(one.links)
+            links_of(one.links)
         );
         found.push((&one.site, true, message));
     }

@@ -409,7 +409,7 @@ fn check(
             use_outputs: remembered.outputs,
         },
         texts: &together,
-        maps: Maps::default(),
+        maps: Maps::beside(|path| request.root.join(path).is_file()),
         references: &references,
         known_rules,
         clean: cache,
@@ -532,7 +532,8 @@ impl<'run> Comparison<'run> {
         } else {
             check_read_together(rule, &files, self.known_rules, &self.maps)
         };
-        if let Some((cache, key)) = key.filter(|_| self.every_rule) {
+        let is_whole = self.every_rule && !self.maps.has_looked_beyond(rule.name());
+        if let Some((cache, key)) = key.filter(|_| is_whole) {
             cache.remember_faultless(&key, &findings);
         }
         Ok(findings)

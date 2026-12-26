@@ -110,6 +110,8 @@ an unknown key is an error. Generic kinds (`forbidden-pattern`, `declared-names`
 quality: `similar-code` (blocks copied, names changed) and `comment-language` (a comment not in English).
 `redrawn-shape` and `redrawn-motion` report a shape or an animation written again beside its component.
 `layer-call` reports a call that goes up the folders, against the order deduced from the calls.
+`file-dependency` reports a `require` that finds no file, files or folders in a circle, and an import that serves
+no scene.
 Two kinds run an external tool: `shell-check` (ShellCheck) and `luau-types` (luau-lsp, with the `pleamar`
 definitions; `PLEAMAR` names the program, else `PATH`). Install the tools once with `vendor/install.sh`;
 without them the rule fails with a line that says so (exit code 2). Rules of the project

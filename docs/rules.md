@@ -12,7 +12,7 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 |---|---|
 | `critical` | `undeclared-write`, `unsent-event` |
 | `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
-| `medium` | `duplicate`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
+| `medium` | `duplicate`, `file-dependency`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
 ## Exceptions
@@ -901,3 +901,36 @@ component Chip() { Menu() }   // View/Component/chip.plm calls View/Widget/menu.
 ```
 Correct: the call is in the widget, which gives the component what it needs.
 Exception: `// pleamar-lint: allow layer-call -- the tooltip is a widget` on the line, or just above.
+
+## file-dependency
+
+**Purpose:** a file says itself what it needs, and what it needs exists, serves, and does not need it back. The rule
+reads the `.plm` and the `.luau` files together; it has no option.
+
+- **A `require` that finds no file** is a **fault**. The engine looks for a module from the folder of the logic that a
+  scene or a library starts (`app/s.luau` for `app/s.plm`), whatever the file that asks for it; one of these folders is
+  enough. Not judged: a path that is computed (`require("page/" .. name)`), a file that no scene reaches, a `require`
+  under `pcall` or `xpcall`.
+- **Luau files that require each other in a circle**: one **fault** per circle, on its first `require` in the order of
+  the paths; the message gives the round.
+- **An `import` that serves no scene** is a **fault**: no name of the library, nor of what it alone brings, is read in
+  the scenes that reach this import. Not judged: a library that does something without being named (a fact, a text, an
+  event, a font, translations, a logic `.luau` beside it), a file that no scene reaches, a scene with a file that is
+  missing.
+- **Folders that depend on each other**, by `require` or by `import`, in twos or in a longer circle: one **doubt** per
+  circle. Nothing is asked when a circle of files says it already, nor when [`layer-call`](#layer-call) asks about
+  the same folders; tests, examples and generated files do not count.
+
+Left to others: an `import` or an `include` that finds no file or goes in a circle (the engine refuses it), a
+`require` that is never used ([`luau-types`](#luau-types)).
+
+A module that exists without being read (a symbolic link, a file left out by `files` or `exclude`, or that git ignores)
+is found, but what it requires itself is not known; the result is then never cached.
+
+```toml
+[rules.file-dependency]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty: `Clock.luau` requires `Alarm.luau`, which requires `Clock.luau`.
+Correct: what both need goes to a third module, which requires neither.
+Exception: `-- pleamar-lint: allow file-dependency -- written by the build` on the line, or just above.

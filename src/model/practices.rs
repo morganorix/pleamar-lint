@@ -3,7 +3,8 @@
 //! alike) and the view writes its sentences from it.
 
 use crate::model::rules::{
-    duplicate, layer_call, literal_outside_let, redrawn_motion, redrawn_shape, same_value, similar_code, unused_name,
+    duplicate, file_dependency, layer_call, literal_outside_let, redrawn_motion, redrawn_shape, same_value,
+    similar_code, unused_name,
 };
 
 /// What sort of source a reference is.
@@ -218,7 +219,7 @@ pub const NO_CYCLE: Practice = Practice {
     statement: "Neither folders nor files call each other in a circle.",
     reason: "No piece of a circle can be understood or changed alone.",
     references: &[weakness("CWE-1047", "https://cwe.mitre.org/data/definitions/1047.html", None)],
-    checks: &[Check::Rule(layer_call::NAME)],
+    checks: &[Check::Rule(layer_call::NAME), Check::Rule(file_dependency::NAME)],
 };
 
 /// Each file imports what it uses.
@@ -246,7 +247,7 @@ pub const DECLARED_IMPORTS: Practice = Practice {
             extension: Some("The source is about variables of JavaScript; we apply it to imports."),
         },
     ],
-    checks: &[Check::Structure(UNRESOLVED_ANSWER)],
+    checks: &[Check::Structure(UNRESOLVED_ANSWER), Check::Rule(file_dependency::NAME)],
 };
 
 /// No dead piece.

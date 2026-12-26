@@ -50,17 +50,28 @@ impl<'files> Links<'files> {
     }
 
     /// `start` and the files reached from it by the paths that `paths` gives for each file, the
-    /// nearest first; a circle is walked once. The only walk of the imports.
+    /// nearest first.
     pub(in crate::model) fn walk<'paths, Paths>(&self, start: usize, paths: impl Fn(usize) -> Paths) -> Vec<usize>
     where
         Paths: IntoIterator<Item = &'paths str>,
     {
+        self.follow(start, |file| paths(file).into_iter().flat_map(move |path| self.found(file, path)))
+    }
+
+    /// `start` and the files reached from it when `next` gives those that follow each file, the
+    /// nearest first; a circle is walked once.
+    pub(in crate::model) fn follow<Next>(&self, start: usize, next: impl Fn(usize) -> Next) -> Vec<usize>
+    where
+        Next: IntoIterator<Item = usize>,
+    {
+        let mut is_seen = vec![false; self.files.len()];
         let mut reached = vec![start];
-        let mut next = 0;
-        while let Some(&file) = reached.get(next) {
-            next += 1;
-            for found in paths(file).into_iter().flat_map(|path| self.found(file, path)) {
-                if !reached.contains(&found) {
+        let mut at = 0;
+        while let Some(&file) = reached.get(at) {
+            at += 1;
+            for found in std::iter::once(file).chain(next(file)) {
+                let Some(seen) = is_seen.get_mut(found) else { continue };
+                if !std::mem::replace(seen, true) && found != start {
                     reached.push(found);
                 }
             }

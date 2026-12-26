@@ -100,6 +100,13 @@ report = true
 files = ["**/*.plm"]
 exclude = ["tests/**"]
 
+# How the files join each other: a `require` that finds no file, Luau files or folders in a circle, an
+# import that serves no scene.
+[rules.file-dependency]
+report = true
+files = ["**/*.plm", "**/*.luau"]
+exclude = ["tests/**"]
+
 # One rule per language: `comment` is the token that starts a comment there.
 [rules.similar-code-luau]
 kind = "similar-code"

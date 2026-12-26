@@ -5,7 +5,7 @@
 //! common folder. A link is one caller and one called component, however often it is written.
 
 use crate::core::path::parent_folder;
-use crate::model::structure::{CallSite, Construction};
+use crate::model::structure::Construction;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A direction is clear when at most one link in this many goes the other way.
@@ -118,22 +118,37 @@ fn stages<'path>(from: &'path str, to: &'path str) -> Option<(&'path str, &'path
     Some((common, stage(from)?, stage(to)?))
 }
 
-/// The calls that count, by common folder.
-fn counted(map: &Construction) -> BTreeMap<String, Directions> {
+/// A line of the file `from` that needs the file `to`.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::model) struct FileLink<'files> {
+    pub from: &'files str,
+    pub line: usize,
+    pub to: &'files str,
+    /// The component that calls, when there is one.
+    pub caller: Option<usize>,
+    /// What is called: a component, or the file itself.
+    pub called: usize,
+}
+
+/// The calls of `map` that count.
+fn calls(map: &Construction) -> impl Iterator<Item = FileLink<'_>> {
+    let resolved = map.calls.iter().filter(|call| !call.is_ambiguous && map.is_judged(&call.path));
+    resolved.filter_map(|call| {
+        let called = call.unit?;
+        let to = map.units.get(called).filter(|unit| map.is_judged(&unit.path))?.path.as_str();
+        Some(FileLink { from: &call.path, line: call.line, to, caller: call.from, called })
+    })
+}
+
+/// The directions of `links`, by common folder.
+fn counted<'files>(links: impl Iterator<Item = FileLink<'files>>) -> BTreeMap<String, Directions> {
     let mut found: BTreeMap<String, Directions> = BTreeMap::new();
-    let resolved = |call: &&CallSite| !call.is_ambiguous && map.is_judged(&call.path);
-    for call in map.calls.iter().filter(resolved) {
-        let Some((number, unit)) = call.unit.and_then(|number| Some((number, map.units.get(number)?))) else {
-            continue;
-        };
-        if !map.is_judged(&unit.path) {
-            continue;
-        }
-        let Some((common, from, to)) = stages(&call.path, &unit.path) else { continue };
+    for link in links {
+        let Some((common, from, to)) = stages(link.from, link.to) else { continue };
         let directions = found.entry(common.to_owned()).or_default();
         let direction = directions.entry((from.to_owned(), to.to_owned())).or_default();
-        direction.links.insert((call.from, call.path.clone(), number));
-        direction.sites.insert(Site { path: call.path.clone(), line: call.line });
+        direction.links.insert((link.caller, link.from.to_owned(), link.called));
+        direction.sites.insert(Site { path: link.from.to_owned(), line: link.line });
     }
     found
 }
@@ -161,12 +176,12 @@ fn pairs(directions: &Directions) -> Vec<Pair> {
     found
 }
 
-/// The calls of the clear pairs, from each stage to those below it.
-type Below<'pairs> = BTreeMap<&'pairs str, BTreeSet<&'pairs str>>;
+/// What each stage, or each file, calls: for the stages, the calls of the clear pairs.
+pub(in crate::model) type Below<'pairs> = BTreeMap<&'pairs str, BTreeSet<&'pairs str>>;
 
 /// A shortest way from `start` to `end`, both included, that calls no stage of `blocked` after
 /// `start`; at equal lengths, the first by name. Being shortest, it has no shortcut.
-fn shortest<'pairs>(
+pub(in crate::model) fn shortest<'pairs>(
     below: &Below<'pairs>,
     start: &'pairs str,
     end: &str,
@@ -303,8 +318,13 @@ fn ranks(pairs: &[Pair], below: &Below<'_>) -> Vec<Vec<String>> {
 /// The layers of the project, by common folder; none when no stage calls another.
 #[must_use]
 pub fn layers(map: &Construction) -> Vec<Folder> {
-    let found = counted(map).into_iter();
-    found
+    folders(calls(map))
+}
+
+/// The stages that `links` join, by common folder.
+pub(in crate::model) fn folders<'files>(links: impl Iterator<Item = FileLink<'files>>) -> Vec<Folder> {
+    counted(links)
+        .into_iter()
         .map(|(folder, directions)| {
             let pairs = pairs(&directions);
             let mut below = Below::new();

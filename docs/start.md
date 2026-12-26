@@ -68,6 +68,7 @@ They are matters of quality or of convention, which a project that starts has by
 - comments: `comment-language-luau`, `comment-language-plm`, `component-header`, `function-header`;
 - `redrawn-shape`, `redrawn-motion`: a shape or an animation written again beside its component;
 - `layer-call`: a call that goes up the folders, against the order that most calls follow;
+- `file-dependency`: a `require` that finds no file, files or folders in a circle, an import that serves no scene;
 - `luau-global`: a project may share names between its files through globals on purpose.
 
 To make one of them fail a run, remove its `report = true` line in `.pleamar-lint/config.toml`:

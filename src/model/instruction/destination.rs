@@ -1,11 +1,56 @@
 //! Where each value goes, under which name, and who has to import it.
 
 use super::project::{Placement, common_folder, default_name, first_free, folder_of, is_folder_named};
-use super::{Entry, SameName, Target};
 use crate::model::structure::{Role, UnitKind, is_aside};
 use crate::model::values::{Name, Sort, Value, name_rank, shown};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// A value to name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The value and its places.
+    pub value: Value,
+    /// The name it has, or the one proposed.
+    pub name: String,
+    /// The file the `let` belongs to.
+    pub destination: String,
+    /// The `let` to delete once it has moved, as `file:line`.
+    pub moved_from: Option<String>,
+    /// Whether the destination already declares it.
+    pub is_declared: bool,
+    /// Whether the name repeats the value until someone names it after its role.
+    pub is_provisional: bool,
+}
+
+/// A file that the step creates or completes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    /// Its path.
+    pub path: String,
+    /// Whether it does not exist yet.
+    pub is_new: bool,
+    /// Whether it is a library (and not a scene).
+    pub is_library: bool,
+    /// The files that have to import it, with the path to write.
+    pub importers: Vec<(String, String)>,
+}
+
+/// A name that a step moves to a file, while a scene set aside would get it from another `let` too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SameName {
+    /// The name of the project.
+    pub name: String,
+    /// The name proposed for the second `let`, one that moves.
+    pub other_name: String,
+    /// For each of the two: the file of the `let` once the step is done, and the `let` it comes
+    /// from when it moves. Only the first may be in place already.
+    pub files: [(String, Option<String>); 2],
+    /// Whether the first `let` is the own one of a scene set aside, which is then the first file.
+    pub is_scene_own: bool,
+    /// The scenes set aside that would get the name twice.
+    pub scenes: Vec<String>,
+}
 
 /// What the values placed so far keep for their group of scenes.
 #[derive(Default)]

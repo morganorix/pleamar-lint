@@ -7,7 +7,7 @@
 use crate::core::luau_blocks::blocks;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::limit;
+use crate::model::rules::common::limit;
 use serde::Deserialize;
 
 /// Name of the kind of rule.

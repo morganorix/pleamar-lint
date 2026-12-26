@@ -20,11 +20,12 @@
 
 mod world;
 
+use crate::model::facts::links::Links;
+use crate::model::facts::scenes::read_scenes;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::links::Links;
-use crate::model::rules::scenes::read_scenes;
+use crate::model::rule::{Configurable, Rule};
+use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 

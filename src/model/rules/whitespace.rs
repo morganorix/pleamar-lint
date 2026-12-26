@@ -10,7 +10,8 @@ use crate::core::path::extension;
 use crate::model::finding::LineFinding;
 use crate::model::fix::Fixer;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::source::{Source, numbered_lines};
 use serde::Deserialize;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.

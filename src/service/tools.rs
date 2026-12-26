@@ -6,7 +6,7 @@ use crate::core::fingerprint::fingerprint;
 use crate::core::parallel::map_all;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
-use crate::model::rule::Source;
+use crate::model::source::Source;
 use crate::model::tool::{SettingsFile, ToolOutput, ToolRule};
 use crate::service::cache::Cache;
 use std::collections::BTreeMap;

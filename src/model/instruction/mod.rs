@@ -7,16 +7,19 @@ mod later;
 mod measures;
 mod project;
 
+use crate::model::answer::Answer;
 use crate::model::drawings::{Drawings, drawings};
-use crate::model::rule::Source;
+use crate::model::files::Files;
+use crate::model::source::Source;
 use crate::model::stages::{Stages, stages};
 use crate::model::structure::Construction;
-use crate::model::values::{Answer, Files, Judgement, Local, Place, Sort, Value, judgement};
+use crate::model::values::{Judgement, Local, Place, Sort, Value, judgement};
 use project::Placement;
 
 pub use components::{
     Called, ComponentStep, Home, Moved, NoLibrary, Parameter, Piece, Refused, Repeat, SceneStep, Skipped, Why,
 };
+pub use destination::{Entry, SameName, Target};
 pub use later::{LaterStep, Task, TaskKind};
 pub use measures::{Taken, Unseen};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,52 +29,6 @@ pub const CITED: usize = 10;
 
 /// How many names of the project are cited as examples of their form.
 const KNOWN_NAMES: usize = 3;
-
-/// A value to name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    /// The value and its places.
-    pub value: Value,
-    /// The name it has, or the one proposed.
-    pub name: String,
-    /// The file the `let` belongs to.
-    pub destination: String,
-    /// The `let` to delete once it has moved, as `file:line`.
-    pub moved_from: Option<String>,
-    /// Whether the destination already declares it.
-    pub is_declared: bool,
-    /// Whether the name repeats the value until someone names it after its role.
-    pub is_provisional: bool,
-}
-
-/// A file that the step creates or completes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Target {
-    /// Its path.
-    pub path: String,
-    /// Whether it does not exist yet.
-    pub is_new: bool,
-    /// Whether it is a library (and not a scene).
-    pub is_library: bool,
-    /// The files that have to import it, with the path to write.
-    pub importers: Vec<(String, String)>,
-}
-
-/// A name that a step moves to a file, while a scene set aside would get it from another `let` too.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SameName {
-    /// The name of the project.
-    pub name: String,
-    /// The name proposed for the second `let`, one that moves.
-    pub other_name: String,
-    /// For each of the two: the file of the `let` once the step is done, and the `let` it comes
-    /// from when it moves. Only the first may be in place already.
-    pub files: [(String, Option<String>); 2],
-    /// Whether the first `let` is the own one of a scene set aside, which is then the first file.
-    pub is_scene_own: bool,
-    /// The scenes set aside that would get the name twice.
-    pub scenes: Vec<String>,
-}
 
 /// The first step to take.
 #[derive(Debug, Clone, PartialEq, Eq)]

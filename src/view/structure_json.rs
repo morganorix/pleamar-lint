@@ -2,7 +2,6 @@
 //! (`docs/structure.md`). `text` holds every line of the text; the other fields hold its data.
 
 use crate::core::quote::quoted;
-use crate::model::assemblies::{Near, Sequence};
 use crate::model::drawings::{Drawings, Spot};
 use crate::model::instruction::{
     Advice, Called, ComponentStep, Entry, Home, Instruction, LaterStep, Moved, Piece, Refused, Repeat, SameName,
@@ -11,6 +10,7 @@ use crate::model::instruction::{
 use crate::model::layers::{Folder, layers};
 use crate::model::pages::LongFile;
 use crate::model::review::Review;
+use crate::model::sequence::{Near, Sequence};
 use crate::model::stages::Stages;
 use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::triage::LeftOnPurpose;

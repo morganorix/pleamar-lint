@@ -1,7 +1,7 @@
 //! What a rule that runs an external program tells the service that runs it: no process, no file here.
 
 use crate::model::finding::LineFinding;
-use crate::model::rule::Source;
+use crate::model::source::Source;
 use std::path::Path;
 
 /// What a run of the program gave.

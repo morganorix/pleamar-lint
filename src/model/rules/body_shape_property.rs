@@ -6,8 +6,9 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{QUOTED, code_of, compiled};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::{QUOTED, code_of, compiled};
+use crate::model::source::numbered_lines;
 use regex::Regex;
 use serde::Deserialize;
 use std::sync::LazyLock;

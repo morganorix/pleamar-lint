@@ -1,7 +1,6 @@
 //! The shapes and animations one `.plm` file writes. The statements are given: the file is cut once.
 
 use super::measure::{Atom, atoms};
-use super::push_new;
 use crate::core::plm::{Kind, Token, is_mark, name_of};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +23,13 @@ pub(super) const VARYING: [(&str, &[&str]); 5] = [
     ("opacity", &["opacity"]),
     ("show", &["show"]),
 ];
+
+/// Adds `value` unless it is there.
+pub(in crate::model) fn push_new(found: &mut Vec<String>, value: &str) {
+    if !found.iter().any(|one| one == value) {
+        found.push(value.to_owned());
+    }
+}
 
 /// A shape or a zone.
 #[derive(Debug, Clone)]

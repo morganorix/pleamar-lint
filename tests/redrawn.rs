@@ -8,8 +8,8 @@ mod repository;
 
 use pleamar_lint::model::configuration::Configuration;
 use pleamar_lint::model::finding::Finding;
-use pleamar_lint::model::rule::Source;
 use pleamar_lint::model::rules::{active_rules, check_together};
+use pleamar_lint::model::source::Source;
 use repository::Project;
 
 const SHAPE: &str = "redrawn-shape";

@@ -5,9 +5,9 @@
 
 use pleamar_lint::model::configuration::Configuration;
 use pleamar_lint::model::finding::Finding;
-use pleamar_lint::model::rule::Source;
 use pleamar_lint::model::rules::{ActiveRule, Context, active_rules, check_file, check_together, vocabulary};
 use pleamar_lint::model::scope::{Sought, declared_names};
+use pleamar_lint::model::source::Source;
 use std::collections::BTreeSet;
 
 const STARTER: &str = include_str!("../src/model/starter.toml");

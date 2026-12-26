@@ -6,8 +6,9 @@
 //! before matching), `comment` (text from it to the end of the line is ignored).
 
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, QUOTED, code_of, optional_comment, readable, required_message};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::{ConfiguredPattern, QUOTED, code_of, optional_comment, readable, required_message};
+use crate::model::source::{Source, numbered_lines};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeMap;

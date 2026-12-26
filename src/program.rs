@@ -11,8 +11,9 @@ use crate::model::format::Format;
 use crate::model::rules::Kind;
 use crate::service::files::folder_to;
 use crate::service::project_rules::{self, Built};
+use crate::view::choice::check_output;
 use crate::view::help::{help_lines, version_line};
-use crate::view::output::{Check, check_output};
+use crate::view::output::Check;
 use crate::view::report::{
     diff_lines, error_line, fixed_line, left_lines, plan_lines, proof_lines, rename_lines, started_line, written_line,
 };

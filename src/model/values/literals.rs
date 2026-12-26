@@ -2,6 +2,7 @@
 //! with a `let`. Only the places where the language takes a name are told as nameable.
 
 use crate::core::plm::{Kind, Token, is_mark, name_of, written};
+use crate::model::facts::generated::says_generated;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The properties that take a colour, each tried with a name in `pleamar --check`.
@@ -16,12 +17,6 @@ const LITERAL_ONLY_AFTER: [&str; 6] = ["after", "every", "for", "hold", "keep", 
 
 /// The marks that make what is around them a calculation.
 const OPERATORS: [&str; 10] = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
-
-/// How many lines at the top of a file may say that it is generated.
-const HEADER_LINES: usize = 10;
-
-/// The words with which a file says that it is generated.
-const GENERATED_WORDS: [&str; 2] = ["generated", "do not edit"];
 
 /// The sorts of values that are judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -407,14 +402,6 @@ impl Walk<'_> {
             _ => {}
         }
     }
-}
-
-/// Whether the header of a file says that a program writes it.
-pub(in crate::model) fn says_generated(text: &str) -> bool {
-    text.lines().take(HEADER_LINES).map(str::trim_start).filter(|line| line.starts_with("//")).any(|line| {
-        let line = line.to_lowercase();
-        GENERATED_WORDS.iter().any(|word| line.contains(word))
-    })
 }
 
 /// What the file whose text is `text`, cut into `statements`, writes; `components` are the names a

@@ -1,7 +1,8 @@
 //! What both steps need to know of the project: folders, who sees what and who has to import it.
 
+use crate::model::files::Files;
 use crate::model::structure::{Construction, is_aside};
-use crate::model::values::{Files, Judgement, Value};
+use crate::model::values::{Judgement, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The names of folders and files used when the project has none. Nothing else writes them.

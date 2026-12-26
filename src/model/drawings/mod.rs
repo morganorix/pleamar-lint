@@ -8,11 +8,12 @@ mod reading;
 mod redrawn;
 
 pub(in crate::model) use faces::Face;
-pub(in crate::model) use reading::{Drawn, drawn_by, written_of};
+pub(in crate::model) use reading::{Drawn, drawn_by, push_new, written_of};
 pub(in crate::model) use redrawn::{Seen, Shape, ShapeScene, motions_by_scene, shapes_by_scene};
 
+use crate::model::answer::{Answer, COMMON, Unread};
+use crate::model::files::Files;
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
-use crate::model::values::{Answer, COMMON, Files, Unread};
 use measure::{Atom, Env, shown, value_of};
 use reading::{Element, Measures, Motion, VARYING, Word};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,13 +39,6 @@ pub struct Candidate {
     pub path: String,
     /// The line that declares it.
     pub line: usize,
-}
-
-/// Adds `value` unless it is there.
-pub(in crate::model) fn push_new(found: &mut Vec<String>, value: &str) {
-    if !found.iter().any(|one| one == value) {
-        found.push(value.to_owned());
-    }
 }
 
 /// One writing of a property by one layer of a place.

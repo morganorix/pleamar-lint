@@ -1,6 +1,6 @@
 //! `--rename`: the map of names, and what it changes in the texts of a project.
 
-use crate::model::rules::compiled;
+use crate::model::rules::common::compiled;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;

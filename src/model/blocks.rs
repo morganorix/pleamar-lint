@@ -3,8 +3,8 @@
 //! is its own.
 
 use crate::core::plm::{Token, name_of, tokens};
-use crate::model::rule::Source;
-use crate::model::rules::scenes::statements;
+use crate::model::facts::scenes::statements;
+use crate::model::source::Source;
 use crate::model::structure::{Construction, UnitKind};
 use std::collections::BTreeMap;
 

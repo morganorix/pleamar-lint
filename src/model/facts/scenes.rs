@@ -3,8 +3,8 @@
 
 use crate::core::path::extension;
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
-use crate::model::rule::Source;
-use crate::model::rules::language::CURSORS;
+use crate::model::facts::language::CURSORS;
+use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The statements whose second word declares a name, which is therefore not a read.

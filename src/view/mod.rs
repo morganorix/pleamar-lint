@@ -2,6 +2,7 @@
 //! annotations when asked.
 
 pub mod advice;
+pub mod choice;
 pub mod common;
 pub mod components;
 pub mod drawings;

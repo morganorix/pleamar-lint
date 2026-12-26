@@ -2,8 +2,8 @@
 //! message that carries the proposed name (read back by `--plan`).
 
 use crate::model::finding::LineFinding;
-use crate::model::rule::numbered_lines;
-use crate::model::rules::{ConfiguredPattern, code_of, compiled, optional_comment, readable, required_message};
+use crate::model::rules::common::{ConfiguredPattern, code_of, compiled, optional_comment, readable, required_message};
+use crate::model::source::numbered_lines;
 use regex::Regex;
 use std::sync::LazyLock;
 

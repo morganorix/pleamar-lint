@@ -1,6 +1,6 @@
 //! Whether the file of a new component sees the names that the fixed values of its drawing read.
 //! Which names a drawing reads is told by the drawing, who sees what by [`Placement::sees`] and which
-//! `let` a name means by [`Files::let_file`](crate::model::values::Files).
+//! `let` a name means by [`Files::let_file`](crate::model::files::Files).
 
 use super::project::Placement;
 use crate::model::drawings::{Site, Spot};

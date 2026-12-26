@@ -1,7 +1,7 @@
 //! What one scene is made of: its files, joined by `import` and `include`, and what its calls give.
 
-use crate::model::rules::links::Links;
-use crate::model::rules::scenes::{
+use crate::model::facts::links::Links;
+use crate::model::facts::scenes::{
     Binder, Body, Call, Declared, Global, Holds, Kinds, Parameter, Place, Read, Scenes, Target,
 };
 use std::collections::{BTreeMap, BTreeSet};

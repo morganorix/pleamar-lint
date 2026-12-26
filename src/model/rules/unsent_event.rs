@@ -8,10 +8,11 @@
 
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::function_names;
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::function_names;
 use crate::model::rules::luau_code::luau_codes;
 use crate::model::rules::scene_names::{Declaration, SceneNames, UnreadNames};
+use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 

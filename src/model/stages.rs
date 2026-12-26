@@ -1,12 +1,14 @@
 //! Stages 3 to 5: assembled pieces, pages and finishing, and their answers for the project.
 
-use crate::model::assemblies::{SceneAssemblies, Sequence, assemblies};
+use crate::model::answer::Answer;
+use crate::model::assemblies::{SceneAssemblies, assemblies};
 use crate::model::drawings::{Drawings, SceneDrawings, Spot};
+use crate::model::files::Files;
 use crate::model::pages::{ScenePages, pages};
-use crate::model::rule::Source;
+use crate::model::sequence::Sequence;
+use crate::model::source::Source;
 use crate::model::structure::Construction;
 use crate::model::triage::LeftOnPurpose;
-use crate::model::values::{Answer, Files};
 use std::collections::BTreeSet;
 
 /// What the three last stages say.

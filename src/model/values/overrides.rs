@@ -1,8 +1,8 @@
 //! The local `let` and `spring` that take the name of one of a library visible from there: of the
 //! same value, a duplicate; of another, an override that is kept.
 
-use super::Files;
 use super::literals::{Declaration, Written};
+use crate::model::files::Files;
 use std::collections::BTreeSet;
 
 /// A local declaration with the name of a common one.

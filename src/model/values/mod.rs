@@ -6,84 +6,14 @@ mod overrides;
 mod visibility;
 
 pub use literals::Sort;
-pub(in crate::model) use literals::{says_generated, thousandths};
+pub(in crate::model) use literals::{Written, thousandths, written_by};
 pub use overrides::{Local, Shadows};
 
-use crate::core::plm::tokens;
-use crate::model::drawings::{Drawn, drawn_by};
-use crate::model::rule::Source;
-use crate::model::rules::links::Links;
-use crate::model::rules::scenes::statements;
-use crate::model::structure::{Construction, SceneMap, UnitKind};
-use literals::{Key, Literal, Written, is_neutral, written_by};
+use crate::model::answer::{Answer, COMMON, Unread, gravest};
+use crate::model::files::Files;
+use crate::model::structure::{Construction, SceneMap};
+use literals::{Key, Literal, is_neutral};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// How many times a value is written to be a common value.
-pub const COMMON: usize = 3;
-
-/// What is to be done for a sort of values. The order is that of gravity: the last one wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub enum Answer {
-    /// Nothing repeated and nothing named.
-    #[default]
-    NotNeeded,
-    /// Named, nothing repeated.
-    Present,
-    /// Names exist and code repeats values all the same.
-    Bypassed,
-    /// Values are repeated and nothing names any.
-    Absent,
-    /// A missing or generated file may change the answer.
-    ToCheck,
-}
-
-impl Answer {
-    /// Its words in the output.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::NotNeeded => "not needed",
-            Self::Present => "present",
-            Self::Bypassed => "bypassed",
-            Self::Absent => "absent",
-            Self::ToCheck => "to check",
-        }
-    }
-
-    /// The answer of a scene: whether it repeats and whether something is there to use.
-    pub(in crate::model) fn of_scene(is_repeated: bool, has_means: bool, unread: Unread) -> Self {
-        let answer = match (is_repeated, has_means) {
-            (true, true) => Self::Bypassed,
-            (true, false) => Self::Absent,
-            (false, true) => Self::Present,
-            (false, false) => Self::NotNeeded,
-        };
-        let is_open = unread.has_missing && matches!(answer, Self::Absent | Self::NotNeeded);
-        // An ignored file may also hold the repetition that `present` denies.
-        let is_skewed = unread.has_ignored && answer != Self::Bypassed;
-        if is_open || is_skewed || (unread.is_hidden && answer != Self::Bypassed) { Self::ToCheck } else { answer }
-    }
-
-    /// The answer of a project: the gravest of those that could be judged, `to check` only when
-    /// none could.
-    pub(in crate::model) fn of_project(answers: &[Self]) -> Self {
-        if !answers.is_empty() && answers.iter().all(|answer| *answer == Self::ToCheck) {
-            return Self::ToCheck;
-        }
-        gravest(answers.iter().copied().filter(|answer| *answer != Self::ToCheck))
-    }
-}
-
-/// What a scene could not read.
-#[derive(Debug, Clone, Copy)]
-pub(in crate::model) struct Unread {
-    /// A missing file may hold what is absent.
-    pub has_missing: bool,
-    /// Generated files may hold repetitions.
-    pub is_hidden: bool,
-    /// The configuration ignores a file that is reached.
-    pub has_ignored: bool,
-}
 
 /// A place that writes a value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -204,16 +134,6 @@ pub struct Judgement {
     pub shadows: Shadows,
 }
 
-/// What the files of a project write, under their paths.
-pub(in crate::model) struct Files<'files> {
-    pub by_path: BTreeMap<&'files str, Written>,
-    /// The shapes and animations of each file, from the same reading.
-    pub drawn: BTreeMap<&'files str, Drawn>,
-    links: Links<'files>,
-    /// The files that a `mount` brings.
-    mounted: BTreeSet<String>,
-}
-
 /// The rank of a name that exists for a value written at `places`, the lowest first: seen by all
 /// of them, then of a library, then declared in the file of one, then by file and line.
 pub(in crate::model) fn name_rank(
@@ -241,23 +161,7 @@ pub(in crate::model) fn shown(sort: Sort, key: Key) -> String {
     }
 }
 
-impl<'files> Files<'files> {
-    pub(in crate::model) fn new(sources: &'files [Source<'files>], map: &Construction) -> Self {
-        let components: BTreeSet<&str> = map
-            .units
-            .iter()
-            .filter(|unit| matches!(unit.kind, UnitKind::Component(_)))
-            .map(|unit| unit.name.as_str())
-            .collect();
-        let (mut by_path, mut drawn) = (BTreeMap::new(), BTreeMap::new());
-        for source in sources {
-            let cut = statements(&tokens(source.text));
-            by_path.insert(source.path, written_by(source.text, &cut, &components));
-            drawn.insert(source.path, drawn_by(&cut));
-        }
-        Self { by_path, drawn, links: Links::new(sources), mounted: map.mounted.clone() }
-    }
-
+impl Files<'_> {
     /// The files of `paths` with what they write.
     fn of<'files_of>(
         &'files_of self,
@@ -486,11 +390,6 @@ fn merged(sort: Sort, scenes: &[&SceneReport]) -> SortReport {
         names: reports().flat_map(|report| report.names.iter().cloned()).collect(),
         common,
     }
-}
-
-/// The most serious of the answers.
-fn gravest(answers: impl Iterator<Item = Answer>) -> Answer {
-    answers.fold(Answer::default(), |worst, next| if next > worst { next } else { worst })
 }
 
 /// The judgement of the project whose map is `map` and whose files write `files`.

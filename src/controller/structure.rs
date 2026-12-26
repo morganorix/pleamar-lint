@@ -6,7 +6,7 @@ use crate::model::configuration::Ignored;
 use crate::model::error::Error;
 use crate::model::instruction::{Advice, advice};
 use crate::model::review::{Facts, Review, leave_out, review};
-use crate::model::rule::Source;
+use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::configuration::written_at;
 use crate::service::files::{listed_files, listed_readable_files, read_text, read_text_if_present};

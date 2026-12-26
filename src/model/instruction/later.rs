@@ -1,13 +1,13 @@
 //! The third, fourth and fifth steps: what to do, in which file, data only.
 
 use super::project::{Placement, common_folder, default_name, first_free, folder_of, is_folder_named, relative};
-use crate::model::assemblies::{Near, Sequence};
+use crate::model::answer::Answer;
 use crate::model::drawings::Spot;
 use crate::model::pages::Block;
 use crate::model::phrases::folded_note;
+use crate::model::sequence::{Near, Sequence};
 use crate::model::stages::Stages;
 use crate::model::structure::{Role, UnitKind, is_aside};
-use crate::model::values::Answer;
 use std::collections::BTreeSet;
 
 /// How many entries a scene tells.

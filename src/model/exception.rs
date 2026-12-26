@@ -4,7 +4,7 @@
 
 use crate::core::path::extension;
 use crate::model::finding::LineFinding;
-use crate::model::rule::numbered_lines;
+use crate::model::source::numbered_lines;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Text that starts an exception.

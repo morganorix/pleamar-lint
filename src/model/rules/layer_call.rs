@@ -7,8 +7,9 @@ use crate::core::path::extension;
 use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::layers::{Folder, Pair, Site, layers};
-use crate::model::rule::{Configurable, Rule, Source};
-use crate::model::rules::with_file_index;
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::with_file_index;
+use crate::model::source::Source;
 use crate::model::structure::construction;
 use std::collections::BTreeSet;
 

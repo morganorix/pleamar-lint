@@ -5,9 +5,10 @@
 //! test says so and passes its turn (`tests/verify.sh` requires `strace`); with
 //! `PLEAMAR_LINT_REQUIRE_TOOLS` set, it fails.
 
-use pleamar_lint::model::rule::{Configurable, Source};
+use pleamar_lint::model::rule::Configurable;
 use pleamar_lint::model::rules::luau_types::LuauTypes;
 use pleamar_lint::model::rules::shell_check::ShellCheck;
+use pleamar_lint::model::source::Source;
 use pleamar_lint::model::tool::ToolRule;
 use pleamar_lint::service::cache::Cache;
 use pleamar_lint::service::files::project_files;

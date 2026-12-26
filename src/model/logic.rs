@@ -3,7 +3,7 @@
 
 use crate::core::alignment::align;
 use crate::model::proof::{Deviation, Genre};
-use crate::model::rules::compiled;
+use crate::model::rules::common::compiled;
 use regex::{Captures, Regex};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;

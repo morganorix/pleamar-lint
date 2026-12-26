@@ -4,8 +4,8 @@
 use crate::core::luau::{Piece, constant_declarations, runs};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
-use crate::model::rule::Source;
 use crate::model::rules::luau_blocks::Blocks;
+use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The marks of several characters, the longest first.
@@ -718,7 +718,7 @@ mod tests {
 
     #[test]
     fn code_is_cut_as_a_regular_expression_describes_it() {
-        let word = crate::model::rules::compiled(
+        let word = crate::model::rules::common::compiled(
             r"[A-Za-z_][A-Za-z0-9_]*|[0-9][0-9A-Za-z_.]*|\.\.\.|\.\.=|//=|\.\.|==|~=|<=|>=|->|::|\+=|-=|\*=|/=|%=|\^=|//|\S",
         );
         let pieces = [

@@ -10,7 +10,7 @@
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::compiled;
+use crate::model::rules::common::compiled;
 use crate::model::tool::{ReadProject, ToolOutput, ToolRule, plain, resolve};
 use regex::Regex;
 use serde::Deserialize;

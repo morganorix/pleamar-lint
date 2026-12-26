@@ -4,10 +4,10 @@
 //! A call is resolved as the engine would, never guessed: what no file declares, what two files
 //! declare and what a missing file may hold are doubts.
 
-use crate::model::rule::Source;
-use crate::model::rules::links::{Links, engine_library};
-use crate::model::rules::scenes::{Body, Join, Scenes, Target, read_scenes};
-use crate::model::values::says_generated;
+use crate::model::facts::generated::says_generated;
+use crate::model::facts::links::{Links, engine_library};
+use crate::model::facts::scenes::{Body, Join, Scenes, Target, read_scenes};
+use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a component has no caller.

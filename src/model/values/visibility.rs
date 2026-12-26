@@ -1,7 +1,7 @@
 //! Which files give their names to a file, for one scene. The only answer to that question: the
 //! names, the duplicates and the destinations all ask it.
 
-use super::Files;
+use crate::model::files::Files;
 use crate::model::structure::SceneMap;
 
 impl Files<'_> {

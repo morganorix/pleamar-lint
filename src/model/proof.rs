@@ -1,11 +1,11 @@
 //! The proofs of a change (`--same-names`, `--same-code`; `--same-logic` is in
-//! [`crate::model::logic`]): what differs between two versions of a file.
+//! `logic.rs`): what differs between two versions of a file.
 
 use crate::core::alignment::align;
 use crate::core::luau::{Piece, is_text, pieces};
 use crate::core::plm::scene_pieces;
 use crate::core::script::counted_lines;
-use crate::model::rules::compiled;
+use crate::model::rules::common::compiled;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

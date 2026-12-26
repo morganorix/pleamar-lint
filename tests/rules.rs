@@ -3,8 +3,8 @@
 
 use pleamar_lint::model::configuration::Configuration;
 use pleamar_lint::model::finding::Finding;
-use pleamar_lint::model::rule::Source;
 use pleamar_lint::model::rules::{ActiveRule, Context, active_rules, check_file, check_together};
+use pleamar_lint::model::source::Source;
 
 const NAMES: [&str; 3] = ["whitespace", "literal-outside-let", "luau-global"];
 

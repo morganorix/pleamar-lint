@@ -12,10 +12,11 @@
 //! finding on its first line; of blocks that overlap, only the longest is kept, never its pieces.
 
 use crate::core::path::extension;
+use crate::model::facts::language::SCENE_WORDS;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, Source, numbered_lines};
-use crate::model::rules::language::SCENE_WORDS;
-use crate::model::rules::{code_of, compiled, optional_comment, readable};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::{code_of, compiled, optional_comment, readable};
+use crate::model::source::{Source, numbered_lines};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};

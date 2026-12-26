@@ -8,8 +8,9 @@
 use crate::core::luau::{Piece, is_block_comment, pieces};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, LUAU_COMMENT, optional_comment, readable, required_message};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::{ConfiguredPattern, LUAU_COMMENT, optional_comment, readable, required_message};
+use crate::model::source::numbered_lines;
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeSet;

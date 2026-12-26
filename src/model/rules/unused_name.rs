@@ -14,11 +14,12 @@ use crate::core::plm::{Kind, Token, is_mark, name_of};
 use crate::model::exception::Exceptions;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule, Source};
+use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::luau_code::luau_codes;
 use crate::model::rules::scene_names::{
     HOLE, SceneNames, can_make, is_engine_event, is_engine_fact, scene_tokens, starts_statement,
 };
+use crate::model::source::Source;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;

@@ -9,6 +9,10 @@
 //! layer is a dependency of the documentation, and is refused like an import.
 //! `model` must moreover stay without outside access (files, environment, network, processes).
 
+#[path = "common/paths.rs"]
+mod paths;
+
+use paths::{rust_files, source, starts_of, use_tree};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,90 +34,14 @@ const ROOT_ENTRIES: [&str; 3] = ["lib.rs", "main.rs", "program.rs"];
 /// crate reaches outside: `regex`, `serde`, `sha2` and `toml` only compute).
 const OUTSIDE_STD: [&str; 6] = ["env", "fs", "io", "net", "os", "process"];
 
-fn source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
-}
-
-fn rust_files(directory: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(directory).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            out.push(path);
-        }
-    }
-}
-
-fn is_ident(character: char) -> bool {
-    character == '_' || character.is_alphanumeric()
-}
-
-/// Offsets of `word` in `text` where it is not glued to a preceding identifier or `$`
-/// (`$crate::` and `other_crate::` are not `crate::`).
-fn starts_of<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
-    text.match_indices(word).map(|(at, _)| at).filter(move |&at| {
-        !text
-            .get(..at)
-            .and_then(|before| before.chars().next_back())
-            .is_some_and(|character| character == '$' || is_ident(character))
-    })
-}
-
 /// First segment of every `root::…` path in `text`, grouped imports included
 /// (`crate::{core::pattern, service::files}` gives `core` and `service`).
 fn first_segments(text: &str, root: &str) -> BTreeSet<String> {
     let prefix = format!("{root}::");
-    let mut found = BTreeSet::new();
-    for at in starts_of(text, &prefix) {
-        let rest = text.get(at + prefix.len()..).unwrap_or_default();
-        if let Some(group) = rest.strip_prefix('{') {
-            let mut depth = 1_usize;
-            let end = group
-                .char_indices()
-                .find(|&(_, character)| {
-                    match character {
-                        '{' => depth += 1,
-                        '}' => depth -= 1,
-                        _ => {}
-                    }
-                    depth == 0
-                })
-                .map_or(group.len(), |(index, _)| index);
-            for item in split_top_level(group.get(..end).unwrap_or_default()) {
-                let first: String = item.trim().chars().take_while(|&character| is_ident(character)).collect();
-                if !first.is_empty() {
-                    found.insert(first);
-                }
-            }
-        } else {
-            let name: String = rest.chars().take_while(|&character| is_ident(character)).collect();
-            if !name.is_empty() {
-                found.insert(name);
-            }
-        }
-    }
-    found
-}
-
-/// Items of a `{…}` import list, split on the commas that are not inside a nested list.
-fn split_top_level(list: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut depth = 0_usize;
-    let mut start = 0;
-    for (index, character) in list.char_indices() {
-        match character {
-            '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                items.extend(list.get(start..index));
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    items.extend(list.get(start..));
-    items
+    starts_of(text, &prefix)
+        .flat_map(|at| use_tree(text.get(at + prefix.len()..).unwrap_or_default()))
+        .filter_map(|path| path.into_iter().next())
+        .collect()
 }
 
 /// Every file of the layers, with its layer and text.

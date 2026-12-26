@@ -2,10 +2,10 @@
 
 use crate::core::path::extension;
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens, written};
+use crate::model::facts::links::{EngineLibrary, Links, engine_library};
+use crate::model::facts::scenes::{Declaring, declaring};
 use crate::model::finding::LineFinding;
-use crate::model::rule::Source;
-use crate::model::rules::links::{EngineLibrary, Links, engine_library};
-use crate::model::rules::scenes::{Declaring, declaring};
+use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The facts that always exist (`ALWAYS`, `CAPTURES`, `locale` and `screens.count` in the engine).

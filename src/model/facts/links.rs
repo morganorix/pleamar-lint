@@ -1,6 +1,6 @@
 //! How the files of a rule are joined: which one a path written in another means.
 
-use crate::model::rule::Source;
+use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How the files of the rule are joined.

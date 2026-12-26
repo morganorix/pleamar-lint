@@ -5,9 +5,9 @@ use super::faces::{Declared, Face, Fill, Places, covered, face_of, is_round, is_
 use super::measure::Env;
 use super::reading::Drawn;
 use super::{Candidate, Carriers, Lets, Outline, Spot, carrier_of, carriers, fixed_in, moves, outline_of, stacks_of};
-use crate::model::rule::Source;
+use crate::model::files::Files;
+use crate::model::source::Source;
 use crate::model::structure::{Construction, SceneMap, UnitKind, construction};
-use crate::model::values::Files;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One animation at one place, as one scene sees it.

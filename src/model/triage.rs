@@ -2,13 +2,13 @@
 //! only or left on purpose (`docs/structure.md`). The only place where one is dropped.
 
 use crate::core::plm::{Token, name_of};
-use crate::model::assemblies::Sequence;
+use crate::model::answer::COMMON;
 use crate::model::blocks::{Reader, Sites, Written, walk};
 use crate::model::drawings::Spot;
 use crate::model::exception::{Exceptions, REPEATED_SEQUENCE};
-use crate::model::rule::Source;
+use crate::model::sequence::Sequence;
+use crate::model::source::Source;
 use crate::model::structure::Construction;
-use crate::model::values::COMMON;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The words of the language that draw a stroke (`docs/11-language-reference.md`, "Drawing").

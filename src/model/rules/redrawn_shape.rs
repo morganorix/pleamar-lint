@@ -13,9 +13,10 @@ use crate::core::path::extension;
 use crate::model::configuration::NoOptions;
 use crate::model::drawings::{Candidate, Face, Shape, ShapeScene, Spot, shapes_by_scene};
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, Source};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::with_file_index;
 use crate::model::rules::redrawn::{named, one_by_place};
-use crate::model::rules::with_file_index;
+use crate::model::source::Source;
 use std::collections::BTreeMap;
 
 /// Name of the kind of rule.

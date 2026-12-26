@@ -6,10 +6,11 @@
 //! `px` or `deg`, not glued
 //! to a letter, a digit, `_`, `.` or (before it) `#`: `w2`, `1.2.3` and `#202020` hold none.
 
+use crate::model::facts::language::UNITS;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::language::UNITS;
-use crate::model::rules::{QUOTED, code_of, compiled};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::{QUOTED, code_of, compiled};
+use crate::model::source::numbered_lines;
 use regex::Regex;
 use serde::Deserialize;
 use std::sync::LazyLock;

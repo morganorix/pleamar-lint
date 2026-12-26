@@ -6,11 +6,12 @@
 //! a value may be a page too: that is only a doubt.
 
 use crate::core::plm::{Kind, Token, is_mark, name_of, tokens};
+use crate::model::answer::{Answer, Unread};
 use crate::model::drawings::written_of;
-use crate::model::rule::Source;
-use crate::model::rules::scenes::statements;
+use crate::model::facts::scenes::statements;
+use crate::model::files::Files;
+use crate::model::source::Source;
 use crate::model::structure::{Construction, SceneMap, UnitKind};
-use crate::model::values::{Answer, Files, Unread};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A file longer than this many lines of code (neither blank nor only a comment) is too long to

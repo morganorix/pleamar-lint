@@ -2,8 +2,9 @@
 //! so that a person or a program without any other context can follow it.
 
 use crate::core::list::first_of;
+use crate::model::answer::Answer;
 use crate::model::instruction::{Advice, Entry, Instruction, Target};
-use crate::model::values::{Answer, Judgement, Local, Place, SceneReport, Sort, SortReport};
+use crate::model::values::{Judgement, Local, Place, SceneReport, Sort, SortReport};
 use crate::view::common::{
     ASIDE, BEFORE, PROJECT_CHECKS, REFERENCE, counted, counted_line, image_lines, unchecked_files,
 };

@@ -6,8 +6,9 @@
 //! correct), `comment` (text from it to the end of the line is ignored).
 
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule, numbered_lines};
-use crate::model::rules::{ConfiguredPattern, code_of, optional_comment, readable, required_message};
+use crate::model::rule::{Configurable, Rule};
+use crate::model::rules::common::{ConfiguredPattern, code_of, optional_comment, readable, required_message};
+use crate::model::source::numbered_lines;
 use regex::Regex;
 use serde::Deserialize;
 

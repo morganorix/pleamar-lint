@@ -38,6 +38,7 @@ debug = "line-tables-only"
 overflow-checks = true
 
 [dependencies]
+full_moon = { version = "3.2.0", features = ["luau"] }
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.1"

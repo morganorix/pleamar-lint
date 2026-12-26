@@ -4,7 +4,7 @@
 //!
 //! Options: `max_lines` (default 40).
 
-use crate::core::luau_blocks::blocks;
+use crate::core::luau::tree::Tree;
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::common::limit;
@@ -39,10 +39,10 @@ impl Configurable for FunctionLength {
     }
 }
 
-impl Rule for FunctionLength {
-    fn check(&self, text: &str) -> Vec<LineFinding> {
-        let found = blocks(text).unwrap_or_default().into_iter().filter_map(|block| {
-            let name = block.function_name?;
+impl FunctionLength {
+    fn judge(&self, tree: &Tree) -> Vec<LineFinding> {
+        let found = tree.blocks().iter().filter_map(|block| {
+            let name = block.function_name.as_ref()?;
             let lines = block.end_line.saturating_sub(block.line + 1);
             (lines > self.maximum_lines).then(|| {
                 let message = format!("`{name}` holds {lines} lines ({} at most)", self.maximum_lines);
@@ -50,5 +50,11 @@ impl Rule for FunctionLength {
             })
         });
         found.collect()
+    }
+}
+
+impl Rule for FunctionLength {
+    fn check(&self, text: &str) -> Vec<LineFinding> {
+        self.judge(&Tree::read(text))
     }
 }

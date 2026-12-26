@@ -5,7 +5,7 @@
 //!
 //! Options: `max_depth` (default 3).
 
-use crate::core::luau_blocks::{Outermost, blocks};
+use crate::core::luau::tree::{Outermost, Tree};
 use crate::model::finding::LineFinding;
 use crate::model::rule::{Configurable, Rule};
 use crate::model::rules::common::limit;
@@ -40,12 +40,11 @@ impl Configurable for NestingDepth {
     }
 }
 
-impl Rule for NestingDepth {
-    fn check(&self, text: &str) -> Vec<LineFinding> {
-        let crossing =
-            blocks(text).unwrap_or_default().into_iter().filter(|block| block.level == self.maximum_depth + 1);
+impl NestingDepth {
+    fn judge(&self, tree: &Tree) -> Vec<LineFinding> {
+        let crossing = tree.blocks().iter().filter(|block| block.level == self.maximum_depth + 1);
         let found = crossing.map(|block| {
-            let name = match block.outermost {
+            let name = match &block.outermost {
                 Outermost::Named(name) => format!("`{name}`"),
                 Outermost::Anonymous => "anonymous function".to_owned(),
                 Outermost::TopLevel => "top-level code".to_owned(),
@@ -54,5 +53,11 @@ impl Rule for NestingDepth {
             LineFinding::new(block.line, message)
         });
         found.collect()
+    }
+}
+
+impl Rule for NestingDepth {
+    fn check(&self, text: &str) -> Vec<LineFinding> {
+        self.judge(&Tree::read(text))
     }
 }

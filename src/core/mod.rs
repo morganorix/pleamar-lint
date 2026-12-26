@@ -5,7 +5,6 @@ pub mod fingerprint;
 pub mod layout;
 pub mod list;
 pub mod luau;
-pub mod luau_blocks;
 pub mod luau_mode;
 pub(crate) mod parallel;
 pub mod path;

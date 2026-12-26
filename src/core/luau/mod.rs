@@ -1,4 +1,6 @@
-//! Reading of Luau code without its texts.
+//! Reading of Luau code: its pieces without the texts here, its tree in [`tree`].
+
+pub mod tree;
 
 /// Words that follow a value: a `const` before one of them is a name.
 const AFTER_VALUE: &[&str] = &["and", "do", "else", "elseif", "end", "or", "then", "until"];

@@ -280,6 +280,19 @@ fn no_file_depends_on_itself() {
     assert!(found.iter().any(|group| group[..] == EXCEPTION), "the loop {EXCEPTION:?} is gone: remove the exception");
 }
 
+/// The library that reads Luau stays behind one file, so that replacing it touches no other.
+#[test]
+fn one_file_names_the_luau_library() {
+    let mut files = Vec::new();
+    rust_files(&source(), &mut files);
+    let naming: Vec<String> = files
+        .iter()
+        .filter(|path| fs::read_to_string(path).unwrap().contains("full_moon"))
+        .map(|path| path.strip_prefix(source()).unwrap().display().to_string())
+        .collect();
+    assert_eq!(naming, ["core/luau/tree.rs"]);
+}
+
 #[test]
 fn facts_never_use_rules() {
     let uses = source_uses();

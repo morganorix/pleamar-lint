@@ -4,24 +4,15 @@
 //!
 //! Options: `globals`, the names that the project shares on purpose between its files.
 
-use crate::core::luau::code_only;
+use crate::core::luau::tree::{Tree, Write};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::common::compiled;
-use crate::model::source::numbered_lines;
-use regex::Regex;
 use serde::Deserialize;
 use std::collections::BTreeSet;
-use std::sync::LazyLock;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
 pub const NAME: &str = "luau-global";
-
-static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| compiled(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=[^=]"));
-static FUNCTION: LazyLock<Regex> = LazyLock::new(|| compiled(r"^function ([A-Za-z_][A-Za-z0-9_]*)\("));
-static GLOBAL_TABLE: LazyLock<Regex> = LazyLock::new(|| compiled(r"(^|[^A-Za-z0-9_])_G\b"));
-static NAME_AT_START: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[A-Za-z_][A-Za-z0-9_]*"));
 
 /// Options of `luau-global`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -46,62 +37,37 @@ impl Configurable for LuauGlobal {
     }
 }
 
-impl Rule for LuauGlobal {
-    fn level(&self) -> Level {
-        Level::High
-    }
-
-    fn check(&self, text: &str) -> Vec<LineFinding> {
+impl LuauGlobal {
+    fn judge(&self, tree: &Tree) -> Vec<LineFinding> {
         let mut locals: BTreeSet<&str> = BTreeSet::new();
         let mut findings = Vec::new();
-        let code = code_only(text);
-        for (number, line) in numbered_lines(&code) {
-            locals.extend(declared_locals(line));
-            let name_of = |pattern: &Regex| pattern.captures(line).and_then(|captures| captures.get(1));
-            let is_global = |name: &str| !locals.contains(name) && !self.globals.iter().any(|global| global == name);
-            let message = if let Some(found) = name_of(&ASSIGNMENT) {
-                is_global(found.as_str()).then(|| format!("assignment to global `{}`", found.as_str()))
-            } else if let Some(found) = name_of(&FUNCTION) {
-                is_global(found.as_str()).then(|| format!("global function `{}`", found.as_str()))
-            } else {
-                None
+        for (&number, line) in tree.lines() {
+            locals.extend(line.declared.iter().map(String::as_str));
+            let is_global = |name: &&String| !locals.contains(name.as_str()) && !self.globals.contains(name);
+            let message = match &line.write {
+                Some(Write::Variable(name)) => {
+                    Some(name).filter(is_global).map(|name| format!("assignment to global `{name}`"))
+                }
+                Some(Write::Function(name)) => {
+                    Some(name).filter(is_global).map(|name| format!("global function `{name}`"))
+                }
+                None => None,
             };
-            let message = message.or_else(|| GLOBAL_TABLE.is_match(line).then(|| "use of `_G`".to_owned()));
+            let message = message.or_else(|| line.uses_global_table.then(|| "use of `_G`".to_owned()));
             findings.extend(message.map(|message| LineFinding::new(number, message)));
         }
         findings
     }
 }
 
-/// The names that `line` declares local to the file (`local a, b: number = 1, 2`, `local function run()`).
-fn declared_locals(line: &str) -> Vec<&str> {
-    let Some(declared) = line.strip_prefix("local ").or_else(|| line.strip_prefix("const ")).map(str::trim_start)
-    else {
-        return Vec::new();
-    };
-    let declared = declared.strip_prefix("function ").unwrap_or(declared);
-    let mut names = Vec::new();
-    let mut depth = 0_usize;
-    let mut start = 0;
-    let mut previous = ' ';
-    for (position, letter) in declared.char_indices().chain([(declared.len(), '=')]) {
-        match letter {
-            '(' | '{' | '<' => depth += 1,
-            ')' | '}' => depth = depth.saturating_sub(1),
-            '>' if previous != '-' => depth = depth.saturating_sub(1),
-            ',' | '=' if depth == 0 => {
-                let piece = declared.get(start..position).unwrap_or_default();
-                names.extend(NAME_AT_START.find(piece.trim_start()).map(|found| found.as_str()));
-                start = position + 1;
-            }
-            _ => {}
-        }
-        if letter == '=' && depth == 0 {
-            break;
-        }
-        previous = letter;
+impl Rule for LuauGlobal {
+    fn level(&self) -> Level {
+        Level::High
     }
-    names
+
+    fn check(&self, text: &str) -> Vec<LineFinding> {
+        self.judge(&Tree::read(text))
+    }
 }
 
 #[cfg(test)]

@@ -3,13 +3,18 @@
 all-features = true
 
 [advisories]
-ignore = []
+ignore = [
+    # `paste` is no longer maintained: no flaw is known. It comes with `full_moon`; to be looked at again at
+    # each update of `full_moon`.
+    { id = "RUSTSEC-2024-0436", reason = "unmaintained, no known flaw, pulled by full_moon; review at each full_moon update" },
+]
 
 [licenses]
-# Permissive licenses of regex, serde, sha2, toml and their dependencies.
+# Licenses of full_moon, regex, serde, sha2, toml and their dependencies; MPL-2.0 is the one of full_moon.
 allow = [
     "Apache-2.0",
     "MIT",
+    "MPL-2.0",
     "Unicode-3.0",
 ]
 confidence-threshold = 0.9

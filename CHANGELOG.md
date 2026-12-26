@@ -8,6 +8,9 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- `function-length`, `nesting-depth` and `luau-global` read Luau with the `full_moon` library (MPL-2.0), a new
+  dependency. `function-length` and `nesting-depth` now say nothing of a file that the library cannot read
+  whole: a syntax error, or more than about 60 blocks or chained operators inside one another.
 - `body-shape-property` and `literal-outside-let` read the scene as the engine does, not line by line.
   `literal-outside-let` now judges what follows a `let` on its line (`let a = 1; box { width: 12 }`) and leaves a
   `let` written over several lines in parentheses whole.

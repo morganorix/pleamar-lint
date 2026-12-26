@@ -31,7 +31,7 @@ const LAYERS: [(&str, &[&str]); 5] = [
 const ROOT_ENTRIES: [&str; 3] = ["lib.rs", "main.rs", "program.rs"];
 
 /// Modules of `std` that reach outside the program, forbidden in `model` (no dependency of the
-/// crate reaches outside: `regex`, `serde`, `sha2` and `toml` only compute).
+/// crate reaches outside: `full_moon`, `regex`, `serde`, `sha2` and `toml` only compute).
 const OUTSIDE_STD: [&str; 6] = ["env", "fs", "io", "net", "os", "process"];
 
 /// First segment of every `root::…` path in `text`, grouped imports included

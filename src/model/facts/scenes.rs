@@ -2,11 +2,14 @@
 //! which files join them. Read by `captured-name` and by the map of `--structure`.
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, between_commas, bracketed, is_mark, name_of, written};
+use crate::core::plm::tree::Tree;
+use crate::core::plm::{Kind, Token, is_mark, name_of, written};
 use crate::model::ReadFile;
 use crate::model::facts::language::CURSORS;
+use crate::model::facts::outline::{Sentence, Step, words_of};
 use crate::model::facts::said::{Declaring, declaring};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 /// The statements whose second word declares a name, which is therefore not a read.
@@ -306,7 +309,8 @@ enum Block {
 }
 
 /// The reading of one file.
-struct Reader<'scenes> {
+struct Reader<'scenes, 'tree, 'text> {
+    tree: &'tree Tree<'text>,
     scenes: &'scenes mut Scenes,
     file: usize,
     in_library: bool,
@@ -322,7 +326,7 @@ struct Reader<'scenes> {
     visible: Vec<Binder>,
 }
 
-impl Reader<'_> {
+impl Reader<'_, '_, '_> {
     fn body(&self) -> Body {
         Body { component: self.component.clone(), file: self.file }
     }
@@ -333,7 +337,10 @@ impl Reader<'_> {
     }
 
     /// What `value` holds.
-    fn holds(&self, value: &[Token]) -> Holds {
+    fn holds(&self, range: Range<usize>) -> Holds {
+        let value = words_of(self.tree, range.clone());
+        // What the call around `value` is given, its empty places included.
+        let given = || self.tree.items(self.tree.inside_brackets(range.start + 1..range.end));
         let Some(first) = value.first() else { return Holds::Known(Kinds::ANY) };
         match &first.kind {
             Kind::Colour(_) => Holds::Known(Kinds::COLOUR),
@@ -342,13 +349,13 @@ impl Reader<'_> {
                 "rgb" => Holds::Known(Kinds::COLOUR),
                 // What is mixed says what comes out: numbers or colours.
                 "mix" => {
-                    let mixed = between_commas(bracketed(value.get(1..).unwrap_or_default()));
-                    self.holds(mixed.first().copied().unwrap_or_default())
+                    let mixed = given().into_iter().next();
+                    mixed.map_or(Holds::Known(Kinds::ANY), |one| self.holds(one))
                 }
                 "upper" | "lower" => Holds::Known(Kinds::TEXT),
                 "if" | "pick" => {
-                    let chosen = between_commas(bracketed(value.get(1..).unwrap_or_default()));
-                    self.holds(chosen.last().copied().unwrap_or_default())
+                    let chosen = given().pop();
+                    chosen.map_or(Holds::Known(Kinds::ANY), |one| self.holds(one))
                 }
                 _ => Holds::Known(Kinds::VALUE),
             },
@@ -444,14 +451,17 @@ impl Reader<'_> {
     }
 
     /// `component Name(a, b: number = 2)`: opens it and declares its parameters.
-    fn open_component(&mut self, statement: &[Token]) -> Block {
+    fn open_component(&mut self, sentence: &Sentence) -> Block {
+        let statement = sentence.words.as_slice();
         let around = std::mem::take(&mut self.visible);
         self.zones.clear();
         let Some(name) = name_of(statement.get(1)) else { return Block::Component(around) };
         self.component = Some(name.to_owned());
-        let parameters = between_commas(bracketed(statement.get(2..).unwrap_or_default()));
+        let listed = (sentence.range.start + 2).min(sentence.range.end)..sentence.range.end;
+        let parameters = self.tree.items(self.tree.inside_brackets(listed));
         let mut declared = Vec::new();
-        for parameter in &parameters {
+        for range in &parameters {
+            let parameter = words_of(self.tree, range.clone());
             let Some(own) = name_of(parameter.first()) else { continue };
             let typed = is_mark(parameter.get(1), ":").then(|| name_of(parameter.get(2))).flatten();
             let holds = match typed {
@@ -462,19 +472,16 @@ impl Reader<'_> {
                 // A spring, a gesture, an event, an image or a record: reading it as a value is an error.
                 Some(_) => Holds::Known(Kinds::NONE),
             };
-            declared.push(Parameter {
-                name: own.to_owned(),
-                holds,
-                default: default_of(parameter).map(|value| self.holds(value)),
-            });
+            let default = default_of(self.tree, range.clone()).map(|value| self.holds(value));
+            declared.push(Parameter { name: own.to_owned(), holds, default });
         }
         let line = statement.first().map_or(0, |token| token.line);
-        for (parameter, tokens) in declared.iter().zip(&parameters) {
+        for (parameter, range) in declared.iter().zip(&parameters) {
             self.visible.push(Binder {
                 name: parameter.name.clone(),
                 is_property: false,
                 body: self.body(),
-                line: tokens.first().map_or(line, |token| token.line),
+                line: self.tree.words.get(range.start).filter(|_| !range.is_empty()).map_or(line, |word| word.line),
                 holds: parameter.holds.clone(),
             });
         }
@@ -485,38 +492,43 @@ impl Reader<'_> {
             component.is_strict = is_strict;
         }
         for (position, parameter) in parameters.into_iter().enumerate() {
-            if let Some(value) = default_of(parameter) {
+            if let Some(value) = default_of(self.tree, parameter) {
                 self.default_of = position;
-                self.read(value, Place { in_default: true, ..Place::default() });
+                self.read(&words_of(self.tree, value), Place { in_default: true, ..Place::default() });
             }
         }
         Block::Component(around)
     }
 
     /// `let n = …`, `prop n = …`, `fact n: number = …`, `text n = …`: the value is read before the name exists.
-    fn declaration(&mut self, statement: &[Token]) {
+    fn declaration(&mut self, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
         let Some(name) = name_of(statement.get(1)) else { return };
         let head = name_of(statement.first()).unwrap_or_default();
-        let value = default_of(statement).unwrap_or_default();
-        let holds = match self.holds(value) {
+        let end = sentence.range.end;
+        let written = default_of(self.tree, sentence.range.clone()).unwrap_or(end..end);
+        let value = words_of(self.tree, written.clone());
+        let holds = match self.holds(written) {
             _ if head == "text" => Holds::Known(Kinds::TEXT),
             // The name of one of the values of a fact, or of a field.
             Holds::Known(Kinds::ANY) => Holds::Known(Kinds::VALUE),
             Holds::Global(_) if head != "let" => Holds::Known(Kinds::VALUE),
             holds => holds,
         };
-        self.read(value, Place::default());
+        self.read(&value, Place::default());
         let line = statement.first().map_or(0, |token| token.line);
         self.declare(name, holds, head != "let", line);
     }
 
     /// `Name(a, n: b) …` or `include "path.plm" …`, with the names visible here.
-    fn call(&mut self, target: Target, statement: &[Token]) {
+    fn call(&mut self, target: Target, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
         let mut arguments = Vec::new();
         if matches!(target, Target::Component(_)) && is_mark(statement.get(1), "(") {
-            for argument in between_commas(bracketed(statement.get(1..).unwrap_or_default())) {
-                let name = is_mark(argument.get(1), ":").then(|| name_of(argument.first())).flatten();
-                let value = if name.is_some() { argument.get(2..).unwrap_or_default() } else { argument };
+            for argument in self.tree.arguments(sentence.range.clone()).each {
+                let words = words_of(self.tree, argument.clone());
+                let name = is_mark(words.get(1), ":").then(|| name_of(words.first())).flatten();
+                let value = if name.is_some() { argument.start + 2..argument.end } else { argument };
                 if !value.is_empty() {
                     arguments.push(Argument { name: name.map(str::to_owned), holds: self.holds(value) });
                 }
@@ -593,7 +605,8 @@ impl Reader<'_> {
     }
 
     /// The names a statement declares that hold a state, and the value of a `let` outside components.
-    fn note_state(&mut self, head: &str, statement: &[Token]) {
+    fn note_state(&mut self, head: &str, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
         let second = name_of(statement.get(1));
         let declared = match declaring(head) {
             Some(Declaring::Written | Declaring::List | Declaring::Scene) => second,
@@ -611,9 +624,9 @@ impl Reader<'_> {
         }
         if head == "let"
             && self.component.is_none()
-            && let (Some(name), Some(value)) = (second, default_of(statement))
+            && let (Some(name), Some(value)) = (second, default_of(self.tree, sentence.range.clone()))
         {
-            self.scenes.lets.push((self.file, name.to_owned(), names_in(value)));
+            self.scenes.lets.push((self.file, name.to_owned(), names_in(&words_of(self.tree, value))));
         }
     }
 
@@ -662,18 +675,31 @@ impl Reader<'_> {
         }
     }
 
-    fn statement(&mut self, statement: &[Token], ends: Option<&str>) {
+    /// The innermost open block is closed.
+    fn close(&mut self) {
+        match self.blocks.pop() {
+            Some(Block::Component(around)) => {
+                self.component = None;
+                self.visible = around;
+            }
+            Some(Block::Turns(length)) => self.visible.truncate(length),
+            Some(Block::Effects | Block::Other) | None => {}
+        }
+    }
+
+    fn statement(&mut self, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
         let head = name_of(statement.first()).unwrap_or_default();
         let property = is_mark(statement.get(1), ":");
         let mut block = Block::Other;
         if !property {
-            self.note_state(head, statement);
+            self.note_state(head, sentence);
             self.note_mounts(head, statement);
             self.note_rule(head, statement);
         }
         self.note_write(head, statement);
         match head {
-            "component" if !property => block = self.open_component(statement),
+            "component" if !property => block = self.open_component(sentence),
             "library" if !property => {
                 self.in_library = true;
                 self.is_strict = name_of(statement.get(2)) == Some("strict");
@@ -695,12 +721,12 @@ impl Reader<'_> {
                     self.link(statement, 2, Join::Scene);
                 }
             }
-            "let" | "prop" | "pose" | "fact" if !property => self.declaration(statement),
-            "text" if is_mark(statement.get(2), "=") => self.declaration(statement),
+            "let" | "prop" | "pose" | "fact" if !property => self.declaration(sentence),
+            "text" if is_mark(statement.get(2), "=") => self.declaration(sentence),
             "include" if written(statement.get(1)).is_some() => {
                 let path = written(statement.get(1)).unwrap_or_default().to_owned();
                 self.link(statement, 1, Join::Include);
-                self.call(Target::Part(path), statement);
+                self.call(Target::Part(path), sentence);
                 self.read(statement.get(2..).unwrap_or_default(), Place::default());
             }
             "repeat" | "for" if !property => {
@@ -737,7 +763,7 @@ impl Reader<'_> {
             _ => {
                 let component = head.rsplit('.').next().unwrap_or_default();
                 if self.scenes.components.contains_key(component) {
-                    self.call(Target::Component(head.to_owned()), statement);
+                    self.call(Target::Component(head.to_owned()), sentence);
                 } else if component.starts_with(char::is_uppercase)
                     && (statement.len() == 1 || is_mark(statement.get(1), "("))
                 {
@@ -750,17 +776,8 @@ impl Reader<'_> {
         if !property && WRITING_BLOCKS.contains(&head) {
             block = Block::Effects;
         }
-        match ends {
-            Some("{") => self.blocks.push(block),
-            Some("}") => match self.blocks.pop() {
-                Some(Block::Component(around)) => {
-                    self.component = None;
-                    self.visible = around;
-                }
-                Some(Block::Turns(length)) => self.visible.truncate(length),
-                Some(Block::Effects | Block::Other) | None => {}
-            },
-            _ => {}
+        if sentence.opens {
+            self.blocks.push(block);
         }
     }
 }
@@ -807,10 +824,10 @@ pub(in crate::model) fn names_in(value: &[Token]) -> BTreeSet<String> {
     found
 }
 
-/// What follows the `=` of a declaration.
-fn default_of(statement: &[Token]) -> Option<&[Token]> {
-    let equals = statement.iter().position(|token| token.kind == Kind::Mark("="))?;
-    statement.get(equals + 1..)
+/// What follows the `=` written in `range`.
+fn default_of(tree: &Tree<'_>, range: Range<usize>) -> Option<Range<usize>> {
+    let equals = tree.mark_in(range.clone(), "=")?;
+    Some(equals + 1..range.end)
 }
 
 /// What `files` declare, read and call.
@@ -818,8 +835,9 @@ pub(in crate::model) fn read_scenes(files: &[Arc<ReadFile<'_>>]) -> Scenes {
     let mut scenes = Scenes::default();
     // The names of the components first: a call may be written before its component.
     for (number, file) in files.iter().enumerate() {
-        for pair in file.statements().iter().map(|(words, _)| words) {
-            for pair in pair.windows(2) {
+        for step in file.outline() {
+            let Step::Written(sentence) = step else { continue };
+            for pair in sentence.words.windows(2) {
                 if let [first, second] = pair
                     && name_of(Some(first)) == Some("component")
                     && let Some(name) = name_of(Some(second))
@@ -831,6 +849,7 @@ pub(in crate::model) fn read_scenes(files: &[Arc<ReadFile<'_>>]) -> Scenes {
     }
     for (file, read) in files.iter().enumerate() {
         let mut reader = Reader {
+            tree: read.scene(),
             scenes: &mut scenes,
             file,
             in_library: false,
@@ -841,8 +860,11 @@ pub(in crate::model) fn read_scenes(files: &[Arc<ReadFile<'_>>]) -> Scenes {
             component: None,
             visible: Vec::new(),
         };
-        for (statement, ends) in read.statements() {
-            reader.statement(statement, *ends);
+        for step in read.outline() {
+            match step {
+                Step::Written(sentence) => reader.statement(sentence),
+                Step::Closed(_) => reader.close(),
+            }
         }
     }
     scenes

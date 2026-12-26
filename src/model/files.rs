@@ -31,8 +31,8 @@ impl<'files> Files<'files> {
         let (mut by_path, mut drawn) = (BTreeMap::new(), BTreeMap::new());
         for read in reads {
             let source = read.source();
-            by_path.insert(source.path, written_by(source.text, read.statements(), &components));
-            drawn.insert(source.path, drawn_by(read.statements()));
+            by_path.insert(source.path, written_by(read, &components));
+            drawn.insert(source.path, drawn_by(read));
         }
         let sources: Vec<Source<'files>> = reads.iter().map(|read| read.source()).collect();
         Self { by_path, drawn, links: Links::new(&sources), mounted: map.mounted.clone() }

@@ -15,4 +15,3 @@ pub(in crate::model) mod names;
 pub(in crate::model) mod outline;
 pub(in crate::model) mod said;
 pub(in crate::model) mod scenes;
-pub(in crate::model) mod statements;

@@ -2,8 +2,8 @@
 //! and kept, so that the rules that judge the same file share them.
 
 use crate::core::{luau, plm};
+use crate::model::facts::outline::{Step, outline};
 use crate::model::facts::said::Said;
-use crate::model::facts::statements::{Statement, split_words, statements};
 use crate::model::source::Source;
 use std::sync::OnceLock;
 
@@ -13,7 +13,7 @@ pub struct ReadFile<'text> {
     source: Source<'text>,
     scene: OnceLock<plm::tree::Tree<'text>>,
     script: OnceLock<luau::tree::Tree>,
-    statements: OnceLock<Vec<Statement>>,
+    outline: OnceLock<Vec<Step>>,
     said: OnceLock<Said>,
 }
 
@@ -25,7 +25,7 @@ impl<'text> ReadFile<'text> {
             source: Source { path, text },
             scene: OnceLock::new(),
             script: OnceLock::new(),
-            statements: OnceLock::new(),
+            outline: OnceLock::new(),
             said: OnceLock::new(),
         }
     }
@@ -41,9 +41,9 @@ impl<'text> ReadFile<'text> {
         self.scene.get_or_init(|| plm::tree::Tree::read(self.source.text))
     }
 
-    /// The statements of the scene, from the words of its tree.
-    pub(in crate::model) fn statements(&self) -> &[Statement] {
-        self.statements.get_or_init(|| statements(&split_words(self.scene())))
+    /// What the scene writes, in order, from its tree.
+    pub(in crate::model) fn outline(&self) -> &[Step] {
+        self.outline.get_or_init(|| outline(self.scene()))
     }
 
     /// What the scene declares, cites and links.

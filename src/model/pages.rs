@@ -10,7 +10,7 @@ use crate::core::plm::{is_mark, name_of};
 use crate::model::ReadFile;
 use crate::model::answer::{Answer, Unread};
 use crate::model::drawings::written_of;
-use crate::model::facts::outline::{Step, count_code_lines, outline, words_of};
+use crate::model::facts::outline::{Step, count_code_lines, words_of};
 use crate::model::files::Files;
 use crate::model::structure::{Construction, SceneMap, UnitKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,20 +91,20 @@ fn condition(tree: &Tree<'_>, range: Range<usize>) -> Option<(String, String)> {
     Some((name.to_owned(), written_of(std::slice::from_ref(value))))
 }
 
-fn read(tree: &Tree<'_>) -> Read {
+fn read(tree: &Tree<'_>, steps: &[Step]) -> Read {
     let mut found = Read { code_lines: count_code_lines(tree), ..Read::default() };
     let mut shown: Vec<(String, String, Block)> = Vec::new();
     let mut blocks: Vec<Open> = Vec::new();
-    for step in outline(tree) {
+    for step in steps {
         let written = match step {
             Step::Written(written) => written,
             Step::Closed(end) => {
                 let Some(block) = blocks.pop() else { continue };
                 if let Some(what) = block.what.filter(|_| block.draws) {
-                    found.sure.push(Block { what, line: block.line, end });
+                    found.sure.push(Block { what, line: block.line, end: *end });
                 } else if let Some((name, value)) = block.shown.filter(|_| block.draws) {
                     let what = format!("show: {name} == {value}");
-                    shown.push((name, value, Block { what, line: block.line, end }));
+                    shown.push((name, value, Block { what, line: block.line, end: *end }));
                 }
                 continue;
             }
@@ -129,7 +129,7 @@ fn read(tree: &Tree<'_>) -> Read {
                 format!("{head}{name}")
             });
             let is_page = head == Some("page") && what.is_some();
-            let shown = condition(tree, written.range);
+            let shown = condition(tree, written.range.clone());
             blocks.push(Open { what, line: written.line, shown, draws: false, is_page });
         }
     }
@@ -154,7 +154,8 @@ fn has_pieces(map: &Construction, scene: &SceneMap) -> bool {
 
 /// The long files of each scene, in the order of the map.
 pub(in crate::model) fn pages(reads: &[Arc<ReadFile<'_>>], files: &Files<'_>, map: &Construction) -> Vec<ScenePages> {
-    let read: BTreeMap<&str, Read> = reads.iter().map(|one| (one.source().path, read(one.scene()))).collect();
+    let read: BTreeMap<&str, Read> =
+        reads.iter().map(|one| (one.source().path, read(one.scene(), one.outline()))).collect();
     let scenes = map.scenes.iter().filter_map(|scene| {
         let unit = map.units.get(scene.scene)?;
         let (mut long, mut doubts, mut is_hidden) = (Vec::new(), Vec::new(), false);

@@ -387,14 +387,33 @@ fn logic_rules_do_not_cut_luau() {
     }
 }
 
-/// What the map, the pages, the blocks, the sorting of values and the assemblies conclude is taken
-/// from the trees and the facts: they cut no scene.
+/// A scene or a Luau file is cut in `core/` and `model/facts/`, and for `model/fix.rs`,
+/// `model/proof.rs` and the list of the rules: what concludes takes what they read.
 #[test]
-fn map_readers_do_not_cut_scenes() {
-    for name in ["structure", "pages", "blocks", "triage", "assemblies"] {
-        let text = fs::read_to_string(source().join(format!("model/{name}.rs"))).unwrap();
-        for cut in ["split_tokens", "split_words", "statements(", "bracketed", "between_commas"] {
-            assert!(!text.contains(cut), "{name} cuts scenes with {cut}");
+fn only_the_readers_cut_files() {
+    const CUTS: [&str; 9] = [
+        "split_tokens",
+        "split_words",
+        "statements(",
+        "bracketed",
+        "between_commas",
+        "plm::tokens",
+        "plm::{tokens",
+        "luau::pieces",
+        "luau::runs",
+    ];
+    let mut files = Vec::new();
+    rust_files(&source(), &mut files);
+    let mut faults = Vec::new();
+    for path in files {
+        let name = path.strip_prefix(source()).unwrap().display().to_string();
+        let is_reader = ["core/", "model/facts/"].iter().any(|folder| name.starts_with(folder))
+            || ["model/fix.rs", "model/proof.rs", "model/rules/mod.rs"].contains(&name.as_str());
+        if is_reader {
+            continue;
         }
+        let text = fs::read_to_string(&path).unwrap();
+        faults.extend(CUTS.iter().filter(|cut| text.contains(**cut)).map(|cut| format!("{name} cuts with {cut}")));
     }
+    assert!(faults.is_empty(), "files are cut outside their readers:\n{}", faults.join("\n"));
 }

@@ -1,7 +1,10 @@
-//! The shapes and animations one `.plm` file writes. The statements are given: the file is cut once.
+//! The shapes and animations one `.plm` file writes, from what its tree writes in order.
 
 use super::measure::{Atom, atoms};
+use crate::core::plm::tree::Tree;
 use crate::core::plm::{Kind, Token, is_mark, name_of, spaced};
+use crate::model::ReadFile;
+use crate::model::facts::outline::{Sentence, Step, items_of, words_of};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The elements that are drawn and may have a `size:` or a `radius:` (language reference, §8).
@@ -190,21 +193,6 @@ pub(in crate::model) fn written_of(tokens: &[Token]) -> String {
     each.join(" ")
 }
 
-/// The tokens between the commas that are in no parenthesis.
-fn parts(tokens: &[Token]) -> Vec<&[Token]> {
-    let mut depth = 0_usize;
-    tokens
-        .split(|token| {
-            match token.kind {
-                Kind::Mark("(" | "[") => depth += 1,
-                Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            depth == 0 && token.kind == Kind::Mark(",")
-        })
-        .collect()
-}
-
 /// What a block declares and what it has collected.
 #[derive(Debug, Default)]
 struct Block {
@@ -226,14 +214,15 @@ struct Block {
     resets: BTreeMap<String, Vec<Word>>,
 }
 
-#[derive(Debug, Default)]
-struct Walk {
+#[derive(Debug)]
+struct Walk<'tree, 'text> {
+    tree: &'tree Tree<'text>,
     blocks: Vec<Block>,
     opened: usize,
     found: Drawn,
 }
 
-impl Walk {
+impl Walk<'_, '_> {
     fn local(&self, name: &str) -> Option<&Local> {
         self.blocks.iter().filter_map(|block| block.local.get(name)).next_back()
     }
@@ -308,11 +297,13 @@ impl Walk {
         self.found.lets.insert(name.to_owned(), value);
     }
 
-    fn property(&mut self, name: &str, value: &[Token]) {
+    fn property(&mut self, name: &str, sentence: &Sentence) {
+        let value = sentence.words.get(2..).unwrap_or_default();
+        let listed = (sentence.range.start + 2).min(sentence.range.end)..sentence.range.end;
         let reads = self.reads(value);
         let values = self.free_values(value);
-        let measures: Vec<Vec<Atom>> =
-            parts(value).into_iter().map(|part| atoms(part, |one| self.atoms_of(one))).collect();
+        let items = items_of(self.tree, listed).into_iter();
+        let measures: Vec<Vec<Atom>> = items.map(|item| atoms(&item, |one| self.atoms_of(one))).collect();
         let is_named = value.iter().any(|token| name_of(Some(token)).is_some());
         if name == "size"
             && let Some(block) = self.blocks.last().filter(|block| block.is_component)
@@ -345,39 +336,40 @@ impl Walk {
     }
 
     /// `prop name = value ~spring`, `follow name = expr`, `name: value ~0ms` in a rule.
-    fn motion(&mut self, head: &str, statement: &[Token]) {
+    fn motion(&mut self, head: &str, sentence: &Sentence) {
         let separator = if head == "prop" || head == "follow" { "=" } else { ":" };
-        let Some(split) = statement.iter().position(|token| is_mark(Some(token), separator)) else { return };
-        let before = statement.get(usize::from(head == "prop" || head == "follow")..split).unwrap_or_default();
-        let name = written_of(before);
-        let value = statement.get(split + 1..).unwrap_or_default();
-        let tilde = value.iter().position(|token| is_mark(Some(token), "~"));
-        let (start, spring) = match tilde {
-            Some(at) => (value.get(..at).unwrap_or_default(), value.get(at + 1..).unwrap_or_default()),
-            None => (value, &[][..]),
-        };
-        let line = statement.first().map_or(0, |token| token.line);
-        let reads = self.reads(value);
+        let range = sentence.range.clone();
+        let Some(split) = self.tree.mark_in(range.clone(), separator) else { return };
+        let named = range.start + usize::from(head == "prop" || head == "follow");
+        let name = written_of(&words_of(self.tree, named.min(split)..split));
+        let written = split + 1..range.end;
+        let value = words_of(self.tree, written.clone());
+        let tilde = self.tree.mark_in(written.clone(), "~");
+        let start = words_of(self.tree, written.start..tilde.unwrap_or(written.end));
+        let spring = tilde.map_or_else(Vec::new, |at| words_of(self.tree, at + 1..written.end));
+        let line = sentence.words.first().map_or(0, |token| token.line);
+        let reads = self.reads(&value);
         if head == "prop" {
-            let spring = written_of(spring).replace(' ', "");
-            let start = self.words(start);
+            let spring = written_of(&spring).replace(' ', "");
+            let start = self.words(&start);
             if let Some(block) = self.blocks.last_mut() {
                 block.declared.push((name, line, start, spring));
             }
         } else if head == "follow" {
-            let followed = self.words(value);
+            let followed = self.words(&value);
             if let Some(block) = self.blocks.last_mut() {
                 block.followed.insert(name, (followed, reads));
             }
-        } else if written_of(spring) == "0ms" {
-            let reset = self.words(start);
+        } else if written_of(&spring) == "0ms" {
+            let reset = self.words(&start);
             if let Some(rule) = self.blocks.iter_mut().rfind(|block| block.is_rule) {
                 rule.resets.insert(name, reset);
             }
         }
     }
 
-    fn open(&mut self, statement: &[Token]) {
+    fn open(&mut self, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
         let head = name_of(statement.first()).unwrap_or_default();
         self.declare_named(statement);
         self.opened += 1;
@@ -390,16 +382,16 @@ impl Walk {
         if head == "component" {
             block.component = name_of(statement.get(1)).map(str::to_owned);
             // Only the names of the parameters are its own, not what their default values read.
-            let opened = statement.iter().position(|token| is_mark(Some(token), "("));
-            let closed = statement.iter().rposition(|token| is_mark(Some(token), ")"));
-            let header = opened.zip(closed).and_then(|(from, to)| statement.get(from + 1..to)).unwrap_or_default();
+            let opened = self.tree.mark_in(sentence.range.clone(), "(");
+            let header = opened.map_or(0..0, |at| self.tree.inside_brackets(at..sentence.range.end));
             let mut parameters = Vec::new();
-            for part in parts(header) {
+            for range in self.tree.items(header) {
+                let part = words_of(self.tree, range.clone());
                 let Some(name) = name_of(part.first()) else { continue };
-                let default = part.iter().position(|token| is_mark(Some(token), "=")).and_then(|at| part.get(at + 1..));
+                let default = self.tree.mark_in(range.clone(), "=").map(|at| words_of(self.tree, at + 1..range.end));
                 // A default value may read the parameters before it.
                 let default = default.map(|tokens| {
-                    let found = atoms(tokens, |one| {
+                    let found = atoms(&tokens, |one| {
                         block.local.get(one).map_or_else(|| self.atoms_of(one), |it| Some(it.atoms.clone()))
                     });
                     bounded(found)
@@ -468,25 +460,19 @@ impl Walk {
     }
 
     /// Keeps `Name(…)`, which may call a component, for the component around it.
-    fn call(&mut self, statement: &[Token]) {
+    fn call(&mut self, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
         let (Some(name), true) = (name_of(statement.first()), is_mark(statement.get(1), "(")) else { return };
         let Some(component) = self.blocks.last().and_then(|block| block.component.clone()) else { return };
-        let mut depth = 0_usize;
-        let closed = statement.iter().skip(1).position(|token| {
-            match token.kind {
-                Kind::Mark("(") => depth += 1,
-                Kind::Mark(")") => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            depth == 0
-        });
-        let inside = closed.and_then(|closed| statement.get(2..=closed)).unwrap_or_default();
-        let arguments = parts(inside)
+        let arguments = self
+            .tree
+            .arguments(sentence.range.clone())
+            .each
             .into_iter()
-            .filter(|part| !part.is_empty())
-            .map(|part| {
+            .map(|range| {
+                let part = words_of(self.tree, range.clone());
                 let named = name_of(part.first()).filter(|_| is_mark(part.get(1), ":"));
-                let value = if named.is_some() { part.get(2..).unwrap_or_default() } else { part };
+                let value = if named.is_some() { part.get(2..).unwrap_or_default() } else { &part };
                 (named.map(str::to_owned), bounded(atoms(value, |one| self.atoms_of(one))))
             })
             .collect();
@@ -500,10 +486,11 @@ impl Walk {
         }
     }
 
-    fn statement(&mut self, statement: &[Token], ends: Option<&str>) {
-        self.call(statement);
-        if ends == Some("{") {
-            self.open(statement);
+    fn statement(&mut self, sentence: &Sentence) {
+        let statement = sentence.words.as_slice();
+        self.call(sentence);
+        if sentence.opens {
+            self.open(sentence);
             return;
         }
         let head = name_of(statement.first()).unwrap_or_default();
@@ -522,28 +509,28 @@ impl Walk {
             {
                 self.declare(name, line, vec![Atom::Unfixed], None);
             }
-            self.motion(head, statement);
+            self.motion(head, sentence);
         } else if DECLARING.contains(&head) && !is_mark(statement.get(1), ":") {
             if let Some(name) = name_of(statement.get(1)) {
                 self.declare(name, line, vec![Atom::Unfixed], None);
             }
         } else if is_mark(statement.get(1), ":") && !self.blocks.iter().any(|block| block.is_rule) {
-            self.property(head, statement.get(2..).unwrap_or_default());
+            self.property(head, sentence);
         } else if self.blocks.iter().any(|block| block.is_rule) {
-            self.motion(head, statement);
-        }
-        if ends == Some("}") {
-            self.close();
+            self.motion(head, sentence);
         }
     }
 }
 
-/// What the file cut into `statements` draws and moves. The block of the file itself (its `scene`,
-/// `part` or `library`) is block 1: its `let`s are those of the file.
-pub(in crate::model) fn drawn_by(statements: &[(Vec<Token>, Option<&'static str>)]) -> Drawn {
-    let mut walk = Walk::default();
-    for (statement, ends) in statements {
-        walk.statement(statement, *ends);
+/// What `read` draws and moves. The block of the file itself (its `scene`, `part` or `library`)
+/// is block 1: its `let`s are those of the file.
+pub(in crate::model) fn drawn_by(read: &ReadFile<'_>) -> Drawn {
+    let mut walk = Walk { tree: read.scene(), blocks: Vec::new(), opened: 0, found: Drawn::default() };
+    for step in read.outline() {
+        match step {
+            Step::Written(sentence) => walk.statement(sentence),
+            Step::Closed(_) => walk.close(),
+        }
     }
     while !walk.blocks.is_empty() {
         walk.close();

@@ -5,7 +5,7 @@
 use crate::core::plm::tree::Tree;
 use crate::core::plm::{Token, name_of};
 use crate::model::ReadFile;
-use crate::model::facts::outline::{Step, outline};
+use crate::model::facts::outline::Step;
 use crate::model::structure::{Construction, UnitKind};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -64,7 +64,7 @@ pub(in crate::model) fn walk<Read: Reader>(
     let path = read.source().path;
     let tree = read.scene();
     let mut blocks = vec![root];
-    for step in outline(tree) {
+    for step in read.outline() {
         let written = match step {
             Step::Written(written) => written,
             Step::Closed(_) => {
@@ -86,8 +86,16 @@ pub(in crate::model) fn walk<Read: Reader>(
                 })
             });
         let opens = written.opens;
-        let written =
-            Written { statement: &written.words, tree, range: written.range, opens, head, line, site, declared };
+        let written = Written {
+            statement: &written.words,
+            tree,
+            range: written.range.clone(),
+            opens,
+            head,
+            line,
+            site,
+            declared,
+        };
         let opened = reader.read(blocks.last_mut(), &written);
         if opens {
             blocks.push(opened);

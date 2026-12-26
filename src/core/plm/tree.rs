@@ -138,16 +138,39 @@ impl<'text> Tree<'text> {
         if open >= range.end || !self.is(open, "(") {
             return Arguments { each: Vec::new(), after: open.min(range.end)..range.end };
         }
-        let inside = bracketed(self.words.get(open..range.end).unwrap_or_default());
-        let mut start = open + 1;
-        let mut each = Vec::new();
-        for argument in between_commas(inside) {
-            if !argument.is_empty() {
-                each.push(start..start + argument.len());
-            }
-            start += argument.len() + 1;
-        }
-        Arguments { each, after: (open + inside.len() + 2).min(range.end)..range.end }
+        let inside = self.inside_brackets(open..range.end);
+        let after = (inside.end + 1).min(range.end)..range.end;
+        let each = self.items(inside).into_iter().filter(|item| !item.is_empty()).collect();
+        Arguments { each, after }
+    }
+
+    /// What is between the bracket that starts `range` and the one that closes it, to the end of
+    /// `range` when none does.
+    #[must_use]
+    pub fn inside_brackets(&self, range: Range<usize>) -> Range<usize> {
+        let inside = bracketed(self.words.get(range.clone()).unwrap_or_default());
+        let start = (range.start + 1).min(range.end);
+        start..start + inside.len()
+    }
+
+    /// The parts of `range` between its commas, not those inside brackets, the empty ones included.
+    #[must_use]
+    pub fn items(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let mut start = range.start;
+        between_commas(self.words.get(range).unwrap_or_default())
+            .into_iter()
+            .map(|item| {
+                let found = start..start + item.len();
+                start = found.end + 1;
+                found
+            })
+            .collect()
+    }
+
+    /// The first word of `range` that is `mark`, inside brackets or not.
+    #[must_use]
+    pub fn mark_in(&self, mut range: Range<usize>, mark: &str) -> Option<usize> {
+        range.find(|&at| self.is(at, mark))
     }
 
     /// What follows the first `name:` written in `range`, a property of a header included.
@@ -371,6 +394,34 @@ mod tests {
         assert_eq!(shown("F x y"), (Vec::new(), "x y".to_owned()));
         assert_eq!(shown("F(a, b"), (vec!["a".to_owned(), "b".to_owned()], String::new()));
         assert_eq!(shown("F"), (Vec::new(), String::new()));
+    }
+
+    #[test]
+    fn a_list_is_cut_at_its_own_commas_and_keeps_its_empty_items() {
+        let tree = Tree::read("\u{feff}é: a, f(b, c), [d, e], ,\n");
+        let items = tree.items(2..tree.words.len() - 1);
+        let shown: Vec<String> = items.iter().map(|one| written(&tree, one)).collect();
+        assert_eq!(shown, ["a", "f ( b , c )", "[ d , e ]", "", ""]);
+        assert_eq!(tree.items(0..0), vec![0..0]);
+    }
+
+    #[test]
+    fn what_is_in_brackets_ends_where_they_close() {
+        let tree = Tree::read("(a (b) [c]) d");
+        let inside = |range| written(&tree, &tree.inside_brackets(range));
+        assert_eq!(inside(0..tree.words.len()), "a ( b ) [ c ]");
+        assert_eq!(inside(0..3), "a (");
+        assert_eq!(inside(1..tree.words.len()), "");
+        assert_eq!(inside(0..0), "");
+    }
+
+    #[test]
+    fn a_mark_is_the_first_one_written() {
+        let tree = Tree::read("prop é = (a = b) ~s");
+        let end = tree.words.len();
+        assert_eq!(tree.mark_in(0..end, "="), Some(2));
+        assert_eq!(tree.mark_in(3..end, "="), Some(5));
+        assert_eq!(tree.mark_in(0..2, "="), None);
     }
 
     #[test]

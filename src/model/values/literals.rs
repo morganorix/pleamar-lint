@@ -2,7 +2,9 @@
 //! with a `let`. Only the places where the language takes a name are told as nameable.
 
 use crate::core::plm::{Kind, Token, is_mark, name_of, spaced, written};
+use crate::model::ReadFile;
 use crate::model::facts::generated::says_generated;
+use crate::model::facts::outline::{Step, callers_of};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The properties that take a colour, each tried with a name in `pleamar --check`.
@@ -208,25 +210,6 @@ pub(in crate::model) fn is_neutral(sort: Sort, key: Key) -> bool {
     }
 }
 
-/// The names that open the parentheses around each token of a statement, the innermost.
-fn callers_of(statement: &[Token]) -> Vec<Option<&str>> {
-    let mut open: Vec<Option<&str>> = Vec::new();
-    let mut found = Vec::with_capacity(statement.len());
-    for (position, token) in statement.iter().enumerate() {
-        match token.kind {
-            Kind::Mark("(") => {
-                open.push(position.checked_sub(1).and_then(|before| name_of(statement.get(before))));
-            }
-            Kind::Mark(")") => {
-                open.pop();
-            }
-            _ => {}
-        }
-        found.push(open.last().copied().flatten());
-    }
-    found
-}
-
 /// Whether the duration at `position` is part of a calculation, where a name may stand for it.
 fn is_calculated(statement: &[Token], position: usize, callers: &[Option<&str>]) -> bool {
     let before = position.checked_sub(1).and_then(|before| statement.get(before));
@@ -366,7 +349,7 @@ impl Walk<'_> {
         }
     }
 
-    fn statement(&mut self, statement: &[Token], ends: Option<&str>) {
+    fn statement(&mut self, statement: &[Token], opens: bool) {
         let head = name_of(statement.first()).unwrap_or_default();
         let property = is_mark(statement.get(1), ":");
         match head {
@@ -392,34 +375,28 @@ impl Walk<'_> {
             }
             _ => self.literals(head, statement),
         }
-        match ends {
-            Some("{") => {
-                let component = if head == "component" && !property {
-                    name_of(statement.get(1)).map(str::to_owned)
-                } else {
-                    self.component()
-                };
-                self.blocks.push((head.to_owned(), component));
-            }
-            Some("}") => {
-                self.blocks.pop();
-            }
-            _ => {}
+        if opens {
+            let component = if head == "component" && !property {
+                name_of(statement.get(1)).map(str::to_owned)
+            } else {
+                self.component()
+            };
+            self.blocks.push((head.to_owned(), component));
         }
     }
 }
 
-/// What the file whose text is `text`, cut into `statements`, writes; `components` are the names a
-/// call may have.
-pub(in crate::model) fn written_by(
-    text: &str,
-    statements: &[(Vec<Token>, Option<&'static str>)],
-    components: &BTreeSet<&str>,
-) -> Written {
+/// What `read` writes; `components` are the names a call may have.
+pub(in crate::model) fn written_by(read: &ReadFile<'_>, components: &BTreeSet<&str>) -> Written {
     let mut walk = Walk { components, blocks: Vec::new(), found: Written::default() };
-    for (statement, ends) in statements {
-        walk.statement(statement, *ends);
+    for step in read.outline() {
+        match step {
+            Step::Written(sentence) => walk.statement(&sentence.words, sentence.opens),
+            Step::Closed(_) => {
+                walk.blocks.pop();
+            }
+        }
     }
-    walk.found.is_generated = says_generated(text);
+    walk.found.is_generated = says_generated(read.source().text);
     walk.found
 }

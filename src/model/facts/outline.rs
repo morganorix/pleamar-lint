@@ -2,8 +2,7 @@
 //! its words, and where each block closes.
 
 use crate::core::plm::tree::{Shape, Tree};
-use crate::core::plm::{Kind, Token};
-use crate::model::facts::statements::split_word;
+use crate::core::plm::{Kind, Token, name_of, split_tokens};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -12,7 +11,7 @@ use std::ops::Range;
 pub(in crate::model) struct Sentence {
     /// Its words in the tree.
     pub range: Range<usize>,
-    /// The same words, cut as [`split_words`](crate::model::facts::statements::split_words) does.
+    /// The same words, cut as [`split_tokens`] does: `.7`, `$` and the member after a `]` apart.
     pub words: Vec<Token>,
     /// Its first line.
     pub line: usize,
@@ -37,6 +36,55 @@ pub(in crate::model) fn words_of(tree: &Tree<'_>, range: Range<usize>) -> Vec<To
         split_word(word.clone(), tree.text.get(span.clone()).unwrap_or_default(), &mut found);
     }
     found
+}
+
+/// The words of each part of `range` between its commas, the empty ones included.
+pub(in crate::model) fn items_of(tree: &Tree<'_>, range: Range<usize>) -> Vec<Vec<Token>> {
+    tree.items(range).into_iter().map(|item| words_of(tree, item)).collect()
+}
+
+/// For each of `words`, the name that opens the innermost parentheses around it.
+pub(in crate::model) fn callers_of(words: &[Token]) -> Vec<Option<&str>> {
+    let mut open: Vec<Option<&str>> = Vec::new();
+    let mut found = Vec::with_capacity(words.len());
+    for (position, token) in words.iter().enumerate() {
+        match token.kind {
+            Kind::Mark("(") => {
+                open.push(position.checked_sub(1).and_then(|before| name_of(words.get(before))));
+            }
+            Kind::Mark(")") => {
+                open.pop();
+            }
+            _ => {}
+        }
+        found.push(open.last().copied().flatten());
+    }
+    found
+}
+
+/// Adds `word` of a tree, written `written`, to `found` as [`split_tokens`] cuts it: only those the two
+/// cuts see differently (`$`, `.7`, `].x`, holes, refused characters) are cut again.
+fn split_word(word: Token, written: &str, found: &mut Vec<Token>) {
+    let differs = match &word.kind {
+        Kind::Name(name) => name.starts_with('.') || name.contains('$'),
+        Kind::Number(number) => number.starts_with('.'),
+        Kind::Text { written, .. } => written.contains('{'),
+        Kind::Other(_) => true,
+        Kind::Colour(_) | Kind::Mark(_) | Kind::Line => false,
+    };
+    if !differs {
+        found.push(word);
+        return;
+    }
+    for mut token in split_tokens(written) {
+        token.line = word.line;
+        if let Kind::Text { holes, .. } = &mut token.kind {
+            for hole in holes {
+                hole.line = word.line;
+            }
+        }
+        found.push(token);
+    }
 }
 
 /// How many lines of `tree` hold a word: neither blank nor only a comment.
@@ -105,6 +153,42 @@ mod tests {
             }
         };
         outline(&tree).iter().map(shown).collect()
+    }
+
+    /// `tokens` without the ends of line that follow another one.
+    fn single_lines(mut tokens: Vec<Token>) -> Vec<Token> {
+        tokens.dedup_by(|next, before| next.kind == Kind::Line && before.kind == Kind::Line);
+        tokens
+    }
+
+    #[test]
+    fn the_words_of_the_tree_are_cut_like_the_text() {
+        for text in [
+            "let a = .7 + ws.$i.there\n$b $5 a$ 50% .5%",
+            "x: win[$i].screen.x + rows[0].label",
+            "text \"{rows[i].label} {{no}} {?{$n.a} b}\" #fff",
+            "Row(\n  size: 4,\n\n  gap: 2\n)\nwindows as w\n{ skip: x }",
+            "a \\ b @ c\n",
+            "\n\nbox { }\n",
+        ] {
+            let tree = Tree::read(text);
+            let mut split = Vec::new();
+            for (word, written) in tree.words_by_line() {
+                split_word(word, written, &mut split);
+            }
+            assert_eq!(single_lines(split), single_lines(split_tokens(text)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_word_knows_the_call_around_it() {
+        let words = split_tokens("f(a, (b), g(c)) d");
+        let found = callers_of(&words);
+        let of = |name: &str| {
+            let at = words.iter().position(|word| name_of(Some(word)) == Some(name)).unwrap();
+            found[at]
+        };
+        assert_eq!([of("a"), of("b"), of("c"), of("d")], [Some("f"), None, Some("g"), None]);
     }
 
     #[test]

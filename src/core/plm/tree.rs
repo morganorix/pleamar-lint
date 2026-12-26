@@ -60,7 +60,7 @@ pub struct Tree<'text> {
     pub comments: Vec<Range<usize>>,
     /// The properties and elements, each before what its block holds.
     pub entries: Vec<Entry>,
-    /// What is badly written, in the order it is met.
+    /// What is badly written, by line.
     pub faults: Vec<Fault>,
     line_starts: Vec<usize>,
 }
@@ -89,6 +89,7 @@ impl<'text> Tree<'text> {
         );
         tree.keep(lexed.words, lexed.spans);
         tree.parse();
+        tree.faults.sort_by_key(|fault| fault.line);
         tree
     }
 
@@ -282,6 +283,11 @@ mod tests {
     fn a_text_not_closed_is_told_and_stops_at_its_line() {
         assert_eq!(fault_lines("text \"open\nb: 1"), [1]);
         assert_eq!(outline("text \"open\nb: 1"), ["0 text \"open", "0 b = 1"]);
+    }
+
+    #[test]
+    fn faults_are_told_by_line() {
+        assert_eq!(fault_lines("}\ntext \"open\na:\n"), [1, 2, 3]);
     }
 
     #[test]

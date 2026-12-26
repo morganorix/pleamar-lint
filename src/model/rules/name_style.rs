@@ -11,7 +11,7 @@
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::ConfiguredPattern;
+use crate::model::rules::common::ConfiguredPattern;
 use crate::model::rules::identifier::{
     DeclaredNames, Fault, Style, is_identifier, segments, split_underscores, tokens,
 };

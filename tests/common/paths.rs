@@ -41,6 +41,21 @@ pub fn use_tree(rest: &str) -> Vec<Vec<String>> {
     found
 }
 
+/// `text` from its first character that is neither a blank nor in a comment.
+fn past_comments(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        let end = if rest.starts_with("//") {
+            rest.find('\n')
+        } else if rest.starts_with("/*") {
+            rest.find("*/").map(|at| at + 2)
+        } else {
+            return rest;
+        };
+        rest = end.and_then(|end| rest.get(end..)).unwrap_or_default().trim_start();
+    }
+}
+
 /// Reads one branch of a use tree after `prefix`; returns what follows it.
 fn branch<'a>(rest: &'a str, prefix: &[String], found: &mut Vec<Vec<String>>) -> &'a str {
     let mut path = prefix.to_vec();
@@ -48,11 +63,11 @@ fn branch<'a>(rest: &'a str, prefix: &[String], found: &mut Vec<Vec<String>>) ->
     loop {
         if let Some(mut group) = rest.strip_prefix('{') {
             loop {
-                group = group.trim_start();
+                group = past_comments(group);
                 if let Some(after) = group.strip_prefix('}') {
                     return after;
                 }
-                let after = branch(group, &path, found).trim_start();
+                let after = past_comments(branch(group, &path, found));
                 if let Some(next) = after.strip_prefix(',') {
                     group = next;
                 } else if let Some(end) = after.strip_prefix('}') {

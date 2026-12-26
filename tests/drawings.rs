@@ -282,6 +282,17 @@ fn a_chain_of_local_lets_is_followed_to_a_limited_depth() {
     assert!(told(&map).contains("animation ~quick: 3 places"), "{map}");
 }
 
+#[test]
+fn a_text_that_ends_with_a_percent_sign_is_one_word() {
+    // 64 words, as many as a `let` keeps: with one more, the three would read the same.
+    let value = |choice: &str| format!("    let v = - \"{choice} %\"{}\n", " + 1".repeat(31));
+    let three = follows("A", &value("low"), "there, v")
+        + &follows("B", &value("low"), "there, v")
+        + &follows("C", &value("high"), "there, v");
+    let map = run("percent-text", &three);
+    assert!(!told(&map).contains("animation"), "{map}");
+}
+
 /// `count` progress rings, each a track and a second arc of `second`.
 fn rings(from: usize, count: usize, second: &str) -> String {
     let mut found = String::new();

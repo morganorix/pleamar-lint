@@ -101,6 +101,8 @@ fn facade_names(files: &[File]) -> BTreeMap<(Module, String), Module> {
     for file in files {
         for &(start, end) in &file.facades {
             let statement = file.text.get(start..end).unwrap_or_default();
+            let is_plain = !statement.contains('*') && !statement.contains(" as ");
+            assert!(is_plain, "{}: a facade that renames or takes everything is not read here", file.name);
             let path = statement.split_once("use ").map_or("", |found| found.1.trim_start_matches("self::"));
             for mut found in use_tree(path) {
                 let Some(name) = found.pop() else { continue };
@@ -299,7 +301,7 @@ fn detector_sees_loops_through_every_form_of_path() {
     let found = uses(sources(&[
         ("lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
         ("a/mod.rs", "mod one;\nmod two;\npub use one::Thing;\npub(in crate::a) use two::{\n    Other,\n};\n"),
-        ("a/one.rs", "use crate::{\n    b::{self, B},\n    c,\n};\n"),
+        ("a/one.rs", "use crate::{\n    // The first.\n    b::{self, B}, /* and */\n    c,\n};\n"),
         ("a/two.rs", "#[cfg(test)]\nmod tests {\n    use super::*;\n    use super::super::Thing;\n}\n"),
         ("b.rs", "/// See [`super::a::Other`].\nfn f() {}\n"),
         ("c.rs", "use crate::a::Thing as Renamed;\nother_crate::b::x();\n$crate::b::y();\n"),
@@ -319,6 +321,9 @@ fn detector_sees_loops_through_every_form_of_path() {
         ("a/one.rs", "use super::N;\npub fn g() {}\n"),
     ]));
     assert_eq!(loops(&own), BTreeSet::from([vec!["a/mod.rs", "a/one.rs"]]));
+    let own_path =
+        uses(sources(&[("a/mod.rs", "mod one;\nfn f() { self::one::g() }\n"), ("a/one.rs", "pub fn g() {}\n")]));
+    assert_eq!(own_path["a/mod.rs"], BTreeSet::from(["a/one.rs".to_owned()]));
     let handed_on = uses(sources(&[
         ("a/mod.rs", "mod one;\npub use one::Thing;\nstruct Holder(Thing);\n"),
         ("a/one.rs", "use super::Holder;\npub struct Thing;\n"),

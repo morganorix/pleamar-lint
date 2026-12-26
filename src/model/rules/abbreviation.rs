@@ -10,7 +10,7 @@
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::rule::{Configurable, Rule};
-use crate::model::rules::ConfiguredPattern;
+use crate::model::rules::common::ConfiguredPattern;
 use crate::model::rules::identifier::{DeclaredNames, Fault, is_identifier, segments, split_underscores, tokens};
 use serde::Deserialize;
 use std::collections::BTreeMap;

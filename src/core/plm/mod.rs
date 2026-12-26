@@ -148,10 +148,11 @@ fn lex(text: &str, cut: Cut) -> Lexed {
                 Cut::Split => rest.len(),
             };
             let within = rest.get(..reach).unwrap_or_default();
-            if closing_quote(within).is_none() {
+            let closed = closing_quote(within);
+            if closed.is_none() {
                 found.unclosed.push(found.words.len());
             }
-            let length = text_length(within);
+            let length = closed.unwrap_or(within.len());
             let quoted = rest.get(..length).unwrap_or_default();
             let written = quoted.trim_matches('"').to_owned();
             (length, Some(Kind::Text { written, holes: holes(quoted, line, cut) }))

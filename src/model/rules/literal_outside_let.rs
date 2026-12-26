@@ -192,6 +192,11 @@ mod tests {
     }
 
     #[test]
+    fn a_declaration_after_a_brace_or_a_semicolon_is_one() {
+        assert_eq!(lines("box { let a = 12 }\nwidth: 2; let b = 12\n"), []);
+    }
+
+    #[test]
     fn a_declaration_goes_on_through_its_parentheses() {
         assert_eq!(lines("let a = max(7,\n    12)\n"), []);
     }

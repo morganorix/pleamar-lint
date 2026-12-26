@@ -263,11 +263,13 @@ impl Walk {
         let mut rest = tokens.iter().enumerate().peekable();
         while let Some((at, token)) = rest.next() {
             let Kind::Name(first) = &token.kind else {
-                let written = written_of(std::slice::from_ref(token));
-                // A percentage counts as two words, the number and its `%`.
-                found.extend(written.strip_suffix(" %").map(|number| Word::Written(number.to_owned())));
-                let written = if written.ends_with(" %") { "%".to_owned() } else { written };
-                found.push(Word::Written(written));
+                match &token.kind {
+                    // A percentage counts as two words, the number and its `%`.
+                    Kind::Number(number) if number.ends_with('%') => {
+                        found.extend([number.trim_end_matches('%'), "%"].map(|part| Word::Written(part.to_owned())));
+                    }
+                    _ => found.push(Word::Written(written_of(std::slice::from_ref(token)))),
+                }
                 continue;
             };
             if is_mark(tokens.get(at + 1), "(") {

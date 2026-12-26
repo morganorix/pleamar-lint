@@ -6,8 +6,9 @@ use super::measure::Env;
 use super::reading::Drawn;
 use super::{Candidate, Carriers, Lets, Outline, Spot, carrier_of, carriers, fixed_in, moves, outline_of, stacks_of};
 use crate::model::files::Files;
+use crate::model::maps::Maps;
 use crate::model::source::Source;
-use crate::model::structure::{Construction, SceneMap, UnitKind, construction};
+use crate::model::structure::{Construction, SceneMap, UnitKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One animation at one place, as one scene sees it.
@@ -69,8 +70,9 @@ fn shapes_of<'files>(lets: &mut Lets<'files, 'files>, path: &'files str, drawn: 
 }
 
 /// What `seen` finds in each scene of the project whose scene files are `sources`.
-fn by_scene<Found>(
-    sources: &[Source<'_>],
+fn by_scene<'sources, Found>(
+    maps: &Maps<'sources>,
+    sources: &[Source<'sources>],
     mut seen: impl for<'files> FnMut(
         &mut Lets<'files, 'files>,
         &'files Construction,
@@ -80,22 +82,23 @@ fn by_scene<Found>(
     ) -> Found,
 ) -> Vec<Found> {
     // The libraries only tell why a component is never called: it is no carrier either way.
-    let map: Construction = construction(sources, &BTreeSet::new());
-    let files = Files::new(sources, &map);
-    let carriers = carriers(&map);
+    let mapped = maps.of(sources, &BTreeSet::new());
+    let (map, files) = (mapped.map(), mapped.files());
+    let carriers = carriers(map);
     let each = map.scenes.iter().map(|scene| {
-        let mut lets = Lets { files: &files, scene, seen: BTreeMap::new(), values: BTreeMap::new() };
-        seen(&mut lets, &map, &carriers, &files, scene)
+        let mut lets = Lets { files, scene, seen: BTreeMap::new(), values: BTreeMap::new() };
+        seen(&mut lets, map, &carriers, files, scene)
     });
     each.collect()
 }
 
 /// What `judged` tells of the shapes and faces of each scene, those of generated files left out.
-pub(in crate::model) fn shapes_by_scene<Found>(
-    sources: &[Source<'_>],
+pub(in crate::model) fn shapes_by_scene<'sources, Found>(
+    maps: &Maps<'sources>,
+    sources: &[Source<'sources>],
     mut judged: impl FnMut(&ShapeScene<'_>) -> Found,
 ) -> Vec<Found> {
-    by_scene(sources, |lets, map, _, files, scene| {
+    by_scene(maps, sources, |lets, map, _, files, scene| {
         let mut found = ShapeScene::default();
         let mut places = Places::new();
         for path in &scene.files {
@@ -118,8 +121,11 @@ pub(in crate::model) fn shapes_by_scene<Found>(
 
 /// The animations of each scene, those of generated files left out. The members of one group
 /// (`lag.x`, `lag.y`) declared in one block are one animation.
-pub(in crate::model) fn motions_by_scene(sources: &[Source<'_>]) -> Vec<Vec<Seen>> {
-    by_scene(sources, |lets, _, carriers, _, _| {
+pub(in crate::model) fn motions_by_scene<'sources>(
+    maps: &Maps<'sources>,
+    sources: &[Source<'sources>],
+) -> Vec<Vec<Seen>> {
+    by_scene(maps, sources, |lets, _, carriers, _, _| {
         let mut found: Vec<Seen> = Vec::new();
         let mut groups = BTreeMap::new();
         // What each member of each animation of `found` says.

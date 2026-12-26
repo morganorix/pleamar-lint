@@ -13,7 +13,8 @@ use crate::core::path::extension;
 use crate::model::configuration::NoOptions;
 use crate::model::drawings::{Candidate, Face, Shape, ShapeScene, Spot, shapes_by_scene};
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::maps::Maps;
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::with_file_index;
 use crate::model::rules::redrawn::{named, one_by_place};
 use crate::model::source::Source;
@@ -118,9 +119,15 @@ impl Rule for RedrawnShape {
     }
 
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
-        let scenes: Vec<Source<'_>> =
+        self.check_read_files(files, &Maps::default())
+    }
+}
+
+impl ReadingRule for RedrawnShape {
+    fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
+        let scenes: Vec<Source<'files>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
-        let judged_by_scene = shapes_by_scene(&scenes, |scene| {
+        let judged_by_scene = shapes_by_scene(maps, &scenes, |scene| {
             let places = gather(scene).into_iter();
             places.map(|(at, place)| (judged(at.0.line, &place), at)).collect::<Vec<_>>()
         });

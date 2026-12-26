@@ -8,9 +8,10 @@
 
 use crate::core::plm::name_of;
 use crate::core::plm::tree::{Shape, Tree};
+use crate::model::ReadFile;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use serde::Deserialize;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
@@ -75,7 +76,13 @@ impl Rule for BodyShapeProperty {
     }
 
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        self.judge(&Tree::read(text))
+        self.check_read(&ReadFile::new("", text))
+    }
+}
+
+impl ReadingRule for BodyShapeProperty {
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        self.judge(file.scene())
     }
 }
 

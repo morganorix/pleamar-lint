@@ -1,17 +1,20 @@
 //! One run: configuration, files, rules; each file is read once and every rule that reads it runs on it.
 
 use crate::controller::arguments::{Request, Selection};
+use crate::controller::reading::read_into;
 use crate::controller::scope::decide;
 use crate::core::fingerprint::fingerprint;
 use crate::core::parallel::{map_all, use_real_cores};
+use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Configuration;
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::{Finding, Report};
 use crate::model::level::Levels;
+use crate::model::maps::Maps;
 use crate::model::plan::{Occurrences, PlanEntry, entries_of};
-use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_file, check_found, check_together};
+use crate::model::rules::{ActiveRule, Context, Kind, active_rules, check_found, check_read_file, check_read_together};
 use crate::model::scope::{Scope, Summary, files_of_rule};
 use crate::model::source::Source;
 use crate::model::tool::ToolRule;
@@ -186,18 +189,14 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         clean: usable.map(|cache| (cache, &current)),
         storage: &storage,
         outputs: request.cache && cache.is_some() && !request.plan,
+        every_rule: retried.is_none() && !request.write_baseline,
     };
-    let Checking { mut report, mut judged, errors } = check(
-        request,
-        &project,
-        &rules,
-        &configuration,
-        decision.scope.as_ref(),
-        &remembered,
-        retried.is_none() && !request.write_baseline,
-    )?;
+    // Every file this run reads, so that none is read twice.
+    let mut texts = BTreeMap::new();
+    let Checking { mut report, mut judged, errors } =
+        check(request, &project, &rules, &configuration, decision.scope.as_ref(), &remembered, &mut texts)?;
     if request.plan && errors.is_empty() {
-        return planned(request, &project, &rules, report.reported);
+        return planned(request, &project, &rules, report.reported, &mut texts);
     }
     let mut written = None;
     // The files of a rule that could not run were not judged: no baseline entry of theirs is stale.
@@ -229,17 +228,21 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     Ok(written.unwrap_or(Outcome::Checked { report, summary: decision.summary, levels }))
 }
 
-/// The plan of the findings of the rules in report mode: each file they read is read again, to count
-/// the files that hold each name.
+/// The plan of the findings of the rules in report mode, with the number of files they read that
+/// hold each name: those outside the scope are read here.
 fn planned(
     request: &Request,
     project: &[String],
     rules: &[ActiveRule],
     reported: Vec<Finding>,
+    texts: &mut BTreeMap<String, String>,
 ) -> Result<Outcome, Error> {
     let mut occurrences = Occurrences::default();
-    for path in project.iter().filter(|path| rules.iter().any(|rule| rule.reads(path))) {
-        occurrences.add(&read_text(&request.root.join(path))?);
+    let read: Vec<&str> =
+        project.iter().map(String::as_str).filter(|path| rules.iter().any(|rule| rule.reads(path))).collect();
+    read_into(&request.root, read.iter().copied(), texts)?;
+    for text in read.iter().filter_map(|path| texts.get(*path)) {
+        occurrences.add(text);
     }
     let (doubts, faults): (Vec<Finding>, Vec<Finding>) = reported.into_iter().partition(|finding| finding.doubt);
     Ok(Outcome::Planned { entries: entries_of(&faults, &occurrences), doubts })
@@ -297,6 +300,8 @@ struct Remembered<'run> {
     storage: &'run Cache,
     /// Whether the outputs kept may be used.
     outputs: bool,
+    /// Whether every rule runs, so that a file found without fault may be remembered.
+    every_rule: bool,
 }
 
 /// Checks each file with the rules that read it in this scope. A file whose rules comparing one
@@ -308,9 +313,9 @@ fn check(
     configuration: &Configuration,
     scope: Option<&Scope>,
     remembered: &Remembered<'_>,
-    every_rule: bool,
+    texts: &mut BTreeMap<String, String>,
 ) -> Result<Checking, Error> {
-    let cache = remembered.clean;
+    let Remembered { clean: cache, every_rule, .. } = *remembered;
     let known_rules: &[&str] = &configuration.names();
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
@@ -336,16 +341,19 @@ fn check(
             message: format!("rule `{}`: reference pattern `{pattern}` matches no file", rule.name()),
         });
     }
-    let mut reference_texts: BTreeMap<&str, String> = BTreeMap::new();
-    for path in candidates.iter().filter(|path| rules.iter().any(|rule| rule.refers_to(path))) {
-        reference_texts.insert(path, read_text(&request.root.join(path))?);
-    }
+    let reference_paths: Vec<&str> =
+        candidates.iter().map(String::as_str).filter(|path| rules.iter().any(|rule| rule.refers_to(path))).collect();
+    // The references first: an unreadable one is told before an unreadable judged file.
+    read_into(&request.root, reference_paths.iter().copied(), texts)?;
+    read_into(&request.root, files.keys().copied(), texts)?;
+    let texts: &BTreeMap<String, String> = texts;
+    let text_of = |path: &str| texts.get(path).map_or("", String::as_str);
+    let sources: Vec<Source<'_>> = reference_paths.iter().map(|&path| Source { path, text: text_of(path) }).collect();
     let references: BTreeMap<&str, String> =
-        reference_texts.iter().map(|(&path, text)| (path, fingerprint(text.as_bytes()))).collect();
-    let sources: Vec<Source<'_>> = reference_texts.iter().map(|(&path, text)| Source { path, text }).collect();
+        sources.iter().map(|source| (source.path, fingerprint(source.text.as_bytes()))).collect();
     let context = Context { known_rules, references: &sources };
     // Texts of the files read by a rule comparing several files, checked together at the end.
-    let mut together: BTreeMap<&str, String> = BTreeMap::new();
+    let mut together: BTreeMap<&str, &str> = BTreeMap::new();
     let mut report = Report { rule_count: rules.len(), ..Report::default() };
     // `(rule, file)` of each file a rule read whole in this run, known clean or not.
     let judged: BTreeSet<(String, String)> = files
@@ -355,7 +363,7 @@ fn check(
     let files: Vec<(&str, Vec<ActiveRule>)> = files.into_iter().collect();
     let checked = map_all(&files, |(relative_path, file_rules)| {
         let relative_path = *relative_path;
-        let text = read_text(&request.root.join(relative_path))?;
+        let text = text_of(relative_path);
         let key = cache.map(|(cache, current)| {
             let mut parts = vec![current.binary.clone(), current.configuration.clone(), relative_path.to_owned()];
             parts.push(fingerprint(text.as_bytes()));
@@ -377,7 +385,7 @@ fn check(
         });
         // `check_file` leaves the rules comparing several files out: their findings come later.
         let found = known.unwrap_or_else(|| {
-            let findings = check_file(relative_path, &text, file_rules, context);
+            let findings = check_read_file(&ReadFile::new(relative_path, text), file_rules, context);
             // A run of the failed rules only says nothing of the others.
             if let Some((cache, key)) = key.filter(|_| every_rule) {
                 cache.remember_faultless(&key, &findings);
@@ -385,10 +393,9 @@ fn check(
             findings
         });
         let kept = file_rules.iter().any(|rule| rule.rule().several_files()).then_some((relative_path, text));
-        Ok((found, kept))
+        (found, kept)
     });
-    for one in checked {
-        let (found, kept) = one?;
+    for (found, kept) in checked {
         report.file_count += 1;
         report.findings.extend(found);
         together.extend(kept);
@@ -403,6 +410,7 @@ fn check(
             use_outputs: remembered.outputs,
         },
         texts: &together,
+        maps: Maps::default(),
         references: &references,
         known_rules,
         clean: cache,
@@ -443,7 +451,9 @@ struct Comparison<'run> {
     scope: Option<&'run Scope>,
     environment: Environment<'run>,
     /// Text of each file read by a rule comparing several files.
-    texts: &'run BTreeMap<&'run str, String>,
+    texts: &'run BTreeMap<&'run str, &'run str>,
+    /// The maps the rules of the program build from them.
+    maps: Maps<'run>,
     /// Fingerprint of each reference file.
     references: &'run BTreeMap<&'run str, String>,
     known_rules: &'run [&'run str],
@@ -464,7 +474,7 @@ enum FirstDone<'run> {
     Rule(Result<Vec<Finding>, Error>),
 }
 
-impl Comparison<'_> {
+impl<'run> Comparison<'run> {
     /// The findings of those of `rules` that compare several files. The definitions of a scene take
     /// seconds, as may a rule of the project that runs a program: both at once, then the rules that
     /// need the definitions. A rule whose program fails gives an error, and the others go on.
@@ -521,7 +531,7 @@ impl Comparison<'_> {
             let found = tools::run(rule.name(), tool, &self.environment, &files, definitions)?;
             check_found(rule, &files, &found, self.known_rules)
         } else {
-            check_together(rule, &files, self.known_rules)
+            check_read_together(rule, &files, self.known_rules, &self.maps)
         };
         if let Some((cache, key)) = key.filter(|_| self.every_rule) {
             cache.remember_faultless(&key, &findings);
@@ -531,10 +541,10 @@ impl Comparison<'_> {
 
     /// The files that `rule` reads in this scope: all of its files, or those the scope gives it. A file
     /// of `texts` read for another rule only is left out: `rule` would judge a part of its files as the whole.
-    fn files_of(&self, rule: &ActiveRule) -> Vec<Source<'_>> {
+    fn files_of(&self, rule: &ActiveRule) -> Vec<Source<'run>> {
         files_of_rule(rule, self.project, self.scope)
             .into_iter()
-            .filter_map(|path| self.texts.get(path).map(|text| Source { path, text }))
+            .filter_map(|path| self.texts.get(path).map(|&text| Source { path, text }))
             .collect()
     }
 }

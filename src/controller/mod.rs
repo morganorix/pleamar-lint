@@ -3,6 +3,7 @@
 pub mod arguments;
 pub mod fix;
 pub mod proofs;
+mod reading;
 pub mod rename;
 pub mod runner;
 mod scope;

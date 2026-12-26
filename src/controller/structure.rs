@@ -1,5 +1,7 @@
 //! `--structure`: reads the scene files of a project and asks the model for its map.
 
+use crate::controller::reading::{read_each, read_into};
+use crate::core::parallel::{map_all, use_real_cores};
 use crate::core::path::extension;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::Ignored;
@@ -9,8 +11,9 @@ use crate::model::review::{Facts, Review, leave_out, review};
 use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
 use crate::service::configuration::written_at;
-use crate::service::files::{listed_files, listed_readable_files, read_text, read_text_if_present};
-use std::collections::BTreeSet;
+use crate::service::cores::real_cores;
+use crate::service::files::{listed_files, listed_readable_files, read_text_if_present};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The manifest of an installed library.
@@ -35,16 +38,17 @@ pub struct Report {
 /// [`Error::Read`] when a folder or a file cannot be read, [`Error::Configuration`] when the
 /// configuration is refused.
 pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
+    if let Some(count) = real_cores() {
+        use_real_cores(count);
+    }
     let read = written_at(configuration)?;
     let (ignored, written) =
         read.map_or_else(|| (Ignored::default(), None), |(ignored, written)| (ignored, Some(written)));
     let files = listed_files(root, &ignored)?;
-    let mut texts = Vec::new();
-    for path in files.iter().filter(|path| extension(path) == Some("plm")) {
-        texts.push((path.as_str(), read_text(&root.join(path))?));
-    }
+    let mut texts = BTreeMap::new();
+    let scenes = files.iter().map(String::as_str).filter(|path| extension(path) == Some("plm"));
+    read_into(root, scenes, &mut texts)?;
     let sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source { path, text }).collect();
-    let mut map = construction(&sources, &libraries_of(&files));
 
     // What was listed without the ignored folders was read: what cannot be read is in one of them.
     let (all_files, mut unread) =
@@ -53,19 +57,27 @@ pub fn run(root: &Path, configuration: &Path) -> Result<Report, Error> {
     let left_out: BTreeSet<&str> = all_files.iter().map(String::as_str).filter(|path| !kept.contains(path)).collect();
     let mut review_start = Review { path: shown(root, configuration), ignored: left_out.len(), ..Review::default() };
     let mut extra: Vec<(&str, String)> = Vec::new();
-    for path in left_out.iter().filter(|path| extension(path) == Some("plm")) {
-        match read_text(&root.join(path)) {
+    let ignored_scenes: Vec<&str> = left_out.iter().copied().filter(|path| extension(path) == Some("plm")).collect();
+    for (&path, text) in ignored_scenes.iter().zip(read_each(root, &ignored_scenes)) {
+        match text {
             Ok(text) => extra.push((path, text)),
-            Err(_) => unread.push((*path).to_owned()),
+            Err(_) => unread.push(path.to_owned()),
         }
     }
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);
+
+    // The map of what is judged, and that of everything: neither needs the other.
+    let mut wanted = vec![(sources.clone(), libraries_of(&files))];
     if !extra.is_empty() {
         let mut every: Vec<Source<'_>> = sources.clone();
         every.extend(extra.iter().map(|(path, text)| Source { path, text }));
         every.sort_by_key(|source| source.path);
-        let full = construction(&every, &libraries_of(&all_files));
+        wanted.push((every, libraries_of(&all_files)));
+    }
+    let mut built = map_all(&wanted, |(sources, libraries)| construction(sources, libraries)).into_iter();
+    let mut map = built.next().unwrap_or_else(|| construction(&sources, &libraries_of(&files)));
+    if let Some(full) = built.next() {
         leave_out(&mut review_start, &mut map, &full, &left_out);
     }
 

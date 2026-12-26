@@ -8,6 +8,9 @@ All notable changes to this project are written here. The format follows
 
 ### Changed
 
+- A run reads each file once and cuts it once, whatever the number of rules; `layer-call`, `redrawn-shape` and
+  `redrawn-motion` share one map when they judge the same files. `--structure` reads on several cores. No output
+  changes.
 - `function-length`, `nesting-depth` and `luau-global` read Luau with the `full_moon` library (MPL-2.0), a new
   dependency. `function-length` and `nesting-depth` now say nothing of a file that the library cannot read
   whole: a syntax error, or more than about 60 blocks or chained operators inside one another.

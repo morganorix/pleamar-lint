@@ -19,6 +19,7 @@ pub mod instruction;
 pub mod layers;
 pub mod level;
 pub mod logic;
+pub mod maps;
 pub mod pages;
 pub mod phrases;
 pub mod plan;
@@ -35,3 +36,5 @@ pub mod structure;
 pub mod tool;
 pub mod triage;
 pub mod values;
+
+pub use facts::file::ReadFile;

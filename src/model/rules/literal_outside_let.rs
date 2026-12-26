@@ -9,9 +9,10 @@
 
 use crate::core::plm::tree::{Shape, Tree};
 use crate::core::plm::{Kind, name_of};
+use crate::model::ReadFile;
 use crate::model::facts::language::UNITS;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use serde::Deserialize;
 
 /// Name of the kind of rule, and of the rule when `kind` is not given.
@@ -95,7 +96,13 @@ impl Configurable for LiteralOutsideLet {
 
 impl Rule for LiteralOutsideLet {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        self.judge(&Tree::read(text))
+        self.check_read(&ReadFile::new("", text))
+    }
+}
+
+impl ReadingRule for LiteralOutsideLet {
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        self.judge(file.scene())
     }
 }
 

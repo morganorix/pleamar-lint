@@ -6,8 +6,9 @@
 //! Options: `max_depth` (default 3).
 
 use crate::core::luau::tree::{Outermost, Tree};
+use crate::model::ReadFile;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::limit;
 use serde::Deserialize;
 
@@ -58,6 +59,12 @@ impl NestingDepth {
 
 impl Rule for NestingDepth {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        self.judge(&Tree::read(text))
+        self.check_read(&ReadFile::new("", text))
+    }
+}
+
+impl ReadingRule for NestingDepth {
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        self.judge(file.script())
     }
 }

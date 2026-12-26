@@ -36,11 +36,13 @@ pub mod redrawn;
 mod scene_names;
 
 use crate::core::pattern::{Pattern, is_matched};
+use crate::model::ReadFile;
 use crate::model::configuration::{Configuration, ConfiguredRule, Load, ParseError};
 use crate::model::exception::{self, Exceptions};
 use crate::model::facts::language;
 use crate::model::finding::{Finding, LineFinding};
-use crate::model::rule::{Configurable, Rule};
+use crate::model::maps::Maps;
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::source::{Source, numbered_lines};
 pub use common::ConfiguredPattern;
 use std::collections::BTreeSet;
@@ -49,22 +51,22 @@ use std::sync::Arc;
 /// Every kind of rule of the program: its name (the `kind` setting) and how to build it.
 pub(crate) const TABLE: &[(&str, Load)] = &[
     (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
-    (body_shape_property::NAME, ConfiguredRule::load::<body_shape_property::BodyShapeProperty>),
+    (body_shape_property::NAME, ConfiguredRule::load_reading::<body_shape_property::BodyShapeProperty>),
     (captured_name::NAME, ConfiguredRule::load::<captured_name::CapturedName>),
     (comment_language::NAME, ConfiguredRule::load::<comment_language::CommentLanguage>),
     (declared_names::NAME, ConfiguredRule::load::<declared_names::DeclaredNames>),
     (duplicate::NAME, ConfiguredRule::load::<duplicate::Duplicate>),
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
-    (function_length::NAME, ConfiguredRule::load::<function_length::FunctionLength>),
+    (function_length::NAME, ConfiguredRule::load_reading::<function_length::FunctionLength>),
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),
-    (layer_call::NAME, ConfiguredRule::load::<layer_call::LayerCall>),
-    (literal_outside_let::NAME, ConfiguredRule::load::<literal_outside_let::LiteralOutsideLet>),
-    (luau_global::NAME, ConfiguredRule::load::<luau_global::LuauGlobal>),
+    (layer_call::NAME, ConfiguredRule::load_reading::<layer_call::LayerCall>),
+    (literal_outside_let::NAME, ConfiguredRule::load_reading::<literal_outside_let::LiteralOutsideLet>),
+    (luau_global::NAME, ConfiguredRule::load_reading::<luau_global::LuauGlobal>),
     (luau_types::NAME, ConfiguredRule::load::<luau_types::LuauTypes>),
     (name_style::NAME, ConfiguredRule::load::<name_style::NameStyle>),
-    (nesting_depth::NAME, ConfiguredRule::load::<nesting_depth::NestingDepth>),
-    (redrawn_motion::NAME, ConfiguredRule::load::<redrawn_motion::RedrawnMotion>),
-    (redrawn_shape::NAME, ConfiguredRule::load::<redrawn_shape::RedrawnShape>),
+    (nesting_depth::NAME, ConfiguredRule::load_reading::<nesting_depth::NestingDepth>),
+    (redrawn_motion::NAME, ConfiguredRule::load_reading::<redrawn_motion::RedrawnMotion>),
+    (redrawn_shape::NAME, ConfiguredRule::load_reading::<redrawn_shape::RedrawnShape>),
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
@@ -130,6 +132,7 @@ pub struct ActiveRule {
     name: &'static str,
     report: bool,
     rule: Arc<dyn Rule>,
+    reading: Option<Arc<dyn ReadingRule>>,
     references: Vec<Pattern>,
     files: Vec<Pattern>,
     exclude: Vec<Pattern>,
@@ -142,6 +145,7 @@ impl ActiveRule {
             name: configured.name,
             report: configured.report,
             rule: Arc::clone(&configured.rule),
+            reading: configured.reading.clone(),
             files: patterns(&configured.files),
             exclude: patterns(&configured.exclude),
             references: patterns(&configured.references),
@@ -277,6 +281,13 @@ fn unsilenced(
 /// [`check_together`]. Not sorted.
 #[must_use]
 pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context: Context<'_>) -> Vec<Finding> {
+    check_read_file(&ReadFile::new(relative_path, text), rules, context)
+}
+
+/// [`check_file`] on a file already read, whose trees the rules share. Not sorted.
+#[must_use]
+pub fn check_read_file(file: &ReadFile<'_>, rules: &[ActiveRule], context: Context<'_>) -> Vec<Finding> {
+    let Source { path: relative_path, text } = file.source();
     let (exceptions, malformed) = exceptions_of(relative_path, text, context.known_rules);
     let lines = trimmed_lines(text);
     let finding = located(relative_path, &lines);
@@ -288,12 +299,11 @@ pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context
     for active in &judging {
         let references: Vec<Source<'_>> =
             context.references.iter().filter(|source| active.refers_to(source.path)).copied().collect();
-        let found = unsilenced(
-            &exceptions,
-            active.name(),
-            active.rule().check_source(Source { path: relative_path, text }, &references),
-            &mut used,
-        );
+        let found = match &active.reading {
+            Some(rule) => rule.check_read(file),
+            None => active.rule().check_source(file.source(), &references),
+        };
+        let found = unsilenced(&exceptions, active.name(), found, &mut used);
         findings.extend(placed(&finding, active.name(), found));
     }
     findings.extend(
@@ -310,7 +320,22 @@ pub fn check_file(relative_path: &str, text: &str, rules: &[ActiveRule], context
 /// exceptions are left to [`check_file`]. Not sorted.
 #[must_use]
 pub fn check_together(active: &ActiveRule, files: &[Source<'_>], known_rules: &[&str]) -> Vec<Finding> {
-    check_found(active, files, &active.rule().check_files(files), known_rules)
+    check_read_together(active, files, known_rules, &Maps::default())
+}
+
+/// [`check_together`] in a run: the maps built from the same files are shared with the other rules.
+#[must_use]
+pub fn check_read_together<'files>(
+    active: &ActiveRule,
+    files: &[Source<'files>],
+    known_rules: &[&str],
+    maps: &Maps<'files>,
+) -> Vec<Finding> {
+    let found = match &active.reading {
+        Some(rule) => rule.check_read_files(files, maps),
+        None => active.rule().check_files(files),
+    };
+    check_found(active, files, &found, known_rules)
 }
 
 /// Like [`check_together`], with the findings `found` already made (those of a rule that runs a

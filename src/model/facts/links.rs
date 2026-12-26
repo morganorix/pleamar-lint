@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// How the files of the rule are joined.
 pub(in crate::model) struct Links<'files> {
-    pub(in crate::model) files: &'files [Source<'files>],
+    pub(in crate::model) files: Vec<Source<'files>>,
     numbers: BTreeMap<&'files str, usize>,
 }
 
@@ -44,8 +44,9 @@ fn joined(from: &str, path: &str) -> Option<String> {
 }
 
 impl<'files> Links<'files> {
-    pub(in crate::model) fn new(files: &'files [Source<'files>]) -> Self {
-        Self { files, numbers: files.iter().enumerate().map(|(number, source)| (source.path, number)).collect() }
+    pub(in crate::model) fn new(files: &[Source<'files>]) -> Self {
+        let numbers = files.iter().enumerate().map(|(number, source)| (source.path, number)).collect();
+        Self { files: files.to_vec(), numbers }
     }
 
     /// `start` and the files reached from it by the paths that `paths` gives for each file, the

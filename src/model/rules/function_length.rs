@@ -5,8 +5,9 @@
 //! Options: `max_lines` (default 40).
 
 use crate::core::luau::tree::Tree;
+use crate::model::ReadFile;
 use crate::model::finding::LineFinding;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::limit;
 use serde::Deserialize;
 
@@ -55,6 +56,12 @@ impl FunctionLength {
 
 impl Rule for FunctionLength {
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        self.judge(&Tree::read(text))
+        self.check_read(&ReadFile::new("", text))
+    }
+}
+
+impl ReadingRule for FunctionLength {
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        self.judge(file.script())
     }
 }

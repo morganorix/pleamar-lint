@@ -21,7 +21,7 @@ pub(in crate::model) struct Files<'files> {
 }
 
 impl<'files> Files<'files> {
-    pub(in crate::model) fn new(sources: &'files [Source<'files>], map: &Construction) -> Self {
+    pub(in crate::model) fn new(sources: &[Source<'files>], map: &Construction) -> Self {
         let components: BTreeSet<&str> = map
             .units
             .iter()

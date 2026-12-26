@@ -1,8 +1,10 @@
 //! What every rule provides.
 
+use crate::model::ReadFile;
 use crate::model::finding::LineFinding;
 use crate::model::fix::Fixer;
 use crate::model::level::Level;
+use crate::model::maps::Maps;
 use crate::model::source::Source;
 use crate::model::tool::ToolRule;
 use serde::de::DeserializeOwned;
@@ -66,6 +68,22 @@ pub trait Rule: Send + Sync {
     /// Only for a rule whose [`Rule::several_files`] is true; by default none.
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
         let _ = files;
+        Vec::new()
+    }
+}
+
+/// A rule of the program that judges files as the run read them, to share their trees and maps
+/// with the other rules. A rule implements the method that matches [`Rule::several_files`].
+pub(crate) trait ReadingRule: Rule {
+    /// [`Rule::check`] on a file already read.
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        let _ = file;
+        Vec::new()
+    }
+
+    /// [`Rule::check_files`] with the maps of the run.
+    fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
+        let _ = (files, maps);
         Vec::new()
     }
 }

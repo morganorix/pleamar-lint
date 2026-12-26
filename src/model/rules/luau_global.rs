@@ -5,9 +5,10 @@
 //! Options: `globals`, the names that the project shares on purpose between its files.
 
 use crate::core::luau::tree::{Tree, Write};
+use crate::model::ReadFile;
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -66,7 +67,13 @@ impl Rule for LuauGlobal {
     }
 
     fn check(&self, text: &str) -> Vec<LineFinding> {
-        self.judge(&Tree::read(text))
+        self.check_read(&ReadFile::new("", text))
+    }
+}
+
+impl ReadingRule for LuauGlobal {
+    fn check_read(&self, file: &ReadFile<'_>) -> Vec<LineFinding> {
+        self.judge(file.script())
     }
 }
 

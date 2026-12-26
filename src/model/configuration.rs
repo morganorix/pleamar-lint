@@ -4,7 +4,7 @@
 
 use crate::core::pattern::Pattern;
 use crate::model::level::{Level, Levels};
-use crate::model::rule::{Configurable, Rule};
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -40,6 +40,8 @@ pub struct ConfiguredRule {
     pub references: Vec<String>,
     /// The rule itself.
     pub rule: Arc<dyn Rule>,
+    /// The same rule, when it judges files as the run read them.
+    pub(crate) reading: Option<Arc<dyn ReadingRule>>,
 }
 
 impl ConfiguredRule {
@@ -49,7 +51,27 @@ impl ConfiguredRule {
     ///
     /// A wrong type or an unknown key.
     pub fn load<R: Configurable>(name: &'static str, value: ValueDeserializer<'_>) -> Result<Self, toml::de::Error> {
+        Self::built::<R>(name, value, |rule| (rule, None))
+    }
+
+    /// [`ConfiguredRule::load`] for a rule that judges files as the run read them.
+    pub(crate) fn load_reading<R: Configurable + ReadingRule>(
+        name: &'static str,
+        value: ValueDeserializer<'_>,
+    ) -> Result<Self, toml::de::Error> {
+        Self::built::<R>(name, value, |rule| (Arc::clone(&rule) as Arc<dyn Rule>, Some(rule)))
+    }
+
+    /// The settings of one rule, with the rule as `shared` gives it to those that run it.
+    fn built<R: Configurable>(
+        name: &'static str,
+        value: ValueDeserializer<'_>,
+        shared: impl FnOnce(Arc<R>) -> (Arc<dyn Rule>, Option<Arc<dyn ReadingRule>>),
+    ) -> Result<Self, toml::de::Error> {
         let settings = RuleSettings::<R::Options>::deserialize(value)?;
+        let rule = R::configured(settings.options)
+            .map_err(|message| <toml::de::Error as serde::de::Error>::custom(format!("rule `{name}`: {message}")))?;
+        let (rule, reading) = shared(Arc::new(rule));
         Ok(Self {
             name,
             enabled: settings.enabled,
@@ -57,9 +79,8 @@ impl ConfiguredRule {
             files: settings.files,
             exclude: settings.exclude,
             references: settings.references,
-            rule: Arc::new(R::configured(settings.options).map_err(|message| {
-                <toml::de::Error as serde::de::Error>::custom(format!("rule `{name}`: {message}"))
-            })?),
+            rule,
+            reading,
         })
     }
 }

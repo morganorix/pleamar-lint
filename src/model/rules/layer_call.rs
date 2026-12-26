@@ -7,10 +7,10 @@ use crate::core::path::extension;
 use crate::model::configuration::NoOptions;
 use crate::model::finding::LineFinding;
 use crate::model::layers::{Folder, Pair, Site, layers};
-use crate::model::rule::{Configurable, Rule};
+use crate::model::maps::Maps;
+use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::with_file_index;
 use crate::model::source::Source;
-use crate::model::structure::construction;
 use std::collections::BTreeSet;
 
 /// Name of the kind of rule.
@@ -87,9 +87,15 @@ impl Rule for LayerCall {
     }
 
     fn check_files(&self, files: &[Source<'_>]) -> Vec<(usize, LineFinding)> {
-        let scenes: Vec<Source<'_>> =
+        self.check_read_files(files, &Maps::default())
+    }
+}
+
+impl ReadingRule for LayerCall {
+    fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
+        let scenes: Vec<Source<'files>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
-        let folders = layers(&construction(&scenes, &BTreeSet::new()));
+        let folders = layers(maps.of(&scenes, &BTreeSet::new()).map());
         // Two calls of one line that say the same thing are one finding.
         let found: BTreeSet<(&Site, bool, String)> = folders.iter().flat_map(of_folder).collect();
         let findings = found.into_iter().map(|(site, is_doubt, message)| {

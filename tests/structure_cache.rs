@@ -212,6 +212,16 @@ fn a_file_that_can_no_longer_be_read_answers_again() {
 }
 
 #[test]
+fn an_empty_folder_that_can_no_longer_be_read_answers_again() {
+    let project = project("shut");
+    let shut = project.0.join("old/empty");
+    fs::create_dir(&shut).unwrap();
+    changes(&project, || fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap());
+    // The project is deleted at the end: its folders must open again.
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
 fn a_changed_baseline_answers_again() {
     let project = project("baseline");
     // Present from the start: only its text changes, not the list of files.

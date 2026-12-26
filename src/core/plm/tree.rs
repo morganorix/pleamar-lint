@@ -5,7 +5,7 @@
 //! The entries are one list in the order of the text, each naming its parent: nothing here goes down a
 //! level by calling itself, so a block opened thousands of times cannot end the program.
 
-use super::{Cut, Kind, Token, is_mark, lex, name_of};
+use super::{Cut, Kind, Token, between_commas, bracketed, is_mark, lex, name_of};
 use std::ops::Range;
 
 /// What an entry is; the ranges are positions in [`Tree::words`].
@@ -26,7 +26,18 @@ pub enum Shape {
         tail: Range<usize>,
         /// Whether it has a block.
         has_block: bool,
+        /// The word of the `}` that closes its block, when it is written.
+        close: Option<usize>,
     },
+}
+
+/// The arguments of a call, as ranges of [`Tree::words`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arguments {
+    /// Each argument between the parentheses, the empty ones left out.
+    pub each: Vec<Range<usize>>,
+    /// What is written after the parentheses; all that follows the callee when there are none.
+    pub after: Range<usize>,
 }
 
 /// A property or an element.
@@ -120,6 +131,34 @@ impl<'text> Tree<'text> {
         found
     }
 
+    /// What the call, or declaration, whose name is the first word of `range` is given.
+    #[must_use]
+    pub fn arguments(&self, range: Range<usize>) -> Arguments {
+        let open = range.start + 1;
+        if open >= range.end || !self.is(open, "(") {
+            return Arguments { each: Vec::new(), after: open.min(range.end)..range.end };
+        }
+        let inside = bracketed(self.words.get(open..range.end).unwrap_or_default());
+        let mut start = open + 1;
+        let mut each = Vec::new();
+        for argument in between_commas(inside) {
+            if !argument.is_empty() {
+                each.push(start..start + argument.len());
+            }
+            start += argument.len() + 1;
+        }
+        Arguments { each, after: (open + inside.len() + 2).min(range.end)..range.end }
+    }
+
+    /// What follows the first `name:` written in `range`, a property of a header included.
+    #[must_use]
+    pub fn inline_value(&self, range: Range<usize>, name: &str) -> Option<Range<usize>> {
+        let at = range
+            .clone()
+            .find(|&at| at + 1 < range.end && name_of(self.words.get(at)) == Some(name) && self.is(at + 1, ":"))?;
+        Some(at + 2..range.end)
+    }
+
     /// As the engine does, drops the ends of line inside parentheses and those before a `{`.
     fn keep(&mut self, words: Vec<Token>, spans: Vec<Range<usize>>) {
         let mut parentheses = 0_usize;
@@ -169,6 +208,9 @@ impl<'text> Tree<'text> {
         while at < self.words.len() {
             if self.is(at, "}") {
                 if let Some(closed) = open.pop() {
+                    if let Some(Entry { shape: Shape::Element { close, .. }, .. }) = self.entries.get_mut(closed) {
+                        *close = Some(at);
+                    }
                     at = self.take_tail(closed, at + 1);
                 } else {
                     self.fault(at, "this `}` closes nothing");
@@ -187,7 +229,7 @@ impl<'text> Tree<'text> {
             } else {
                 let end = self.end_of(at, true);
                 let has_block = self.is(end, "{");
-                let shape = Shape::Element { head: at..end, tail: end..end, has_block };
+                let shape = Shape::Element { head: at..end, tail: end..end, has_block, close: None };
                 self.entries.push(Entry { shape, parent: open.last().copied() });
                 if has_block {
                     open.push(self.entries.len() - 1);
@@ -238,7 +280,7 @@ mod tests {
                     Shape::Property { name, value } => {
                         format!("{} = {}", written(&tree, &(*name..*name + 1)), written(&tree, value))
                     }
-                    Shape::Element { head, tail, has_block } => {
+                    Shape::Element { head, tail, has_block, .. } => {
                         let block = if *has_block { " {}" } else { "" };
                         format!("{}{block} {}", written(&tree, head), written(&tree, tail)).trim_end().to_owned()
                     }
@@ -285,6 +327,48 @@ mod tests {
             outline("mount m.piece of { A B } Piece(room: w) while on\nbox { } x"),
             ["0 mount m.piece of {} Piece ( room : w ) while on", "1 A B", "0 box {}", "0 x"]
         );
+    }
+
+    #[test]
+    fn a_block_keeps_where_it_closes() {
+        let closes = |text: &str| {
+            let tree = Tree::read(text);
+            tree.entries
+                .iter()
+                .filter_map(|entry| match entry.shape {
+                    Shape::Element { close, has_block: true, .. } => {
+                        Some(close.and_then(|at| tree.words.get(at)).map(|word| word.line))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(closes("a {\n b {\n }\n}"), [Some(4), Some(3)]);
+        assert_eq!(closes("a {\n b { }\n"), [None, Some(2)]);
+    }
+
+    #[test]
+    fn the_arguments_of_a_call_are_cut_at_its_own_commas() {
+        let shown = |text: &str| {
+            let tree = Tree::read(text);
+            let found = tree.arguments(0..tree.words.len());
+            let each: Vec<String> = found.each.iter().map(|one| written(&tree, one)).collect();
+            (each, written(&tree, &found.after))
+        };
+        let (each, after) = shown("F(a: (1,\n 2), [3, 4], , é) x: 1");
+        assert_eq!(each, ["a : ( 1 , 2 )", "[ 3 , 4 ]", "é"]);
+        assert_eq!(after, "x : 1");
+        assert_eq!(shown("F x y"), (Vec::new(), "x y".to_owned()));
+        assert_eq!(shown("F(a, b"), (vec!["a".to_owned(), "b".to_owned()], String::new()));
+        assert_eq!(shown("F"), (Vec::new(), String::new()));
+    }
+
+    #[test]
+    fn a_value_written_in_a_header_is_found() {
+        let tree = Tree::read("\u{feff}box é show: page == wifi");
+        let found = tree.inline_value(0..tree.words.len(), "show").map(|value| written(&tree, &value));
+        assert_eq!(found.as_deref(), Some("page == wifi"));
+        assert_eq!(tree.inline_value(0..tree.words.len(), "page"), None);
     }
 
     #[test]

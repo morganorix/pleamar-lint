@@ -1,5 +1,6 @@
 //! Stages 3 to 5: assembled pieces, pages and finishing, and their answers for the project.
 
+use crate::model::ReadFile;
 use crate::model::answer::Answer;
 use crate::model::assemblies::{SceneAssemblies, assemblies};
 use crate::model::drawings::{Drawings, SceneDrawings, Spot};
@@ -10,6 +11,7 @@ use crate::model::source::Source;
 use crate::model::structure::Construction;
 use crate::model::triage::LeftOnPurpose;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// What the three last stages say.
 #[derive(Debug, Clone, Default)]
@@ -77,12 +79,13 @@ fn project_answer(map: &Construction, answers: &[Answer]) -> Answer {
 /// The three stages of the project.
 pub(in crate::model) fn stages(
     sources: &[Source<'_>],
+    reads: &[Arc<ReadFile<'_>>],
     files: &Files<'_>,
     map: &Construction,
     drawn: &Drawings,
 ) -> Stages {
-    let assembled = assemblies(sources, files, map);
-    let pages = pages(sources, files, map);
+    let assembled = assemblies(sources, reads, files, map);
+    let pages = pages(reads, files, map);
     let of_assemblies: Vec<Answer> = assembled.scenes.iter().filter(|one| !one.aside).map(|one| one.answer).collect();
     let of_pages: Vec<Answer> = pages.iter().filter(|one| !one.aside).map(|one| one.answer).collect();
     let places: BTreeSet<&Spot> = assembled.told.iter().flat_map(|one| &one.places).collect();

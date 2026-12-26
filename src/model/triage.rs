@@ -2,6 +2,7 @@
 //! only or left on purpose (`docs/structure.md`). The only place where one is dropped.
 
 use crate::core::plm::{Token, name_of};
+use crate::model::ReadFile;
 use crate::model::answer::COMMON;
 use crate::model::blocks::{Reader, Sites, Written, walk};
 use crate::model::drawings::Spot;
@@ -10,6 +11,7 @@ use crate::model::sequence::Sequence;
 use crate::model::source::Source;
 use crate::model::structure::Construction;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The words of the language that draw a stroke (`docs/11-language-reference.md`, "Drawing").
 const STROKES: [&str; 3] = ["arc", "line", "path"];
@@ -157,8 +159,7 @@ enum Block {
 impl Drawn {
     /// Reads one statement written in `block`; `callee` is the component of the project that it calls,
     /// when it calls one.
-    fn read(&mut self, block: Block, statement: &[Token], ends: Option<&str>, callee: Option<usize>) -> Block {
-        let opens = ends == Some("{");
+    fn read(&mut self, block: Block, statement: &[Token], opens: bool, callee: Option<usize>) -> Block {
         let Some(head) = name_of(statement.first()) else {
             self.has_more |= !statement.is_empty();
             return block;
@@ -200,7 +201,7 @@ impl Reader for Bodies {
         let mut inside = block;
         if let Some(unit) = around {
             let body = self.0.entry(unit).or_default();
-            inside = body.read(block, written.statement, written.ends, written.site.and_then(|call| call.unit));
+            inside = body.read(block, written.statement, written.opens, written.site.and_then(|call| call.unit));
         }
         match written.declared {
             Some(unit) => {
@@ -213,18 +214,22 @@ impl Reader for Bodies {
 }
 
 /// What each component of the project writes in its body.
-fn drawn(sources: &[Source<'_>], map: &Construction, sites: &Sites<'_>) -> BTreeMap<usize, Drawn> {
+fn drawn(reads: &[Arc<ReadFile<'_>>], map: &Construction, sites: &Sites<'_>) -> BTreeMap<usize, Drawn> {
     let mut found = Bodies::default();
-    for source in sources {
-        walk(source, map, sites, (None, Block::Body), &mut found);
+    for read in reads {
+        walk(read, map, sites, (None, Block::Body), &mut found);
     }
     found.0
 }
 
 /// The components that only draw strokes, the calls of their bodies followed. In doubt, a
 /// component is not one of them.
-pub(in crate::model) fn stroke_units(sources: &[Source<'_>], map: &Construction, sites: &Sites<'_>) -> BTreeSet<usize> {
-    let bodies = drawn(sources, map, sites);
+pub(in crate::model) fn stroke_units(
+    reads: &[Arc<ReadFile<'_>>],
+    map: &Construction,
+    sites: &Sites<'_>,
+) -> BTreeSet<usize> {
+    let bodies = drawn(reads, map, sites);
     // Grows from those that call nothing: a circle of calls is never reached.
     let mut found: BTreeSet<usize> = BTreeSet::new();
     loop {

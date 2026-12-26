@@ -2,7 +2,7 @@
 //! which files join them. Read by `captured-name` and by the map of `--structure`.
 
 use crate::core::path::extension;
-use crate::core::plm::{Kind, Token, is_mark, name_of, written};
+use crate::core::plm::{Kind, Token, between_commas, bracketed, is_mark, name_of, written};
 use crate::model::ReadFile;
 use crate::model::facts::language::CURSORS;
 use crate::model::facts::said::{Declaring, declaring};
@@ -320,34 +320,6 @@ struct Reader<'scenes> {
     component: Option<String>,
     /// The names visible here, besides those that every body sees.
     visible: Vec<Binder>,
-}
-
-/// The parts of `list` between its commas, not those inside brackets.
-pub(in crate::model) fn between_commas(list: &[Token]) -> Vec<&[Token]> {
-    let mut depth = 0_usize;
-    list.split(|token| {
-        match token.kind {
-            Kind::Mark("(" | "[") => depth += 1,
-            Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        depth == 0 && token.kind == Kind::Mark(",")
-    })
-    .collect()
-}
-
-/// What is between the bracket that starts `list` and the one that closes it.
-pub(in crate::model) fn bracketed(list: &[Token]) -> &[Token] {
-    let mut depth = 0_usize;
-    let closing = list.iter().position(|token| {
-        match token.kind {
-            Kind::Mark("(" | "[") => depth += 1,
-            Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        depth == 0
-    });
-    list.get(1..closing.unwrap_or(list.len())).unwrap_or_default()
 }
 
 impl Reader<'_> {

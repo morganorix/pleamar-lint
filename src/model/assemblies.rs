@@ -1,17 +1,22 @@
 //! Stage 3: the same sequence of calls to two different components or more, next to each other in
 //! one block, written three times or more (`docs/structure.md`). Data only.
 
+use crate::core::plm::tree::Tree;
 use crate::core::plm::{Kind, Token, name_of};
+use crate::model::ReadFile;
 use crate::model::answer::{Answer, COMMON, Unread};
 use crate::model::blocks::{Call, Reader, Sites, Written, walk};
 use crate::model::drawings::{Spot, written_of};
-use crate::model::facts::scenes::{between_commas, bracketed, names_in, root_of};
+use crate::model::facts::outline::words_of;
+use crate::model::facts::scenes::{names_in, root_of};
 use crate::model::files::Files;
 use crate::model::sequence::{Near, Sequence};
 use crate::model::source::Source;
 use crate::model::structure::{Construction, Role, SceneMap, UnitKind};
 use crate::model::triage::{Found, LeftOnPurpose, Position, Sorted, markers_of, order, sorted, stroke_units, unused};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::Arc;
 
 /// One argument of one call: its position or name, and what is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,41 +102,34 @@ pub struct Assemblies {
     pub unused_markers: Vec<Spot>,
 }
 
-fn arguments_of(statement: &[Token]) -> Vec<Argument> {
-    let inside = bracketed(statement.get(1..).unwrap_or_default());
+fn arguments_of(tree: &Tree<'_>, call: Range<usize>) -> Vec<Argument> {
+    let given = tree.arguments(call);
     let mut found = Vec::new();
-    for (at, argument) in between_commas(inside).into_iter().filter(|one| !one.is_empty()).enumerate() {
+    for (at, argument) in given.each.into_iter().enumerate() {
+        let argument = words_of(tree, argument);
         let is_named = argument.get(1).is_some_and(|token| token.kind == Kind::Mark(":"));
         let (label, value) = match (is_named, name_of(argument.first())) {
             (true, Some(name)) => (format!("`{name}:`"), argument.get(2..).unwrap_or_default()),
-            _ => (format!("argument {}", at + 1), argument),
+            _ => (format!("argument {}", at + 1), argument.as_slice()),
         };
         found.push(Argument { label, text: written_of(value), names: names_of(value) });
     }
-    let after = if statement.get(1).is_some_and(|token| token.kind == Kind::Mark("(")) {
-        statement.get(inside.len() + 3..).unwrap_or_default()
-    } else {
-        statement.get(1..).unwrap_or_default()
-    };
+    let after = words_of(tree, given.after);
     if !after.is_empty() {
-        found.push(Argument { label: "what follows".to_owned(), text: written_of(after), names: names_of(after) });
+        found.push(Argument { label: "what follows".to_owned(), text: written_of(&after), names: names_of(&after) });
     }
     found
 }
 
 /// The parameters of the declaration `component Name(a: number, …)`.
-fn parameters_of(declaration: &[Token]) -> BTreeSet<String> {
-    let after = declaration.get(2..).unwrap_or_default();
-    if after.first().is_none_or(|token| token.kind != Kind::Mark("(")) {
-        return BTreeSet::new();
-    }
-    let each = between_commas(bracketed(after)).into_iter();
-    each.filter_map(|one| name_of(one.first()).map(str::to_owned)).collect()
+fn parameters_of(tree: &Tree<'_>, declaration: Range<usize>) -> BTreeSet<String> {
+    let each = tree.arguments(declaration.start + 1..declaration.end).each.into_iter();
+    each.filter_map(|one| name_of(words_of(tree, one).first()).map(str::to_owned)).collect()
 }
 
 impl Body {
     /// Reads one statement of the body that is not a component call.
-    fn read(&mut self, statement: &[Token], ends: Option<&str>) {
+    fn read(&mut self, statement: &[Token], opens: bool) {
         let Some(head) = name_of(statement.first()) else {
             self.has_more |= !statement.is_empty();
             return;
@@ -144,7 +142,7 @@ impl Body {
             }
         } else if ARRANGING_BLOCKS.contains(&head) {
             // Its name at most: what is written on the line of a block is not judged.
-            self.has_more |= ends != Some("{") || statement.len() > 2;
+            self.has_more |= !opens || statement.len() > 2;
         } else {
             self.has_more |= !ARRANGING_PROPERTIES.contains(&head);
         }
@@ -178,7 +176,7 @@ impl Reader for Runs<'_> {
     type Block = OpenRun;
 
     fn read(&mut self, block: Option<&mut OpenRun>, written: &Written<'_>) -> OpenRun {
-        let Written { statement, ends, head, line, site, declared } = *written;
+        let Written { statement, tree, ref range, opens, head, line, site, declared } = *written;
         let mut is_call = false;
         let around = block.as_ref().and_then(|block| block.0);
         if let (Some(head), Some((carrier, items))) = (head, block) {
@@ -186,8 +184,8 @@ impl Reader for Runs<'_> {
                 Some(Call { unit }) => {
                     is_call = true;
                     let key = unit.map_or_else(|| head.to_owned(), |unit| format!("{unit}"));
-                    let mut arguments = arguments_of(statement);
-                    if ends == Some("{") {
+                    let mut arguments = arguments_of(tree, range.clone());
+                    if opens {
                         // What a call holds between braces is not compared: it is told as varying.
                         arguments.push(Argument {
                             label: BETWEEN_BRACES.to_owned(),
@@ -209,7 +207,7 @@ impl Reader for Runs<'_> {
             if is_call {
                 body.calls += 1;
             } else {
-                body.read(statement, ends);
+                body.read(statement, opens);
             }
         }
         let owner = declared.filter(|&unit| {
@@ -217,7 +215,7 @@ impl Reader for Runs<'_> {
             matches!(kind, Some(UnitKind::Component(Role::Generic { .. } | Role::Shared { .. })))
         });
         if let Some(unit) = owner {
-            self.bodies.entry(unit).or_default().parameters = parameters_of(statement);
+            self.bodies.entry(unit).or_default().parameters = parameters_of(tree, range.clone());
         }
         (owner.or(around), Vec::new())
     }
@@ -229,14 +227,14 @@ impl Reader for Runs<'_> {
 
 /// The runs of calls of `source`, and what its generic and shared components write.
 fn runs_of(
-    source: &Source<'_>,
+    read: &ReadFile<'_>,
     map: &Construction,
     sites: &Sites<'_>,
     is_generated: bool,
     bodies: &mut BTreeMap<usize, Body>,
 ) -> Vec<Run> {
-    let mut runs = Runs { path: source.path, map, is_generated, bodies, found: Vec::new() };
-    walk(source, map, sites, (None, Vec::new()), &mut runs);
+    let mut runs = Runs { path: read.source().path, map, is_generated, bodies, found: Vec::new() };
+    walk(read, map, sites, (None, Vec::new()), &mut runs);
     runs.found
 }
 
@@ -535,7 +533,12 @@ fn has_composite(map: &Construction, scene: &SceneMap) -> bool {
 }
 
 /// The sequences of each scene, and those of the project.
-pub(in crate::model) fn assemblies(sources: &[Source<'_>], files: &Files<'_>, map: &Construction) -> Assemblies {
+pub(in crate::model) fn assemblies(
+    sources: &[Source<'_>],
+    reads: &[Arc<ReadFile<'_>>],
+    files: &Files<'_>,
+    map: &Construction,
+) -> Assemblies {
     let sites: Sites<'_> = map
         .calls
         .iter()
@@ -544,11 +547,12 @@ pub(in crate::model) fn assemblies(sources: &[Source<'_>], files: &Files<'_>, ma
         .collect();
     let mut bodies = BTreeMap::new();
     let mut runs: Vec<Run> = Vec::new();
-    let mut in_file: BTreeMap<&str, std::ops::Range<usize>> = BTreeMap::new();
-    for source in sources {
+    let mut in_file: BTreeMap<&str, Range<usize>> = BTreeMap::new();
+    for read in reads {
+        let source = read.source();
         let is_generated = files.by_path.get(source.path).is_some_and(|file| file.is_generated);
         let start = runs.len();
-        runs.extend(runs_of(source, map, &sites, is_generated, &mut bodies));
+        runs.extend(runs_of(read, map, &sites, is_generated, &mut bodies));
         in_file.insert(source.path, start..runs.len());
     }
     let scenes: Vec<(&SceneMap, Vec<Candidate>, bool)> = map
@@ -562,7 +566,7 @@ pub(in crate::model) fn assemblies(sources: &[Source<'_>], files: &Files<'_>, ma
         })
         .collect();
 
-    let strokes = stroke_units(sources, map, &sites);
+    let strokes = stroke_units(reads, map, &sites);
     let markers = markers_of(sources);
     let sort = |found: Vec<Candidate>| -> Sorted {
         sorted(found.into_iter().map(|one| described(&runs, map, &strokes, one)).collect(), &markers)

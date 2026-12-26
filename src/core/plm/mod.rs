@@ -71,6 +71,36 @@ pub fn written(token: Option<&Token>) -> Option<&str> {
     }
 }
 
+/// The parts of `list` between its commas, not those inside brackets.
+#[must_use]
+pub fn between_commas(list: &[Token]) -> Vec<&[Token]> {
+    let mut depth = 0_usize;
+    list.split(|token| {
+        match token.kind {
+            Kind::Mark("(" | "[") => depth += 1,
+            Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && token.kind == Kind::Mark(",")
+    })
+    .collect()
+}
+
+/// What is between the bracket that starts `list` and the one that closes it.
+#[must_use]
+pub fn bracketed(list: &[Token]) -> &[Token] {
+    let mut depth = 0_usize;
+    let closing = list.iter().position(|token| {
+        match token.kind {
+            Kind::Mark("(" | "[") => depth += 1,
+            Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0
+    });
+    list.get(1..closing.unwrap_or(list.len())).unwrap_or_default()
+}
+
 /// A number as written among the words, its `%` apart.
 #[must_use]
 pub fn spaced(number: &str) -> String {

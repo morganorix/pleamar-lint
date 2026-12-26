@@ -386,3 +386,15 @@ fn logic_rules_do_not_cut_luau() {
         }
     }
 }
+
+/// What the map, the pages, the blocks, the sorting of values and the assemblies conclude is taken
+/// from the trees and the facts: they cut no scene.
+#[test]
+fn map_readers_do_not_cut_scenes() {
+    for name in ["structure", "pages", "blocks", "triage", "assemblies"] {
+        let text = fs::read_to_string(source().join(format!("model/{name}.rs"))).unwrap();
+        for cut in ["split_tokens", "split_words", "statements(", "bracketed", "between_commas"] {
+            assert!(!text.contains(cut), "{name} cuts scenes with {cut}");
+        }
+    }
+}

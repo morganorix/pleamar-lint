@@ -42,33 +42,38 @@ pub(in crate::model) fn statements(all: &[Token]) -> Vec<Statement> {
     found
 }
 
-/// The words of `tree` as [`split_tokens`] cuts them: only those the two cuts see differently (`$`,
-/// `.7`, `].x`, holes, refused characters) are cut again.
+/// The words of `tree` as [`split_tokens`] cuts them.
 pub(in crate::model) fn split_words(tree: &Tree<'_>) -> Vec<Token> {
     let mut found = Vec::with_capacity(tree.words.len());
     for (word, written) in tree.words_by_line() {
-        let differs = match &word.kind {
-            Kind::Name(name) => name.starts_with('.') || name.contains('$'),
-            Kind::Number(number) => number.starts_with('.'),
-            Kind::Text { written, .. } => written.contains('{'),
-            Kind::Other(_) => true,
-            Kind::Colour(_) | Kind::Mark(_) | Kind::Line => false,
-        };
-        if !differs {
-            found.push(word);
-            continue;
-        }
-        for mut token in split_tokens(written) {
-            token.line = word.line;
-            if let Kind::Text { holes, .. } = &mut token.kind {
-                for hole in holes {
-                    hole.line = word.line;
-                }
-            }
-            found.push(token);
-        }
+        split_word(word, written, &mut found);
     }
     found
+}
+
+/// Adds `word` of a tree, written `written`, to `found` as [`split_tokens`] cuts it: only those the two
+/// cuts see differently (`$`, `.7`, `].x`, holes, refused characters) are cut again.
+pub(in crate::model) fn split_word(word: Token, written: &str, found: &mut Vec<Token>) {
+    let differs = match &word.kind {
+        Kind::Name(name) => name.starts_with('.') || name.contains('$'),
+        Kind::Number(number) => number.starts_with('.'),
+        Kind::Text { written, .. } => written.contains('{'),
+        Kind::Other(_) => true,
+        Kind::Colour(_) | Kind::Mark(_) | Kind::Line => false,
+    };
+    if !differs {
+        found.push(word);
+        return;
+    }
+    for mut token in split_tokens(written) {
+        token.line = word.line;
+        if let Kind::Text { holes, .. } = &mut token.kind {
+            for hole in holes {
+                hole.line = word.line;
+            }
+        }
+        found.push(token);
+    }
 }
 
 #[cfg(test)]

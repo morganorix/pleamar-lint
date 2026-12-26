@@ -1,30 +1,36 @@
-//! The one walk through the blocks of a `.plm` file: each statement, the block it is written in,
-//! the component it declares and the call of the project that it is. What a reader does with them
-//! is its own.
+//! The one walk through the blocks of a `.plm` file: each line of its outline, the block it is
+//! written in, the component it declares and the call of the project that it is. What a reader does
+//! with them is its own.
 
-use crate::core::plm::{Token, name_of, split_tokens};
-use crate::model::facts::statements::statements;
-use crate::model::source::Source;
+use crate::core::plm::tree::Tree;
+use crate::core::plm::{Token, name_of};
+use crate::model::ReadFile;
+use crate::model::facts::outline::{Step, outline};
 use crate::model::structure::{Construction, UnitKind};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// The calls of each line of each file.
 pub(in crate::model) type Sites<'map> = BTreeMap<(&'map str, usize, &'map str), Option<usize>>;
 
-/// A statement that is a call of the project.
+/// A line that is a call of the project.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::model) struct Call {
     /// The unit called, when it is found.
     pub unit: Option<usize>,
 }
 
-/// One statement of a file.
+/// One property or header of a file.
 pub(in crate::model) struct Written<'walk> {
     pub statement: &'walk [Token],
-    pub ends: Option<&'static str>,
+    pub tree: &'walk Tree<'walk>,
+    /// Its words in the tree.
+    pub range: Range<usize>,
+    /// Whether a block follows.
+    pub opens: bool,
     /// Its first name.
     pub head: Option<&'walk str>,
-    /// Its first line, 0 when it is empty.
+    /// Its first line.
     pub line: usize,
     /// The call of the project that it is, when it is one.
     pub site: Option<Call>,
@@ -40,44 +46,51 @@ pub(in crate::model) trait Reader {
     /// What it keeps for each open block.
     type Block;
 
-    /// Reads one statement written in `block`, and gives what the block it opens would be.
+    /// Reads one line written in `block`, and gives what the block it opens would be.
     fn read(&mut self, block: Option<&mut Self::Block>, written: &Written<'_>) -> Self::Block;
 
     /// A block is closed, by its brace or by the end of the file.
     fn close(&mut self, _block: Self::Block) {}
 }
 
-/// Walks the statements of `source`, from the block `root` of what is written around all others.
+/// Walks `read`, from the block `root` of what is written around all others.
 pub(in crate::model) fn walk<Read: Reader>(
-    source: &Source<'_>,
+    read: &ReadFile<'_>,
     map: &Construction,
     sites: &Sites<'_>,
     root: Read::Block,
     reader: &mut Read,
 ) {
+    let path = read.source().path;
+    let tree = read.scene();
     let mut blocks = vec![root];
-    for (statement, ends) in statements(&split_tokens(source.text)) {
-        let head = name_of(statement.first());
-        let line = statement.first().map_or(0, |token| token.line);
-        let site = head.and_then(|head| sites.get(&(source.path, line, head))).map(|&unit| Call { unit });
-        let declared = (ends == Some("{") && head == Some("component"))
-            .then(|| name_of(statement.get(1)))
-            .flatten()
-            .and_then(|name| {
-                map.units.iter().position(|unit| {
-                    unit.path == source.path && unit.name == name && matches!(unit.kind, UnitKind::Component(_))
-                })
-            });
-        let written = Written { statement: &statement, ends, head, line, site, declared };
-        let opened = reader.read(blocks.last_mut(), &written);
-        match ends {
-            Some("{") => blocks.push(opened),
-            Some("}") => {
+    for step in outline(tree) {
+        let written = match step {
+            Step::Written(written) => written,
+            Step::Closed(_) => {
                 if let Some(block) = blocks.pop() {
                     reader.close(block);
                 }
+                continue;
             }
-            _ => {}
+        };
+        let head = name_of(written.words.first());
+        let line = written.line;
+        let site = head.and_then(|head| sites.get(&(path, line, head))).map(|&unit| Call { unit });
+        let declared = (written.opens && head == Some("component"))
+            .then(|| name_of(written.words.get(1)))
+            .flatten()
+            .and_then(|name| {
+                map.units.iter().position(|unit| {
+                    unit.path == path && unit.name == name && matches!(unit.kind, UnitKind::Component(_))
+                })
+            });
+        let opens = written.opens;
+        let written =
+            Written { statement: &written.words, tree, range: written.range, opens, head, line, site, declared };
+        let opened = reader.read(blocks.last_mut(), &written);
+        if opens {
+            blocks.push(opened);
         }
     }
     for block in blocks {

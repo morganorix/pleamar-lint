@@ -5,14 +5,17 @@
 //! a `surface` or `popup` block that draws something itself (§6, §8). A block shown according to
 //! a value may be a page too: that is only a doubt.
 
-use crate::core::plm::{Kind, Token, is_mark, name_of, split_tokens};
+use crate::core::plm::tree::Tree;
+use crate::core::plm::{is_mark, name_of};
+use crate::model::ReadFile;
 use crate::model::answer::{Answer, Unread};
 use crate::model::drawings::written_of;
-use crate::model::facts::statements::statements;
+use crate::model::facts::outline::{Step, code_lines, outline, words_of};
 use crate::model::files::Files;
-use crate::model::source::Source;
 use crate::model::structure::{Construction, SceneMap, UnitKind};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::Arc;
 
 /// A file longer than this many lines of code (neither blank nor only a comment) is too long to
 /// hold several pages. Fixed before any trial, as the default of Pylint for a module
@@ -80,64 +83,54 @@ struct Open {
     is_page: bool,
 }
 
-/// The name and value of a `show: name == value` written in `statement`.
-fn condition(statement: &[Token]) -> Option<(String, String)> {
-    let at =
-        statement.windows(2).position(|pair| name_of(pair.first()) == Some("show") && is_mark(pair.get(1), ":"))?;
-    let rest = statement.get(at + 2..)?;
+/// The name and value of a `show: name == value` written in `range`.
+fn condition(tree: &Tree<'_>, range: Range<usize>) -> Option<(String, String)> {
+    let rest = words_of(tree, tree.inline_value(range, "show")?);
     let name = name_of(rest.first())?;
     let value = is_mark(rest.get(1), "==").then(|| rest.get(2)).flatten()?;
     Some((name.to_owned(), written_of(std::slice::from_ref(value))))
 }
 
-fn read(text: &str) -> Read {
-    let all = split_tokens(text);
-    let lines: BTreeSet<usize> = all.iter().filter(|token| token.kind != Kind::Line).map(|token| token.line).collect();
-    let mut found = Read { code_lines: lines.len(), ..Read::default() };
+fn read(tree: &Tree<'_>) -> Read {
+    let mut found = Read { code_lines: code_lines(tree), ..Read::default() };
     let mut shown: Vec<(String, String, Block)> = Vec::new();
     let mut blocks: Vec<Open> = Vec::new();
-    let mut last = 0;
-    let mut braces = brace_lines(&all).into_iter();
-    for (statement, ends) in statements(&all) {
-        let head = name_of(statement.first());
-        let line = statement.first().map_or(last, |token| token.line);
-        last = line;
-        let is_property = is_mark(statement.get(1), ":");
-        if head.is_some_and(|head| !is_property && !BRINGING.contains(&head)) {
+    for step in outline(tree) {
+        let written = match step {
+            Step::Written(written) => written,
+            Step::Closed(end) => {
+                let Some(block) = blocks.pop() else { continue };
+                if let Some(what) = block.what.filter(|_| block.draws) {
+                    found.sure.push(Block { what, line: block.line, end });
+                } else if let Some((name, value)) = block.shown.filter(|_| block.draws) {
+                    let what = format!("show: {name} == {value}");
+                    shown.push((name, value, Block { what, line: block.line, end }));
+                }
+                continue;
+            }
+        };
+        let head = name_of(written.words.first());
+        if head.is_some_and(|head| !written.is_property && !BRINGING.contains(&head)) {
             // Every block around holds what is drawn here, up to the page that does.
             let page = blocks.iter().rposition(|block| block.is_page).unwrap_or(0);
             for block in blocks.iter_mut().skip(page) {
                 block.draws = true;
             }
         }
-        if ends != Some("{")
-            && let (Some(here), Some(block)) = (condition(&statement), blocks.last_mut())
-            && is_property
+        if written.is_property
+            && let Some(block) = blocks.last_mut()
+            && let Some(here) = condition(tree, written.range.clone())
         {
             block.shown = Some(here);
         }
-        let brace = if ends.is_some() { braces.next() } else { None };
-        match ends {
-            Some("{") => {
-                let what = head.filter(|head| matches!(*head, "page" | "surface" | "popup")).map(|head| {
-                    let name = name_of(statement.get(1)).map_or_else(String::new, |name| format!(" {name}"));
-                    format!("{head}{name}")
-                });
-                let is_page = head == Some("page") && what.is_some();
-                blocks.push(Open { what, line, shown: condition(&statement), draws: false, is_page });
-            }
-            Some("}") => {
-                let end = brace.unwrap_or(last);
-                if let Some(block) = blocks.pop() {
-                    if let Some(what) = block.what.filter(|_| block.draws) {
-                        found.sure.push(Block { what, line: block.line, end });
-                    } else if let Some((name, value)) = block.shown.filter(|_| block.draws) {
-                        let what = format!("show: {name} == {value}");
-                        shown.push((name, value, Block { what, line: block.line, end }));
-                    }
-                }
-            }
-            _ => {}
+        if written.opens {
+            let what = head.filter(|head| matches!(*head, "page" | "surface" | "popup")).map(|head| {
+                let name = name_of(written.words.get(1)).map_or_else(String::new, |name| format!(" {name}"));
+                format!("{head}{name}")
+            });
+            let is_page = head == Some("page") && what.is_some();
+            let shown = condition(tree, written.range);
+            blocks.push(Open { what, line: written.line, shown, draws: false, is_page });
         }
     }
     let mut values: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -153,21 +146,6 @@ fn read(text: &str) -> Read {
     found
 }
 
-/// The line of each brace that ends a statement, in order: those outside `(` and `[`.
-fn brace_lines(all: &[Token]) -> Vec<usize> {
-    let mut depth = 0_usize;
-    let mut found = Vec::new();
-    for token in all {
-        match token.kind {
-            Kind::Mark("(" | "[") => depth += 1,
-            Kind::Mark(")" | "]") => depth = depth.saturating_sub(1),
-            Kind::Mark("{" | "}") if depth == 0 => found.push(token.line),
-            _ => {}
-        }
-    }
-    found
-}
-
 /// Whether the scene brings a part or mounts a piece.
 fn has_pieces(map: &Construction, scene: &SceneMap) -> bool {
     scene.reached.iter().any(|&unit| map.units.get(unit).is_some_and(|unit| matches!(unit.kind, UnitKind::Part { .. })))
@@ -175,8 +153,8 @@ fn has_pieces(map: &Construction, scene: &SceneMap) -> bool {
 }
 
 /// The long files of each scene, in the order of the map.
-pub(in crate::model) fn pages(sources: &[Source<'_>], files: &Files<'_>, map: &Construction) -> Vec<ScenePages> {
-    let read: BTreeMap<&str, Read> = sources.iter().map(|source| (source.path, read(source.text))).collect();
+pub(in crate::model) fn pages(reads: &[Arc<ReadFile<'_>>], files: &Files<'_>, map: &Construction) -> Vec<ScenePages> {
+    let read: BTreeMap<&str, Read> = reads.iter().map(|one| (one.source().path, read(one.scene()))).collect();
     let scenes = map.scenes.iter().filter_map(|scene| {
         let unit = map.units.get(scene.scene)?;
         let (mut long, mut doubts, mut is_hidden) = (Vec::new(), Vec::new(), false);

@@ -10,6 +10,7 @@ use crate::model::structure::{Construction, DoubtKind, Role, Unit, UnitKind, Unu
 use crate::view::advice::{ANSWER_WORDS, advice_lines, summary};
 use crate::view::common::{ASIDE, counted};
 use crate::view::drawings::drawing_summary;
+use crate::view::folders::folder_lines;
 use crate::view::later::later_lines;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -220,6 +221,7 @@ pub(super) fn lines_with_layers(
         grouped(map, &repeated, &map.unreached, &mut lines);
     }
     lines.extend(layer_lines(folders));
+    lines.extend(folder_lines(&advice.folders));
     lines.push(format!("total: {}", totals(map)));
     let titles = [
         (DoubtKind::Unresolved, UNRESOLVED_ANSWER, unresolved),

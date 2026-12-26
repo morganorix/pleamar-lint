@@ -4,7 +4,8 @@
 //! A call between two files counts between the two direct subfolders, the stages, of their deepest
 //! common folder. A link is one caller and one called component, however often it is written.
 
-use crate::model::structure::{CallSite, Construction, is_aside};
+use crate::core::path::parent_folder;
+use crate::model::structure::{CallSite, Construction};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A direction is clear when at most one link in this many goes the other way.
@@ -105,8 +106,7 @@ type Directions = BTreeMap<(String, String), Direction>;
 /// The two stages of a call from `from` to `to`: none when one of the files is directly in their
 /// common folder.
 fn stages<'path>(from: &'path str, to: &'path str) -> Option<(&'path str, &'path str, &'path str)> {
-    let folders = |path: &'path str| path.rsplit_once('/').map_or("", |(folders, _)| folders);
-    let (first, second) = (folders(from), folders(to));
+    let (first, second) = (parent_folder(from), parent_folder(to));
     let shared = first.split('/').zip(second.split('/')).take_while(|(one, other)| one == other);
     let length: usize = shared.map(|(one, _)| one.len() + 1).sum();
     let common = first.get(..length.saturating_sub(1)).unwrap_or_default();
@@ -121,13 +121,12 @@ fn stages<'path>(from: &'path str, to: &'path str) -> Option<(&'path str, &'path
 /// The calls that count, by common folder.
 fn counted(map: &Construction) -> BTreeMap<String, Directions> {
     let mut found: BTreeMap<String, Directions> = BTreeMap::new();
-    let is_counted = |path: &str| !is_aside(path) && !map.generated.contains(path);
-    let resolved = |call: &&CallSite| !call.is_ambiguous && is_counted(&call.path);
+    let resolved = |call: &&CallSite| !call.is_ambiguous && map.is_judged(&call.path);
     for call in map.calls.iter().filter(resolved) {
         let Some((number, unit)) = call.unit.and_then(|number| Some((number, map.units.get(number)?))) else {
             continue;
         };
-        if !is_counted(&unit.path) {
+        if !map.is_judged(&unit.path) {
             continue;
         }
         let Some((common, from, to)) = stages(&call.path, &unit.path) else { continue };

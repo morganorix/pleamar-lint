@@ -20,6 +20,8 @@ All notable changes to this project are written here. The format follows
 - `body-shape-property` and `literal-outside-let` read the scene as the engine does, not line by line.
   `literal-outside-let` now judges what follows a `let` on its line (`let a = 1; box { width: 12 }`) and leaves a
   `let` written over several lines in parentheses whole.
+- `--structure` tells, after the layers, the folders whose names are not written alike and those whose pieces do not
+  match their place; its JSON has a new `folders` field.
 - The `reference:` line of each step of `--structure` names the practices the step is about, with their sources, taken
   from one catalogue ([docs/practices.md](docs/practices.md)).
 - The default output changes: a finding written twice is written once, and three alike findings or more of one

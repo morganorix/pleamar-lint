@@ -1,5 +1,6 @@
 //! How the files of a rule are joined: which one a path written in another means.
 
+use crate::core::path::parent_folder;
 use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,9 +30,8 @@ pub(in crate::model) fn engine_library(path: &str) -> Option<EngineLibrary> {
 
 /// `path`, written in `from`, from the root of the project; `None` when it leaves it.
 fn joined(from: &str, path: &str) -> Option<String> {
-    let folder = from.rsplit_once('/').map_or("", |(folder, _)| folder);
     let mut steps: Vec<&str> = Vec::new();
-    for step in folder.split('/').chain(path.split('/')) {
+    for step in parent_folder(from).split('/').chain(path.split('/')) {
         match step {
             "" | "." => {}
             ".." => {

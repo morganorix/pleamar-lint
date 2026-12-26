@@ -61,6 +61,12 @@ pub enum Check {
 /// What `--structure` calls its answer about the calls that lead nowhere.
 pub const UNRESOLVED_ANSWER: &str = "unresolved calls and missing files";
 
+/// What `--structure` calls what is wrong in the names of the folders and files.
+pub const FOLDER_FAULTS: &str = "faults of the folders";
+
+/// What `--structure` calls what the folders hold.
+pub const FOLDER_NOTES: &str = "notes on the folders";
+
 /// One practice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Practice {
@@ -265,7 +271,7 @@ pub const ONE_ROLE_PER_FOLDER: Practice = Practice {
         "Layers",
         Some("The source fixes the role of each layer; we ask for one role in any folder."),
     )],
-    checks: &[],
+    checks: &[Check::Structure(FOLDER_NOTES)],
 };
 
 /// Sibling names are written alike.
@@ -283,7 +289,7 @@ pub const SAME_CASE_NAMES: Practice = Practice {
             "The guide advises lowercase and accepts consistency with what exists; we keep the regular writing of the project.",
         ),
     }],
-    checks: &[],
+    checks: &[Check::Structure(FOLDER_FAULTS)],
 };
 
 /// Every practice, from the values to the names.

@@ -14,6 +14,7 @@ mod facts;
 mod files;
 pub mod finding;
 pub mod fix;
+pub mod folders;
 pub mod format;
 pub mod instruction;
 pub mod layers;

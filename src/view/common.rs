@@ -28,7 +28,7 @@ pub(super) fn reference_line(practices: &[Practice]) -> String {
 }
 
 /// One practice and its sources.
-fn cited(practice: &Practice) -> String {
+pub(super) fn cited(practice: &Practice) -> String {
     let sources: Vec<String> = practice.references.iter().map(source).collect();
     format!("{} ({})", practice.id, sources.join("; "))
 }

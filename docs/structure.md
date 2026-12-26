@@ -415,6 +415,36 @@ Without two stages that call each other: `layers: none (no folder calls another)
 `folder` (`""` for the root), `order` (ranks from the bottom, each a list of stages), `shared` (`from`, `to`, `links`,
 `back`) and `loops` (each a list of stages, in the order of the calls).
 
+## Folders and their names
+
+After the layers, a `folders` block reads the names of the files and what each folder directly holds:
+
+```
+folders: 1 fault, 1 note
+  fault: `addons/`: its folders are written in 2 ways: 4 with hyphens (news-weather, …), 1 with underscores (_template_drawer). Fix: choose one way for all of them
+  note: `./`: holds 1 scene (Shell) and 135 components that other folders use (Card, …): two roles for one name
+```
+
+A **fault** is a matter of writing:
+
+- names of one folder that differ only by their case, whatever the files;
+- neighbours written in several ways (hyphens, underscores, `camelCase`, `PascalCase`): the folders that hold `.plm` or
+  `.luau` files, the `.plm` files, the `.luau` files. A lowercase word goes with every way but `PascalCase`. A first
+  `_`, a language code (`pt_br`), a name in capitals (`README`) and a mix of ways count for nothing. Tests, examples,
+  prototypes, hidden folders and files written by a program are left out.
+
+A **note** is a fact worth knowing, not a fault:
+
+- a folder that holds a scene and components called from other folders;
+- components called from two other folders or more, kept in at least two folders where less than half of the pieces
+  serve another one;
+- a folder named `pages` where more than half of the pieces are components called from two other folders or more; a folder named
+  `theme`, `components` or `widgets` whose called components serve no other folder.
+
+No note is given when the configuration ignores a file that a scene reaches: calls would be missing. With nothing to
+tell: `folders: nothing to say of their names and of what they hold`. In JSON, `folders` holds `faults` and `notes`; each has a
+`kind`, its `folder` (`""` for the root) and every name.
+
 ## How a role is deduced
 
 | Role | When |

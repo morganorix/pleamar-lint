@@ -6,6 +6,7 @@ pub mod choice;
 pub mod common;
 pub mod components;
 pub mod drawings;
+mod folders;
 pub mod github;
 mod groups;
 pub mod help;

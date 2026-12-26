@@ -5,16 +5,6 @@ use crate::model::structure::{Construction, is_aside};
 use crate::model::values::{Judgement, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The names of folders and files used when the project has none. Nothing else writes them.
-pub(super) mod default_name {
-    pub const THEME: &str = "theme";
-    pub const COMPONENTS: &str = "components";
-    pub const WIDGETS: &str = "widgets";
-    pub const PAGES: &str = "pages";
-    /// The other name of a folder of pages.
-    pub const PAGE: &str = "page";
-}
-
 /// What is known of the project while a step gets its destinations.
 pub(super) struct Placement<'files> {
     pub files: Files<'files>,
@@ -38,11 +28,6 @@ pub(super) fn first_free(stem: &str, suffix: &str, mut accepts: impl FnMut(&str)
         found = format!("{stem}_{number}{suffix}");
     }
     found
-}
-
-/// Whether the last folder of `folder` is named `name`, whatever the case.
-pub(super) fn is_folder_named(folder: &str, name: &str) -> bool {
-    folder.trim_end_matches('/').rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(name))
 }
 
 /// What `from` writes to import `to`.

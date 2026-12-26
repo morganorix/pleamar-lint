@@ -375,7 +375,8 @@ fn to_check_line(is_skewed: bool) -> String {
 /// The answers, the first step or that there is none, and what is left for later.
 #[must_use]
 pub fn advice_lines(advice: &Advice) -> Vec<String> {
-    let Advice { judgement, is_skewed, step, components, drawings, stages: _, later, to_check_first } = advice;
+    let Advice { judgement, is_skewed, step, components, drawings, stages: _, later, to_check_first, folders: _ } =
+        advice;
     let mut lines = Vec::new();
     answer_lines(judgement, &mut lines);
     if *is_skewed {

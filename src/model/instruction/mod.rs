@@ -11,6 +11,7 @@ use crate::model::ReadFile;
 use crate::model::answer::Answer;
 use crate::model::drawings::{Drawings, drawings};
 use crate::model::files::Files;
+use crate::model::folders::FolderReview;
 use crate::model::stages::{Stages, stages};
 use crate::model::structure::Construction;
 use crate::model::values::{Judgement, Local, Place, Sort, Value, judgement};
@@ -216,6 +217,8 @@ pub struct Advice {
     pub later: Option<LaterStep>,
     /// The first stage that is `to check` and stops the next ones, when nothing else is proposed.
     pub to_check_first: Option<&'static str>,
+    /// What the folders and their names tell; empty until every file of the project is known.
+    pub folders: FolderReview,
 }
 
 /// What finishing is made of, for each main scene: what it is, its places and the state it reads.
@@ -282,5 +285,15 @@ pub fn advice(reads: &[Arc<ReadFile<'_>>], map: &Construction) -> Advice {
         answers(&self::judgement(&plain, &naive)) != answers(project.judgement)
             || drawn_answers(&self::drawings(&plain, &naive)) != drawn_answers(&drawn)
     };
-    Advice { judgement, is_skewed, step, components, drawings: drawn, stages: found, later, to_check_first }
+    Advice {
+        judgement,
+        is_skewed,
+        step,
+        components,
+        drawings: drawn,
+        stages: found,
+        later,
+        to_check_first,
+        folders: FolderReview::default(),
+    }
 }

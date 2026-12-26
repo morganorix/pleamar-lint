@@ -1,8 +1,9 @@
 //! The third, fourth and fifth steps: what to do, in which file, data only.
 
-use super::project::{Placement, common_folder, default_name, first_free, folder_of, is_folder_named, relative};
+use super::project::{Placement, common_folder, first_free, folder_of, relative};
 use crate::model::answer::Answer;
 use crate::model::drawings::Spot;
+use crate::model::folders::{default_name, is_folder_named};
 use crate::model::pages::Block;
 use crate::model::phrases::folded_note;
 use crate::model::sequence::{Near, Sequence};

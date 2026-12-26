@@ -158,6 +158,11 @@ pub struct Totals {
 }
 
 impl Construction {
+    /// Whether `path` counts in what is deduced of the folders: neither set aside nor written by a program.
+    pub(in crate::model) fn is_judged(&self, path: &str) -> bool {
+        !is_aside(path) && !self.generated.contains(path)
+    }
+
     /// The counts of the map.
     #[must_use]
     pub fn totals(&self) -> Totals {

@@ -9,6 +9,7 @@ use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
 use crate::model::configuration::{Ignored, Written};
 use crate::model::error::Error;
+use crate::model::folders::folder_review;
 use crate::model::format::Format;
 use crate::model::instruction::{Advice, advice};
 use crate::model::review::{Facts, Review, leave_out, review};
@@ -220,7 +221,7 @@ fn answer(inputs: Inputs) -> Report {
         leave_out(&mut review_start, &mut map, &full, &left_out);
     }
 
-    let advice = advice(&reads, &map);
+    let advice = Advice { folders: folder_review(&files, &map), ..advice(&reads, &map) };
     let mut baseline = Vec::new();
     if let Some(text) = baseline_text {
         if let Ok(found) = Baseline::parse(&text) {

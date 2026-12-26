@@ -16,6 +16,7 @@ use crate::model::structure::{Construction, DoubtKind, UnitKind};
 use crate::model::triage::LeftOnPurpose;
 use crate::model::values::{Judgement, Local, Place, SortReport, Value};
 use crate::view::common::{json_list, json_optional, json_place, json_strings};
+use crate::view::folders::folder_json;
 use crate::view::structure::{lines_with_layers, said};
 
 /// Version of the object: changed when a field is removed, renamed or changes meaning.
@@ -579,6 +580,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         stages,
         later: step_later,
         to_check_first,
+        folders: in_folders,
     } = advice;
     let step = step.as_ref();
     let unnameable =
@@ -588,7 +590,7 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
     let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
     format!(
         "{{\"format_version\":{FORMAT_VERSION},\"version\":{},\"answer\":{},\"sorts\":{},\"scenes\":{},\
-         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"layers\":{}}}",
+         \"duplicates\":{},\"overrides\":{},\"unnameable\":{},\"instruction\":{},\"units\":{},\"doubts\":{},\"text\":{},\"components\":{},\"component_instruction\":{},\"configuration\":{},\"later\":{},\"layers\":{},\"folders\":{}}}",
         quoted(env!("CARGO_PKG_VERSION")),
         quoted(judgement.answer.name()),
         json_list(judgement.sorts.iter().map(sort)),
@@ -605,5 +607,6 @@ pub fn structure_json(map: &Construction, advice: &Advice, review: &Review) -> S
         configuration(review),
         later(stages, step_later.as_ref(), *to_check_first),
         json_list(folders.iter().map(folder)),
+        folder_json(in_folders),
     )
 }

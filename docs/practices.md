@@ -10,7 +10,7 @@ alike. The words are ours: the sources are cited, not copied.
   on, an answer of [`--structure`](structure.md) only tells. `no-cycle` is checked on folders; a circle of imports
   between files is refused by `pleamar --check`, not by the linter. `declared-imports` is only checked for what is not
   found. `peers-apart` is only checked when two folders call each other: a call one way between peers is not seen.
-- Nothing checks these yet: `generic-to-specific`, `one-role-per-folder`, `same-case-names`.
+- Nothing checks these yet: `generic-to-specific`.
 
 ## Catalogue
 
@@ -116,7 +116,7 @@ Why: The name is enough to know what the folder holds.
 
 - common practice: [Feature-Sliced Design](https://feature-sliced.design/docs/reference/layers), Layers. Meaning extended here: The source fixes the role of each layer; we ask for one role in any folder.
 
-Checked by: nothing yet.
+Checked by: `--structure`: notes on the folders.
 
 ### `same-case-names`
 
@@ -126,4 +126,4 @@ Why: A name is then guessed rightly, and means one file on every file system.
 
 - common practice: [Google developer documentation style guide](https://developers.google.com/style/filenames), Filenames and file types. Meaning extended here: The guide advises lowercase and accepts consistency with what exists; we keep the regular writing of the project.
 
-Checked by: nothing yet.
+Checked by: `--structure`: faults of the folders.

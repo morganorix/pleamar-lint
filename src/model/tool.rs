@@ -1,5 +1,6 @@
 //! What a rule that runs an external program tells the service that runs it: no process, no file here.
 
+use crate::core::path::parent_folder;
 use crate::model::finding::LineFinding;
 use crate::model::source::Source;
 use std::path::Path;
@@ -82,7 +83,7 @@ pub fn resolve(from: &str, reference: &str) -> Option<String> {
     if reference.starts_with('/') {
         return None;
     }
-    let mut parts: Vec<&str> = from.rsplit_once('/').map_or("", |(folder, _)| folder).split('/').collect();
+    let mut parts: Vec<&str> = parent_folder(from).split('/').collect();
     parts.retain(|part| !part.is_empty());
     for part in reference.split('/') {
         match part {

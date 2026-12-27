@@ -7,10 +7,11 @@ use crate::core::fingerprint::{Fingerprints, fingerprint, joined};
 use crate::core::parallel::map_longest_first;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
+use crate::model::imports::joined_files;
 use crate::model::source::Source;
-use crate::model::tool::{SettingsFile, ToolOutput, ToolRule};
+use crate::model::tool::{SettingsFile, ToolOutput, ToolRule, resolve};
 use crate::service::cache::Cache;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -36,12 +37,26 @@ pub struct Environment<'run> {
     pub storage: &'run Cache,
     /// Whether outputs kept before may be used (`LINT_CACHE=0` turns it off).
     pub use_outputs: bool,
+    /// Whether definitions made before may be used: outside a repository too, where no output is kept.
+    pub use_definitions: bool,
     /// The fingerprints of the texts this run read.
     pub fingerprints: &'run Fingerprints<'run>,
 }
 
 /// The Luau definitions of a scene: their file and the fingerprint of its content, or why there are none.
 pub type Definitions = Result<(PathBuf, String), String>;
+
+/// The most files whose failure is told in full.
+const TOLD: usize = 3;
+
+/// What a run of a tool on many files says.
+#[derive(Debug, Default)]
+pub struct Judged {
+    /// The findings, each with the index of its file.
+    pub findings: Vec<(usize, LineFinding)>,
+    /// Why some files are not judged; the others are.
+    pub errors: Vec<Error>,
+}
 
 /// Makes the definitions of `scene`, or finds those kept. Takes seconds on a big scene: the caller
 /// does it beside the other rules.
@@ -58,17 +73,17 @@ pub fn prepare(scene: &str, environment: &Environment<'_>) -> Definitions {
 ///
 /// # Errors
 ///
-/// [`Error::Tool`] when the program is missing, cannot be run, fails or gives an output that cannot
-/// be read, or when the Luau definitions cannot be made.
+/// [`Error::Tool`] when the program is missing or cannot be run, or when the Luau definitions cannot be made. A file on
+/// which it fails, or gives an output that cannot be read, is told in [`Judged::errors`].
 pub fn run(
     rule: &str,
     tool: &dyn ToolRule,
     environment: &Environment<'_>,
     files: &[Source<'_>],
     prepared: Option<&Definitions>,
-) -> Result<Vec<(usize, LineFinding)>, Error> {
+) -> Result<Judged, Error> {
     if files.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Judged::default());
     }
     let error = |message: String| Error::Tool { rule: rule.to_owned(), message };
     let name = tool.program();
@@ -126,16 +141,26 @@ pub fn run(
     let length = |(index, ..): &Pending| files.get(*index).map_or(0, |source| source.text.len());
     let outputs =
         map_longest_first(&pending, length, |(_, _, arguments)| run_one(&program, environment.root, arguments));
+    let mut failures = Vec::new();
     for ((index, key, _), output) in pending.iter().zip(outputs) {
         let output = output.map_err(|message| broken(format!("`{name}`: {message}")))?;
-        let findings = tool.interpret_among(&root, *index, files, &output).map_err(&broken)?;
-        if use_outputs {
-            environment.storage.remember_output(key, &output);
+        match tool.interpret_among(&root, *index, files, &output) {
+            Ok(findings) => {
+                if use_outputs {
+                    environment.storage.remember_output(key, &output);
+                }
+                add_new(&mut found, findings);
+            }
+            // The engine was found and answered: another one would not judge this scene better.
+            Err(message) => failures.push(if name == ENGINE { error(message) } else { broken(message) }),
         }
-        add_new(&mut found, findings);
     }
     found.extend(doubts_of_files(tool, environment.root, files));
-    Ok(found)
+    if failures.len() > TOLD {
+        let others = failures.split_off(TOLD).len();
+        failures.push(error(format!("files that could not be judged either: {others}")));
+    }
+    Ok(Judged { findings: found, errors: failures })
 }
 
 /// Adds `findings` to those `found` by the runs on other files, without what they already say.
@@ -213,17 +238,16 @@ struct Reader<'run> {
 }
 
 impl Reader<'_> {
-    /// The text of the project file `path`; `None` when the project has no such file.
+    /// The text of the file `path` of the project; `None` when it has no such file. One that git ignores counts: the
+    /// programs read it all the same.
     fn read(&mut self, path: &str) -> Option<String> {
         if let Some(known) = self.texts.get(path) {
             return known.clone();
         }
-        let text = self
-            .environment
-            .project
-            .binary_search_by(|candidate| candidate.as_str().cmp(path))
-            .ok()
-            .and_then(|_| std::fs::read(self.environment.root.join(path)).ok())
+        let full = self.environment.root.join(path);
+        let text = Some(full)
+            .filter(|full| full.is_file())
+            .and_then(|full| std::fs::read(full).ok())
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         self.texts.insert(path.to_owned(), text.clone());
         text
@@ -249,7 +273,8 @@ const EMIT_END_WITH_ROW: &str = "payload: any?, row: string?): ()";
 type Pending = (usize, String, Vec<String>);
 
 /// The definitions of `scene`: the file and the fingerprint of its content. Made again only when a
-/// `.plm` file, the logic next to the scene or the program that writes them changed.
+/// `.plm` file, the logic next to the scene or the program that writes them changed; at each run when the scene joins
+/// a file that is not followed ([`add_joined`]).
 fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
     let program = find_pleamar().ok_or_else(|| {
         format!(
@@ -262,14 +287,18 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
         .fingerprint_of_program(&program)
         .map_err(|error| format!("`{}`: {error}", program.display()))?;
     let mut parts = fixed_parts(&program_fingerprint, scene);
-    for path in definitions_inputs(scene, environment.project) {
+    let mut inputs = definitions_inputs(scene, environment.project);
+    let is_followed = add_joined(scene, &mut inputs, reader);
+    for path in inputs {
         let text = reader.read(&path).unwrap_or_default();
         let text = environment.fingerprints.of(&path, &text);
         parts.extend([path, text]);
     }
     let key = fingerprint(joined(&parts).as_bytes());
     let storage = environment.storage;
-    if let Some(path) = storage.definitions(&key)
+    if environment.use_definitions
+        && is_followed
+        && let Some(path) = storage.definitions(&key)
         && let Ok(text) = std::fs::read(&path)
     {
         return Ok((path, fingerprint(&text)));
@@ -289,6 +318,27 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
         .remember_definitions(&key, &text)
         .ok_or_else(|| "cannot keep the definitions in the cache folder".to_owned())?;
     Ok((path, fingerprint(text.as_bytes())))
+}
+
+/// Adds to `inputs` the files that `scene` joins and that are not listed: git may ignore them. Whether all are known: an
+/// installed library or a file outside the project is not looked for.
+fn add_joined(scene: &str, inputs: &mut Vec<String>, reader: &mut Reader<'_>) -> bool {
+    let mut is_followed = true;
+    let mut seen = BTreeSet::from([scene.to_owned()]);
+    let mut pending = vec![scene.to_owned()];
+    while let Some(from) = pending.pop() {
+        let text = reader.read(&from).unwrap_or_default();
+        for path in joined_files(&text) {
+            match resolve(&from, &path).filter(|_| !path.starts_with("lib:")) {
+                Some(path) if seen.insert(path.clone()) => pending.push(path),
+                Some(_) => {}
+                None => is_followed = false,
+            }
+        }
+    }
+    let known: BTreeSet<String> = inputs.iter().cloned().collect();
+    inputs.extend(seen.into_iter().filter(|path| !known.contains(path)));
+    is_followed
 }
 
 /// How a program that failed ended, and the first line it said.

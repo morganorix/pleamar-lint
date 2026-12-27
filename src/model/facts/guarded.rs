@@ -20,6 +20,8 @@ pub(in crate::model) struct Needed {
     pub is_sure: bool,
     /// Whether a library and a part do it in their own folder without a permission (`canvas`).
     pub is_free_in_own_folder: bool,
+    /// Whether the logic goes on when the engine refuses it.
+    pub is_tried: bool,
 }
 
 /// All that the logic of `project` needs a permission for; what the code does not write is left out.
@@ -47,6 +49,7 @@ fn needs_of(project: &Project<'_, '_>, compared: &BTreeSet<&str>, call: &Called)
         line: one.line,
         is_sure: one.is_sure,
         is_free_in_own_folder: call.function.starts_with("canvas."),
+        is_tried: call.is_tried,
     };
     // What the call needs whatever it is given.
     let here = Named { file: call.file, line: call.line, text: String::new(), is_sure: true };

@@ -4,11 +4,20 @@
 //! import is judged in every scene that reaches it.
 
 use crate::core::path::extension;
+use crate::core::plm::tree::Tree;
 use crate::model::ReadFile;
 use crate::model::facts::links::{Links, engine_library};
 use crate::model::facts::said::{Joined, Said};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+/// The files that the scene `text` joins or mounts, as it writes them; those that the engine carries are left out.
+#[must_use]
+pub fn joined_files(text: &str) -> Vec<String> {
+    let said = Said::read(&Tree::read(text));
+    let paths = said.joins.into_iter().map(|joined| joined.path).chain(said.mounts.into_iter().map(|(path, _)| path));
+    paths.filter(|path| engine_library(path).is_none()).collect()
+}
 
 /// An import, by its file and its place among what that file joins.
 type Place = (usize, usize);

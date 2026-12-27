@@ -195,7 +195,8 @@ impl<'files> Dependencies<'_, 'files> {
 
     fn of_logic(&self) -> Vec<(usize, LineFinding)> {
         let (requires, links) = require_links(self.links, self.reads, self.map);
-        let circles = circles(&links);
+        let at_once = requires.links.iter().zip(&links).filter(|(one, _)| !one.is_later).map(|(_, link)| *link);
+        let circles = circles(&at_once.collect::<Vec<_>>());
         let mut found = self.of_folders(&links, "require", &circles, &[]);
         let is_unread = |one: &Missing<'_>| {
             let mut files = one.folders.iter().filter_map(|folder| module_file(folder, one.module));
@@ -214,19 +215,28 @@ impl<'files> Dependencies<'_, 'files> {
     }
 
     /// The Luau files that no scene and no library starts, and that no `require` names. A module
-    /// whose name is not written in full may be any of them: nothing is asked then.
+    /// whose name is not written in full may be any of them: nothing is asked then. Nor is it in a folder at the
+    /// top of the project that holds no scene file and nothing that is loaded: `tools/` or `scripts/` holds programs
+    /// started by hand.
     fn never_loaded(&self, requires: &Requires<'_>) -> Vec<(usize, LineFinding)> {
         let has_scene = scene_files(self.links, self.map).next().is_some();
         if !has_scene || !requires.unread.is_empty() || !self.maps.knows_files() {
             return Vec::new();
         }
         let file_name = |path: &'files str| path.rsplit('/').next().unwrap_or(path);
+        let top = |path: &'files str| path.split_once('/').map_or("", |(folder, _)| folder);
+        let of_scenes = self.links.files.iter().enumerate().filter(|(file, source)| {
+            requires.loaded.contains(file) || extension(source.path) == Some("plm") && self.map.is_judged(source.path)
+        });
+        // The files that are in no folder are never those of a tool.
+        let used: BTreeSet<&str> = of_scenes.map(|(_, source)| top(source.path)).chain([""]).collect();
         let named: BTreeSet<&str> =
             requires.modules.iter().map(|module| module.rsplit('/').next().unwrap_or(module)).collect();
         let logics = self.links.files.iter().enumerate().filter_map(|(file, source)| {
             let stem = source.path.strip_suffix(".luau")?;
             // `types.d.luau` declares types for the tools.
-            (self.map.is_judged(source.path) && extension(stem) != Some("d")).then_some((file, stem))
+            let is_asked = self.map.is_judged(source.path) && used.contains(top(source.path));
+            (is_asked && extension(stem) != Some("d")).then_some((file, stem))
         });
         logics
             .filter(|(_, stem)| !named.contains(file_name(stem)))

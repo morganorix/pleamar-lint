@@ -8,14 +8,17 @@ use crate::model::exception;
 use crate::model::finding::Finding;
 use crate::model::syntax;
 use crate::model::tool::ToolOutput;
+use crate::service::files::write_text_atomically;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
+
+/// The folder of all that is kept, in the data folder of the repository.
+pub const KEPT_FOLDER: &str = "pleamar-lint";
 
 /// The folder of the results of the rules: its name is of the time when only those without a fault were kept.
 const RESULTS: &str = "clean";
@@ -82,7 +85,7 @@ impl Cache {
     /// The cache of the repository whose data folder is `data_folder`.
     #[must_use]
     pub fn new(data_folder: &Path) -> Self {
-        Self { folder: data_folder.join("pleamar-lint") }
+        Self { folder: data_folder.join(KEPT_FOLDER) }
     }
 
     /// The result of `key`, made by some of `rules`. `None` when nothing was kept or what was kept cannot
@@ -322,16 +325,10 @@ fn note_served(path: &Path, file: &File) {
     }
 }
 
-/// Two rules may write the same entry at once: each write has a temporary file of its own.
+/// Two rules may write the same entry at once.
 fn write(folder: &Path, name: &str, text: &str) {
-    static WRITES: AtomicUsize = AtomicUsize::new(0);
-    let number = WRITES.fetch_add(1, Ordering::Relaxed);
-    let temporary = folder.join(format!("{name}.{}.{number}.temporary", std::process::id()));
-    let written = fs::create_dir_all(folder).and_then(|()| fs::write(&temporary, text));
-    if written.and_then(|()| fs::rename(&temporary, folder.join(name))).is_err() {
-        // Nothing to do: the next run checks again.
-        let _ = fs::remove_file(&temporary);
-    }
+    // Nothing to do without it: the next run checks again.
+    let _ = write_text_atomically(&folder.join(name), text);
 }
 
 #[cfg(test)]

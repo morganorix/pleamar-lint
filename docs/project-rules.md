@@ -15,7 +15,13 @@ pleamar-lint --trust [ROOT]
 
 - It shows the files of the crate, its links with what they point to, and what `cargo` follows elsewhere to build it:
   `.cargo/config.toml`, `rust-toolchain.toml`, a `Cargo.toml` above, the paths that its own `Cargo.toml` names. Read
-  them, then answer `y`. What these paths name in turn is not shown.
+  them, then answer `y`. What these paths name in turn is not shown. Of `target/`, only the number of files is told: the
+  rules can run a file from there too.
+- Agreeing removes what the lint had built in the `.git` of the project, and the rules are built again from the files
+  shown: a project received with its `.git` could bring a binary of its own. The cache of results goes too, for all the
+  worktrees of the repository.
+- A crate that is a git repository of its own shows its `.git` too, since the rules could be built from there: an
+  operation of git in it then builds them again.
 - It needs a terminal, so that nothing agrees by accident. This stops no program that means to: whatever runs as you can
   make a terminal, or write the agreement itself.
 - Until then, a check stops with one line and exit code 2: neither `cargo` nor a binary already built is run. A project
@@ -26,9 +32,11 @@ pleamar-lint --trust [ROOT]
   `git worktree prune` forgets the worktrees that you removed by hand: another folder put at their place would share it.
 - **It also covers what the crate becomes**: after a `git pull`, the new code of the rules runs without another
   question, as after a change of branch. Read what changes in `.pleamar-lint/rules/` as you would read any program, and
-  in what `--trust` showed elsewhere: `.cargo/config.toml`, `rust-toolchain.toml`, the dependencies by path.
+  in what `--trust` showed elsewhere: `.cargo/config.toml`, `rust-toolchain.toml`, the dependencies by path. The rules of
+  a pull request that you check out run in the same way: read them before the first check.
 - `LINT_TRUST=1` runs the rules without agreement, for a CI. It protects from nothing: whoever can set the variables of
-  the lint, an agent for instance, can set this one.
+  the lint, an agent for instance, can set this one. It takes the project as it is, a binary already in its `.git`
+  included: use it on a fresh clone.
 
 - When `rules/Cargo.toml` exists next to the configuration file, `pleamar-lint` builds the crate with
   `nice -n 19 cargo build --release -j 2`, run in the folder of the crate, then runs its binary with the same arguments and variables: the output
@@ -50,7 +58,8 @@ pleamar-lint --trust [ROOT]
 - The binary must end with exit code 0, 1 or 2; any other end (a panic, a signal) is one line
   `pleamar-lint: error: project rules: …`, exit code 2.
 - It is built again only when a file of the crate, or `pleamar-lint` itself, changed since the last build: once
-  built, a run costs the same as without project rules.
+  built, a run costs the same as without project rules. A change behind a link of the crate, or in a dependency by path,
+  is not seen: change a file of the crate too, to build it anew.
 - A crate that does not build stops the run: one line `pleamar-lint: error: project rules: build failed: ...`
   (the first error of cargo), exit code 2.
 - The binary contains the program: a changed crate changes it, so the cache of results is not reused and the

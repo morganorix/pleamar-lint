@@ -16,7 +16,7 @@ pub mod finding;
 pub mod fix;
 pub mod folders;
 pub mod format;
-mod imports;
+pub mod imports;
 pub mod instruction;
 pub mod layers;
 pub mod level;

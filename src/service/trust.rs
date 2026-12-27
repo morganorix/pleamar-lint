@@ -106,6 +106,13 @@ fn give_in(state: &Path, folder: &Path) -> Result<(), Error> {
 /// Where `cargo` builds a crate when it is asked for nothing else.
 pub const BUILD_FOLDER: &str = "target";
 
+/// Whether `cargo` may leave its builds in the crate `folder`: a file or a link named like [`BUILD_FOLDER`] is a source
+/// like another.
+#[must_use]
+pub fn has_build(folder: &Path) -> bool {
+    folder.join(BUILD_FOLDER).symlink_metadata().is_ok_and(|state| state.is_dir())
+}
+
 /// What `cargo`, run in the crate `folder`, follows outside its sources: the files that choose the compiler, the
 /// programs that it runs and the code that it takes instead of a dependency, then the paths that its `Cargo.toml` names.
 #[must_use]

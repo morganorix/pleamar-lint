@@ -64,6 +64,18 @@ fn logic_that_a_scene_a_library_or_a_require_loads_is_not_asked_about() {
     assert_silent("dependency-loaded", &files);
 }
 
+/// A program started by hand (`pleamar run tools/y.luau`, `luau`) is not looked for beside the scenes.
+#[test]
+fn file_of_a_folder_that_no_scene_uses_is_not_asked_about() {
+    let files = [SCENE, ("s.luau", "return 1\n"), ("tools/y.luau", "print(1)\n")];
+    assert_silent("dependency-tool", &files);
+    let files =
+        [SCENE, ("s.luau", "require(\"part/a\")\n"), ("part/a.luau", "return 1\n"), ("part/b.luau", "return 1\n")];
+    assert_asked("dependency-forgotten", &files, "part/b.luau:1", "nothing loads this file");
+    let files = [("app/s.plm", SCENE.1), ("app/s.luau", "return 1\n"), ("old.luau", "return 1\n")];
+    assert_asked("dependency-top", &files, "old.luau:1", "nothing loads this file");
+}
+
 #[test]
 fn nothing_is_asked_when_a_module_is_named_while_running_or_no_scene_is_there() {
     let named = [SCENE, ("s.luau", "local name = \"a\"\nrequire(\"part/\" .. name)\n"), ("part/a.luau", "return 1\n")];

@@ -127,6 +127,41 @@ fn files_in_a_circle_are_one_fault_on_the_first_require() {
     assert!(findings[0].message.contains(round), "{findings:?}");
 }
 
+/// `src/logic_luau.rs:2262`: a module is kept once read; one asked for later finds the other whole.
+#[test]
+fn a_require_that_waits_for_a_call_closes_no_circle() {
+    let later = |code| {
+        [SCENE, ("app/s.luau", "require(\"a\")\n"), ("app/a.luau", code), ("app/b.luau", "local a = require(\"a\")\n")]
+    };
+    assert_eq!(found(&later("local function f() return require(\"b\") end\nreturn f\n")), []);
+    assert_eq!(found(&later("return { open = function() return require(\"b\") end }\n")), []);
+    // What is around it runs at once.
+    assert_eq!(found(&later("local b = require(\"b\")\nlocal function f() return b end\n")).len(), 1);
+}
+
+#[test]
+fn a_function_that_its_file_calls_at_once_waits_for_nothing() {
+    let around = |code| {
+        [SCENE, ("app/s.luau", "require(\"a\")\n"), ("app/a.luau", code), ("app/b.luau", "local a = require(\"a\")\n")]
+    };
+    for code in [
+        "(function() require(\"b\") end)()\n",
+        "local function f() require(\"b\") end\nf()\n",
+        "local f = function() require(\"b\") end\nf()\n",
+        "local function f() require(\"b\") end\nlocal function g() f() end\ng()\n",
+    ] {
+        assert_eq!(found(&around(code)).len(), 1, "{code}");
+    }
+    for code in [
+        "local function f() require(\"b\") end\nlocal function g() f() end\nreturn g\n",
+        "local function f() require(\"b\") f() end\nreturn f\n",
+        "local f = function() require(\"b\") end\nf = print\nf()\n",
+        "local t = {}\nlocal function f() require(\"b\") end\nt.f()\nreturn f\n",
+    ] {
+        assert_eq!(found(&around(code)), [], "{code}");
+    }
+}
+
 #[test]
 fn two_circles_through_one_file_are_two_faults() {
     let findings = found(&[

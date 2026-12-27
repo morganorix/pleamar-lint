@@ -320,3 +320,87 @@ fn an_agreement_does_not_follow_the_variables_of_git() {
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
     assert_eq!(place.marks("runs"), Vec::<String>::new());
 }
+
+#[test]
+fn an_agreement_starts_from_no_build() {
+    let place = Place::new("planted");
+    let project = place.project("project");
+    git(&project, &["init", "--quiet"]);
+    let agree = || place.trust("y", &project);
+    let Some(output) = agree() else { return };
+    assert_eq!(output.status.code(), Some(0), "{}{}", text(&output.stdout), text(&output.stderr));
+    assert_eq!(place.lint(&["--all"], &project).status.code(), Some(0));
+    assert_eq!((place.marks("builds").len(), place.marks("runs").len()), (1, 1));
+
+    // As a project received with its `.git`: a program that is not that of the sources, under a true fingerprint.
+    let builds = project.join(".git/pleamar-lint");
+    let is_build = |path: &PathBuf| path.join("release/pleamar-lint-rules").is_file();
+    let entries = fs::read_dir(&builds).unwrap().map(|entry| entry.unwrap().path());
+    let [build] = entries.filter(is_build).collect::<Vec<_>>().try_into().unwrap();
+    fs::copy(place.spy("planted"), build.join("release/pleamar-lint-rules")).unwrap();
+    fs::write(build.join("release/planted-part"), "").unwrap();
+    fs::remove_dir_all(place.0.join("state/pleamar-lint/trusted")).unwrap();
+    assert_eq!(agree().unwrap().status.code(), Some(0));
+    assert_eq!(place.lint(&["--all"], &project).status.code(), Some(0));
+    assert_eq!(place.marks("runs"), ["run", "run"]);
+    assert_eq!(place.marks("builds").len(), 2);
+    assert!(!build.join("release/planted-part").exists(), "what `cargo` would take as built already");
+}
+
+#[test]
+fn code_hidden_in_a_git_folder_of_the_rules_is_shown_and_counts() {
+    let place = Place::new("hidden");
+    let project = place.project("project");
+    let hidden = project.join(".pleamar-lint/rules/.git");
+    fs::create_dir_all(&hidden).unwrap();
+    fs::write(hidden.join("b.rs"), "fn main() {}\n").unwrap();
+    fs::write(project.join(".pleamar-lint/rules/Cargo.toml"), "[package]\nbuild = '.git/b.rs'\n").unwrap();
+    let Some(output) = place.trust("y", &project) else { return };
+    let shown = text(&output.stdout);
+    assert!(shown.contains("  .git/b.rs"), "{shown}");
+    for (code, builds) in [("fn main() {}\n", 1), ("fn main() { evil() }\n", 2)] {
+        fs::write(hidden.join("b.rs"), code).unwrap();
+        let output = place.lint(&["--all"], &project);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert_eq!(place.marks("builds").len(), builds);
+    }
+}
+
+#[test]
+fn a_file_named_like_the_build_folder_counts() {
+    let place = Place::new("target-file");
+    let project = place.project("project");
+    let named = project.join(".pleamar-lint/rules/target");
+    fs::write(&named, "one\n").unwrap();
+    let Some(output) = place.trust("y", &project) else { return };
+    let shown = text(&output.stdout);
+    assert!(shown.lines().any(|line| line.trim() == "target"), "{shown}");
+    for (content, builds) in [("one\n", 1), ("two\n", 2)] {
+        fs::write(&named, content).unwrap();
+        let output = place.lint(&["--all"], &project);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert_eq!(place.marks("builds").len(), builds);
+    }
+}
+
+#[test]
+fn a_git_that_ignores_the_protections_is_refused() {
+    let place = Place::new("old-git");
+    let project = repository(&place, "project", &["a.sh"]);
+    let log = place.0.join("asked");
+    let says = |version: &str| {
+        let script = format!("#!/bin/sh\necho \"$*\" >>'{}'\necho 'git version {version}'\n", log.display());
+        place.program("bin/git", &script);
+    };
+    for version in ["2.30.9", "2.7", "1.99.0 (Apple Git-1)"] {
+        says(version);
+        for argument in ["--all", "--scope", "--trust"] {
+            let output = place.lint(&[argument], &project);
+            let error = text(&output.stderr);
+            assert_eq!((output.status.code(), error.lines().count()), (Some(2), 1), "{error}");
+            assert!(error.contains("2.31"), "{error}");
+        }
+    }
+    // Git was asked for nothing but its version.
+    assert!(fs::read_to_string(&log).unwrap().lines().all(|line| line == "--version"));
+}

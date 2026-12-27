@@ -8,7 +8,7 @@ checks its work often without spending many tokens.
 
 ## Install
 
-Needs Linux (x86_64 or aarch64), git and `pleamar`, then either [Rust](https://rustup.rs) 1.88 or newer to build the
+Needs Linux (x86_64 or aarch64), git 2.31 or later and `pleamar`, then either [Rust](https://rustup.rs) 1.88 or newer to build the
 program, or a published program.
 
 ```sh

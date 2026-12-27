@@ -187,3 +187,17 @@ fn text_kept_under_a_name_is_told_at_each_call() {
     let lines: Vec<(bool, usize)> = findings.iter().map(|one| (one.doubt, one.line)).collect();
     assert_eq!(lines, [(false, 2), (false, 3)]);
 }
+
+#[test]
+fn a_long_text_has_no_escape() {
+    assert_right(&[
+        "sys.call(\"say\", \"t\", [[emit C:\\new]])",
+        "sys.call(\"say\", \"t\", [==[emit C:\\new]==])",
+        "local line = [[emit C:\\new]]\nsys.call(\"say\", \"t\", line)",
+        "sys.call(\"say\", \"t\", [[emit C:\\new ]] .. \"now\")",
+        // Its first line end is not part of it.
+        "sys.call(\"say\", \"t\", [[\nemit x]])",
+    ]);
+    assert_refused("sys.call(\"say\", \"t\", [[emit x\nemit y]])", "line");
+    assert_refused("sys.call(\"say\", \"t\", \"emit C:\\new\")", "line");
+}

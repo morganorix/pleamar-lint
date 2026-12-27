@@ -15,8 +15,14 @@ All notable changes to this project are written here. The format follows
 - The programs that the git configuration of a project can name (`core.fsmonitor`, filters, hooks, the download of a
   partial clone) are not run any more. A file kept by git-lfs can then be seen as changed when only its date is, and a
   partial clone that lacks an old version of a file is checked whole.
+- Agreeing to the rules of a project removes what was already built in its `.git`, and shows every file of their folder,
+  those of a `.git` inside it included: a project could bring a binary, or a source file, that nobody was shown.
+- What the lint writes (`--fix`, `--write-baseline`, its own files) goes through a temporary file that is always new. A
+  link left by the project under the name of that file led the text outside the project; 0.3.0 does it too.
+- git 2.31 or later is required, and an older one stops the run: it ignores the settings that keep the programs of a
+  project from running.
 - The control characters of a name or of a text read in a project are shown as `�`, as are those that turn the order of a
-  text: they could rewrite the terminal, or show a name as another.
+  text and most of those that show nothing: they could rewrite the terminal, or show a name as another.
   `--scope` still gives the exact names.
 
 ### Added
@@ -59,11 +65,17 @@ All notable changes to this project are written here. The format follows
 - A change of `config.toml` no longer makes every file be judged again: only those of the rules whose settings changed,
   and a comment costs nothing. The first run after the update judges everything once.
 - Past 10 000 remembered results, those not used for the longest time are forgotten, instead of all.
+- A program that fails on some files no longer hides what it says of the others: the run gives them, and ends with exit
+  code 2.
 - A run reads its own program, and that of the rules of a project, only when they changed.
 - When the rules of a project are built, the build folders of crates that are gone are removed from the cache.
 
 ### Fixed
 
+- `luau-types` makes the definitions of a scene again when a file that it includes changes, even one that git ignores, and
+  `LINT_CACHE=0` no longer takes those kept. For a scene that joins an installed library (`lib:`) or a file outside the
+  project, they are made again at each run.
+- `file-dependency` no longer finds a circle through a `require` that waits for the call of a function.
 - `unsent-event` knows the events of a live document: `on("html:app", …)` is no longer asked about when the scene
   declares `image app = html from page live`. A name that no such image has is still asked about, with the closest one.
 - `luau-types` knows `html.post`, `html.theme`, `html.restart` and the row of an event, `emit("tell", data, row)`, which

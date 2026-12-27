@@ -169,8 +169,8 @@ impl<'text> Project<'_, 'text> {
         let trail = trail.next()?;
         let Place { file, from, to } = place;
         let code = self.code(file)?;
-        if let Some(name) = code.name_in(from, to) {
-            return Some(Values::one(file, code.line(from), Some(name.to_owned())));
+        if let Some(name) = code.quoted_in(from, to) {
+            return Some(Values::one(file, code.line(from), Some(name)));
         }
         if let Some(source) = self.shared_source(place, trail.choices)? {
             let (choices, is_sure) = self.choices(file, source, trail)?;

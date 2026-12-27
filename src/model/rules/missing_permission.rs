@@ -83,6 +83,8 @@ impl<'run> Asked<'run, '_> {
             Some(format!("`{path}` is not found: does it allow this?"))
         } else if !one.is_sure {
             Some("this name may come from elsewhere: is it used here?".to_owned())
+        } else if one.is_tried {
+            Some("the logic catches the refusal: does it only ask whether this is allowed?".to_owned())
         } else {
             let other = owners.iter().find(|other| {
                 other.file != owner.file

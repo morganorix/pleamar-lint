@@ -60,7 +60,7 @@ fn permissions_were_read_in_the_engine_that_the_ci_takes() {
 fn program_that_is_not_allowed_is_a_fault() {
     assert_refused("services: \"clock\"", "run(\"date\")\n", "add `run: \"date\"`", "run: \"date\"");
     assert_refused("run: \"date\"", "spawn(\"grim\", {}, f)\n", "add `run: \"grim\"`", "run: \"grim\"");
-    assert_refused("run: \"date\"", "local tool = \"grim\"; pcall(run, tool)\n", "`run: \"grim\"`", "run: \"grim\"");
+    assert_refused("run: \"date\"", "local tool = \"grim\"; run(tool)\n", "`run: \"grim\"`", "run: \"grim\"");
 }
 
 /// `command_refused` (`permissions.rs:208`): the words written after the program are asked for too.
@@ -188,6 +188,22 @@ fn what_cannot_be_read_is_asked_and_never_affirmed() {
         ("shared.luau", "run(\"date\")\n"),
     ];
     assert_asked(&check(&files), "shared.luau", 1, "`a.plm` allows it");
+}
+
+/// A probe asks whether it is allowed: the refusal is the answer that it waits for.
+#[test]
+fn call_whose_refusal_is_caught_is_asked_about() {
+    for logic in [
+        "local isAllowed = pcall(sys.ask, \"clipboard\")\n",
+        "pcall(function() run(\"grim\") end)\n",
+        "xpcall(function() run(\"grim\") end, print)\n",
+        "xpcall(run, print, \"grim\")\n",
+        "local tool = \"grim\"; pcall(run, tool)\n",
+    ] {
+        assert_asked(&said("run: \"date\"", logic), "s.luau", 1, "catches the refusal");
+    }
+    let [fault] = &said("run: \"date\"", "pcall(print)\nrun(\"grim\")\n")[..] else { panic!("one fault") };
+    assert!(!fault.doubt, "{fault:?}");
 }
 
 #[test]

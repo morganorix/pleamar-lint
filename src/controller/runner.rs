@@ -203,6 +203,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         results: usable,
         storage: &storage,
         outputs: request.cache && cache.is_some() && !request.plan,
+        definitions: request.cache,
         every_rule: retried.is_none() && !request.write_baseline,
     };
     let Checking { mut report, mut judged, errors } =
@@ -383,6 +384,8 @@ struct Remembered<'run> {
     storage: &'run Cache,
     /// Whether the outputs kept may be used.
     outputs: bool,
+    /// Whether the definitions kept may be used.
+    definitions: bool,
     /// Whether every rule runs, so that what they find may be remembered.
     every_rule: bool,
 }
@@ -484,6 +487,7 @@ fn check(
             project: whole_project.as_deref().unwrap_or(project),
             storage: remembered.storage,
             use_outputs: remembered.outputs,
+            use_definitions: remembered.definitions,
             fingerprints,
         },
         texts: &together,
@@ -574,7 +578,10 @@ impl<'run> Comparison<'run> {
         let mut errors = Vec::new();
         for (_, found) in done {
             match found {
-                Ok(more) => findings.extend(more),
+                Ok((more, failed)) => {
+                    findings.extend(more);
+                    errors.extend(failed);
+                }
                 Err(error) => errors.push(error),
             }
         }
@@ -582,27 +589,38 @@ impl<'run> Comparison<'run> {
     }
 
     /// The findings of `rule`: those of the cache when it judged the same contents, and when what it asked of
-    /// the disk still has the same answers.
-    fn findings_of(&self, rule: &ActiveRule, definitions: Option<&Definitions>) -> Result<Vec<Finding>, Error> {
+    /// the disk still has the same answers. With them, why its program did not judge some files.
+    fn findings_of(
+        &self,
+        rule: &ActiveRule,
+        definitions: Option<&Definitions>,
+    ) -> Result<(Vec<Finding>, Vec<Error>), Error> {
         let files = self.files_of(rule);
         let key = self.results.and_then(|(cache, keys)| Some((cache, keys.of_rule(rule, &files)?)));
         let holds = |kept: &KeptResult| kept.asked.iter().all(|(path, &is_there)| self.maps.is_file(path) == is_there);
         let kept = key.as_ref().and_then(|(cache, key)| cache.result(key, &[rule.name()]));
         if let Some(kept) = kept.filter(holds) {
-            return Ok(kept.findings);
+            return Ok((kept.findings, Vec::new()));
         }
         let maps = self.maps.for_one_rule();
+        let mut errors = Vec::new();
         let findings = if let Some(tool) = rule.rule().tool() {
-            let found = tools::run(rule.name(), tool, &self.environment, &files, definitions)?;
-            check_found(rule, &files, &found, self.known_rules)
+            let judged = tools::run(rule.name(), tool, &self.environment, &files, definitions)?;
+            errors = judged.errors;
+            let mut findings = check_found(rule, &files, &judged.findings, self.known_rules);
+            // An exception that silences nothing may be for a file that was not judged, or for a part that it brings.
+            if !errors.is_empty() {
+                findings.retain(|finding| finding.rule != exception::RULE);
+            }
+            findings
         } else {
             check_read_together(rule, &files, self.known_rules, &maps)
         };
         let result = KeptResult { findings, asked: maps.asked() };
-        if let Some((cache, key)) = key.filter(|_| self.every_rule) {
+        if let Some((cache, key)) = key.filter(|_| self.every_rule && errors.is_empty()) {
             cache.remember(&key, &result);
         }
-        Ok(result.findings)
+        Ok((result.findings, errors))
     }
 
     /// The files that `rule` reads in this scope: all of its files, or those the scope gives it. A file

@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
 /// Changed line numbers of one file: in the base, then now.
 pub type ChangedLines = (BTreeSet<usize>, BTreeSet<usize>);
@@ -293,8 +294,41 @@ fn command(root: &Path, arguments: &[&str], mut settings: Vec<Setting>) -> Comma
     command
 }
 
+/// The first git that takes settings from the environment.
+const OLDEST: (usize, usize) = (2, 31);
+
+/// Whether the git of this machine takes the settings of [`command`]: one that ignores them would run the programs named
+/// by the configuration of the project. Without git, nothing runs. Asked once.
+///
+/// # Errors
+///
+/// A git too old, or that does not tell its version.
+pub fn protects() -> Result<(), String> {
+    static ANSWER: OnceLock<Result<(), String>> = OnceLock::new();
+    let ask = || {
+        let Ok(output) = Command::new("git").arg("--version").output() else { return Ok(()) };
+        let said = String::from_utf8_lossy(&output.stdout);
+        let said = said.lines().next().unwrap_or("no version");
+        if version_of(said).is_some_and(|version| version >= OLDEST) {
+            return Ok(());
+        }
+        Err(format!(
+            "git {}.{} or newer is needed ({said}): an older one runs the programs that the project names; update git",
+            OLDEST.0, OLDEST.1
+        ))
+    };
+    ANSWER.get_or_init(ask).clone()
+}
+
+/// The two first numbers of `git version 2.31.1`.
+fn version_of(said: &str) -> Option<(usize, usize)> {
+    let mut numbers = said.strip_prefix("git version ")?.split('.');
+    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+}
+
 /// The standard output of `command`, or the first line of its error.
 fn answered(mut command: Command) -> Result<Vec<u8>, String> {
+    protects()?;
     let Output { status, stdout, stderr } = command.output().map_err(|error| format!("git failed: {error}"))?;
     if status.success() {
         return Ok(stdout);

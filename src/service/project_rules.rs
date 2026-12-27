@@ -3,10 +3,10 @@
 
 use crate::core::fingerprint::fingerprint;
 use crate::model::error::Error;
-use crate::service::cache::Cache;
-use crate::service::files::{project_files, write_text_atomically};
+use crate::service::cache::{Cache, KEPT_FOLDER};
+use crate::service::files::{every_file, write_text_atomically};
 use crate::service::git::common_folder;
-use crate::service::trust;
+use crate::service::trust::{self, BUILD_FOLDER};
 use crate::service::user_folders::user_cache_folder;
 use std::ffi::OsString;
 use std::fs;
@@ -68,6 +68,23 @@ pub fn binary(configuration: &Path, root: &Path, is_trusted: bool) -> Result<Opt
     });
     note_crate(&target, &folder);
     done.map(Some)
+}
+
+/// Removes everything that the lint keeps in the repository of `root`: a project received with its `.git` may bring a
+/// binary there, or what `cargo` would take as already built. The folder used without git is one of the user.
+///
+/// # Errors
+///
+/// [`Error::Read`] when it cannot be removed.
+pub fn forget_builds(root: &Path) -> Result<(), Error> {
+    let Ok(git) = common_folder(root) else { return Ok(()) };
+    let kept = git.join(KEPT_FOLDER);
+    match fs::remove_dir_all(&kept) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(Error::Read { path: kept.display().to_string(), message: error.to_string() })
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The crate of rules next to `configuration`, if there is one.
@@ -139,7 +156,7 @@ fn built(
     if crate_fingerprint(folder, program, Some(LOCK_FILE))? != before {
         return Ok(Built { path, changed_during_build: true });
     }
-    fs::write(&stamp, crate_fingerprint(folder, program, None)?).map_err(unrecorded)?;
+    write_text_atomically(&stamp, &crate_fingerprint(folder, program, None)?)?;
     Ok(Built { path, changed_during_build: false })
 }
 
@@ -174,7 +191,7 @@ pub fn run(binary: &Path, arguments: impl IntoIterator<Item = OsString>) -> Resu
 pub fn target_folder(folder: &Path, root: &Path) -> Result<PathBuf, Error> {
     let path = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
     let base = match common_folder(root) {
-        Ok(git) => git.join("pleamar-lint"),
+        Ok(git) => git.join(KEPT_FOLDER),
         Err(_) => user_cache_folder()?,
     };
     Ok(base.join(folder_name(&path.display().to_string())))
@@ -184,7 +201,8 @@ pub fn target_folder(folder: &Path, root: &Path) -> Result<PathBuf, Error> {
 /// and of `program`.
 fn crate_fingerprint(folder: &Path, program: &str, ignored: Option<&str>) -> Result<String, Error> {
     let mut parts = vec![program.to_owned()];
-    for path in project_files(folder)?.into_iter().filter(|path| !path.starts_with("target/")) {
+    let has_build = trust::has_build(folder);
+    for path in every_file(folder, |path| has_build && path == BUILD_FOLDER)? {
         if ignored == Some(path.as_str()) {
             continue;
         }

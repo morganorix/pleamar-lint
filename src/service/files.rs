@@ -6,7 +6,7 @@ use crate::model::error::Error;
 use crate::service::git::Repository;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
-use std::fs::{self, FileType};
+use std::fs::{self, File, FileType};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -29,16 +29,26 @@ pub fn project_files(root: &Path) -> Result<Vec<String>, Error> {
 ///
 /// Those of [`project_files`].
 pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<String>, Error> {
-    walked(root, skipped, FileType::is_file, |_, error| Err(error))
+    walked(root, skipped, SKIPPED_FOLDER, FileType::is_file, |_, error| Err(error))
 }
 
-/// The links that [`project_files_without`] leaves out, each with what it points to.
+/// Every regular file under `root` that `skipped` does not accept, those of the `.git` folders too: for code that will
+/// run, which may take a file from anywhere.
 ///
 /// # Errors
 ///
 /// Those of [`project_files`].
-pub fn project_links(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<(String, PathBuf)>, Error> {
-    let links = walked(root, skipped, FileType::is_symlink, |_, error| Err(error))?;
+pub fn every_file(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<String>, Error> {
+    walked(root, skipped, "", FileType::is_file, |_, error| Err(error))
+}
+
+/// The links that [`every_file`] leaves out, each with what it points to.
+///
+/// # Errors
+///
+/// Those of [`project_files`].
+pub fn every_link(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<(String, PathBuf)>, Error> {
+    let links = walked(root, skipped, "", FileType::is_symlink, |_, error| Err(error))?;
     links
         .into_iter()
         .map(|path| {
@@ -48,11 +58,12 @@ pub fn project_links(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<
         .collect()
 }
 
-/// The entries under `root` that are of the `wanted` kind and that `skipped` does not accept; `unread` says whether the walk goes on
-/// past a folder or an entry that cannot be read.
+/// The entries under `root` that are of the `wanted` kind and that `skipped` does not accept. No folder named `closed` is
+/// entered; `unread` says whether the walk goes on past a folder or an entry that cannot be read.
 fn walked<Stop>(
     root: &Path,
     skipped: impl Fn(&str) -> bool,
+    closed: &str,
     wanted: impl Fn(&FileType) -> bool,
     mut unread: impl FnMut(&Path, Error) -> Result<(), Stop>,
 ) -> Result<Vec<String>, Stop> {
@@ -71,7 +82,7 @@ fn walked<Stop>(
             let Some(entry) = readable(entry, &folder, &mut unread)? else { continue };
             let Some(kind) = readable(entry.file_type(), &entry.path(), &mut unread)? else { continue };
             let Some(path) = relative(root, &entry.path()).filter(|path| !skipped(path)) else { continue };
-            if kind.is_dir() && entry.file_name() != SKIPPED_FOLDER {
+            if kind.is_dir() && entry.file_name() != closed {
                 folders.push(entry.path());
             } else if wanted(&kind) {
                 found.push(path);
@@ -109,6 +120,7 @@ pub fn listed_readable_files(root: &Path, read: &[String]) -> (Vec<String>, Vec<
     let walk: Result<_, Infallible> = walked(
         root,
         |path| by_git.contains(path),
+        SKIPPED_FOLDER,
         FileType::is_file,
         |path, _| {
             let inside = relative(root, path).filter(|inside| !inside.is_empty());
@@ -171,19 +183,22 @@ pub fn read_text_if_present(path: &Path) -> Result<Option<String>, Error> {
 }
 
 /// Writes `text` to `path` through a temporary file next to it then a rename: a reader sees the
-/// old file or the new one, never half of it. A file that was there keeps its permissions.
+/// old file or the new one, never half of it. A file that was there keeps its permissions. The temporary file is
+/// always a new one: a link left at its place by the project would lead the text elsewhere.
 ///
 /// # Errors
 ///
 /// [`Error::Read`] when the folder or the file cannot be written.
 pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
-    let temporary = path.with_extension(format!("{}.temporary", std::process::id()));
-    let written = path
+    let (temporary, mut file) = path
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&temporary, text))
+        .and_then(|()| new_temporary(path))
+        .map_err(|error| read_error(path, &error))?;
+    let written = file
+        .write_all(text.as_bytes())
         .and_then(|()| match fs::metadata(path) {
-            Ok(state) => fs::set_permissions(&temporary, state.permissions()),
+            Ok(state) => file.set_permissions(state.permissions()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         })
@@ -192,6 +207,19 @@ pub fn write_text_atomically(path: &Path, text: &str) -> Result<(), Error> {
         let _ = fs::remove_file(&temporary);
         read_error(path, &error)
     })
+}
+
+/// A new file next to `path`, under the first name that nothing has: two threads may write the same `path`.
+fn new_temporary(path: &Path) -> std::io::Result<(PathBuf, File)> {
+    let mut number = 0_usize;
+    loop {
+        let temporary = path.with_extension(format!("{}.{number}.temporary", std::process::id()));
+        match File::create_new(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// Writes `text` to `path`, a new file; its folder is made if only that one is missing.
@@ -203,7 +231,7 @@ pub fn write_new_text(path: &Path, text: &str) -> Result<(), Error> {
     let folder = path.parent().filter(|folder| *folder != Path::new("") && !folder.is_dir());
     folder
         .map_or(Ok(()), fs::create_dir)
-        .and_then(|()| fs::File::create_new(path))
+        .and_then(|()| File::create_new(path))
         .and_then(|mut file| file.write_all(text.as_bytes()))
         .map_err(|error| match error.kind() {
             ErrorKind::AlreadyExists => {
@@ -284,6 +312,26 @@ fn read_error(path: &Path, error: &std::io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_at_the_place_of_the_temporary_file_is_not_followed() {
+        let root = std::env::temp_dir().join(format!("pleamar-lint-files-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("outside"), "kept").unwrap();
+        fs::write(root.join("a.plm"), "old").unwrap();
+        let process = std::process::id();
+        let links = [format!("a.{process}.temporary"), format!("a.{process}.0.temporary")];
+        for link in &links {
+            std::os::unix::fs::symlink(root.join("outside"), root.join(link)).unwrap();
+        }
+        write_text_atomically(&root.join("a.plm"), "new").unwrap();
+        assert_eq!(fs::read_to_string(root.join("outside")).unwrap(), "kept");
+        assert_eq!(fs::read_to_string(root.join("a.plm")).unwrap(), "new");
+        let left = fs::read_dir(&root).unwrap().count();
+        assert_eq!(left, 4, "the links that were there, and nothing more");
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn project_files_are_relative_and_sorted() {

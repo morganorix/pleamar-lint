@@ -275,7 +275,8 @@ and a change of that file alone does not run the rule.
 
 **Limits:** nothing is kept between two runs, since the engine also reads libraries outside the project; it has a cache of
 its own. A scene that needs a file made at installation is refused where that file is missing: leave it out with
-`exclude`. The texts without a translation are not said, nor what only `--check-html` finds.
+`exclude`. A scene on which the engine stops is told in one line, the others are judged all the same, and
+the run ends with exit code 2. The texts without a translation are not said, nor what only `--check-html` finds.
 **Options:** none.
 
 Faulty:
@@ -1032,7 +1033,9 @@ reads the `.plm` and the `.luau` files together; it has no option.
   a path that is computed (`require("page/" .. name)`), a file that no scene reaches, a `require` under `pcall` or
   `xpcall`.
 - **Luau files that require each other in a circle**: one **fault** per circle, on its first `require` in the order of
-  the paths; the message gives the round.
+  the paths; the message gives the round. A `require` inside a function makes no circle, since both files are read whole
+  when it runs, unless the file runs this function itself while it is read: written in place (`(function() … end)()`),
+  given to `pcall`, or a local function that it calls by its name.
 - **An `import` that serves no scene** is a **fault**: no name of the library, nor of what it alone brings, is read in
   the scenes that reach this import. Not judged: a library that does something without being named (a fact, a text, an
   event, a font, translations, a logic `.luau` beside it), a file that no scene reaches, a scene with a file that is
@@ -1042,7 +1045,8 @@ reads the `.plm` and the `.luau` files together; it has no option.
   the same folders; tests, examples and generated files do not count.
 - **A Luau file that nothing loads**: one **doubt**. The engine starts the logic that bears the name of its scene or of its
   library (`s.luau` beside `s.plm`), then what it requires, and says nothing of the others. Nothing is asked in a project
-  without a scene, nor where a `require` has a path that is computed; tests, examples, generated files and
+  without a scene, nor where a `require` has a path that is computed, nor in a folder at the top of the project, such as
+  `tools/`, that holds no scene file and nothing that is loaded; tests, examples, generated files and
   `*.d.luau` do not count.
 - **An image whose file is not there**: one **doubt**, on `image x = file "..."`, on `lens = image "..."` and on the text
   of an `html from`. The engine compiles the scene and shows nothing. Not judged: a full path, a path in `~`, a path that
@@ -1170,6 +1174,8 @@ A **doubt**:
 - what is allowed too widely (CWE-250): an interpreter alone (`run: "sh"`), every scene (`"say:*"`), a variable that
   decides which code runs;
 - a service that an imported library listens to and that its scene does not allow;
+- a call written under `pcall` or `xpcall`, even in a function that runs later: the logic may only ask whether it is
+  allowed;
 - what the code does not write whole: an argument with a computed value, an `include` that is not found, a logic shared
   with a scene that does allow it.
 

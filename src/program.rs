@@ -10,6 +10,7 @@ use crate::model::error::Error;
 use crate::model::format::Format;
 use crate::model::rules::Kind;
 use crate::service::files::folder_to;
+use crate::service::git::protects;
 use crate::service::project_rules::{self, Built};
 use crate::view::choice::output_of;
 use crate::view::help::{help_lines, version_line};
@@ -117,7 +118,7 @@ fn perform(Request { root, configuration, format, cache, .. }: &Request, action:
         Action::Start => {
             starter::run(configuration).map(|()| (Printed::lines(vec![started_line(configuration)]), true))
         }
-        Action::Trust => ask_trust(configuration).map(|(line, is_given)| (Printed::lines(vec![line]), is_given)),
+        Action::Trust => ask_trust(configuration, root).map(|(line, is_given)| (Printed::lines(vec![line]), is_given)),
         Action::Structure => {
             // Only the standard output is kept: `--structure` writes nothing on the error output.
             let render = |structure::Report { map, advice, review }: &structure::Report| {
@@ -139,7 +140,7 @@ fn perform(Request { root, configuration, format, cache, .. }: &Request, action:
 
 /// Shows what the rules of the project would run and asks for the agreement to it: the line that says how it ended,
 /// and whether nothing prevents them from running.
-fn ask_trust(configuration: &Path) -> Result<(String, bool), Error> {
+fn ask_trust(configuration: &Path, root: &Path) -> Result<(String, bool), Error> {
     let said = |line: &str| format!("pleamar-lint: {line}");
     let Some(offer) = trust::offer(configuration)? else {
         return Ok((said("this project has no rules of its own: nothing to agree to"), true));
@@ -165,13 +166,15 @@ fn ask_trust(configuration: &Path) -> Result<(String, bool), Error> {
     if !["y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
         return Ok((said("not agreed: nothing changed"), false));
     }
-    trust::accept(&offer)?;
+    trust::accept(&offer, root)?;
     Ok((said("agreed: the rules of this project now run"), true))
 }
 
 /// The request of the command line and of the `LINT*` variables.
 fn request() -> Result<Request, Error> {
-    utf8_arguments().and_then(arguments::parse).map(|mut request| {
+    // Before git is asked anything about the project.
+    let given = utf8_arguments().and_then(|given| protects().map(|()| given).map_err(Error::Command));
+    given.and_then(arguments::parse).map(|mut request| {
         request.read_environment(|name| std::env::var(name).ok());
         request
     })
@@ -267,13 +270,15 @@ fn print_exactly<'a>(mut lines: impl Iterator<Item = Cow<'a, str>>, code: ExitCo
     written(lines.try_for_each(|line| writeln!(output, "{line}")), code)
 }
 
-/// `line` with `\u{fffd}` in place of its control characters, tabulation aside, and of those that end a line or turn the
-/// order of a text: a name read in a project could otherwise move the cursor of the terminal, write a line that looks
-/// like one of the lint, or show itself as another name.
+/// `line` with `\u{fffd}` in place of its control characters, tabulation aside, and of those that end a line, turn the
+/// order of a text or show nothing: a name read in a project could otherwise move the cursor of the terminal, write a
+/// line that looks like one of the lint, or show itself as another name.
 fn visible(line: &str) -> Cow<'_, str> {
     let is_hidden = |character: char| {
         (character.is_control() && character != '\t')
-            || matches!(character, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(character, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}')
+            || matches!(character, '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}')
+            || matches!(character, '\u{e0000}'..='\u{e007f}')
     };
     // The end of a Windows line changes nothing there, and `patch` needs it in what `--dry-run` shows.
     let (text, end) = line.strip_suffix('\r').map_or((line, ""), |text| (text, "\r"));
@@ -321,6 +326,10 @@ mod tests {
         assert_eq!(visible("a\u{1b}[2Jb\nc\rd\u{9b}e\tf é"), "a\u{fffd}[2Jb\u{fffd}c\u{fffd}d\u{fffd}e\tf é");
         assert!(matches!(visible("plain\ttext"), Cow::Borrowed(_)));
         assert_eq!(visible("a\u{202e}b\u{2066}c\u{2028}d"), "a\u{fffd}b\u{fffd}c\u{fffd}d");
+        assert_eq!(visible("a\u{200b}b\u{200e}c\u{200f}d\u{61c}e"), ["a", "b", "c", "d", "e"].join("\u{fffd}"));
+        assert_eq!(visible("a\u{ad}b\u{180e}c\u{2060}d\u{e0041}e"), ["a", "b", "c", "d", "e"].join("\u{fffd}"));
+        // Persian and the joined emoji are written with the first two; the last one starts a file, and `patch` needs it.
+        assert!(matches!(visible("\u{200c}\u{200d}\u{feff}"), Cow::Borrowed(_)));
         // The end of a Windows line stays.
         assert!(matches!(visible("+local a = 1\r"), Cow::Borrowed(_)));
         assert_eq!(visible("a\rb\r"), "a\u{fffd}b\r");

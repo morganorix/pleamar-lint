@@ -882,4 +882,74 @@ fn engine_that_is_missing_or_dies_is_an_error() {
     let (code, shown) = project.run(&["--all"]);
     assert_eq!(code, 2, "{shown}");
     assert!(shown.contains("pleamar was stopped by a signal on `menu.plm`"), "{shown}");
+    assert!(!shown.contains("set PLEAMAR"), "the program is there: {shown}");
+}
+
+#[test]
+fn scene_that_stops_the_engine_hides_no_other_one() {
+    let project = checked("check-both");
+    project.write("a.plm", "scene A {\n    CRASH\n}\n");
+    project.write("menu.plm", "scene Menu {\n    BAD\n}\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("stopped by a signal on `a.plm`"), "{shown}");
+    assert!(shown.contains("menu.plm:2"), "{shown}");
+}
+
+/// An exception is useless only when everything that it may silence was looked for.
+#[test]
+fn exceptions_are_kept_when_a_scene_stops_the_engine() {
+    let project = checked("check-exception");
+    let marker = "    // pleamar-lint: allow scene-check -- a reason\n";
+    let scene = format!("scene A {{\n{marker}    CRASH\n}}\n");
+    let part = format!("part {{\n{marker}    fine\n}}\n");
+    project.write("a.plm", &scene);
+    project.write("lib/part.plm", &part);
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(!shown.contains("silences no fault"), "{shown}");
+    let (code, shown) = project.run(&["--fix", "--all"]);
+    assert_eq!(code, 2, "{shown}");
+    let read = |path: &str| fs::read_to_string(project.0.join(path)).unwrap();
+    assert_eq!((read("a.plm"), read("lib/part.plm")), (scene, part));
+}
+
+#[test]
+fn definitions_follow_a_part_that_git_ignores() {
+    let project = Project::new("ignored-part", LUAU);
+    project.script("tools/pleamar", "#!/bin/sh\necho run >> \"$FAKE_PLEAMAR_LOG\"\ncat \"$2\" made/names.plm\n");
+    project.write(".gitignore", "made/\n");
+    project.write("menu.plm", "scene Menu {\n    include \"made/part.plm\"\n}\n");
+    project.write("made/part.plm", "part {\n    include \"names.plm\"\n}\n");
+    project.write("made/names.plm", "known\n");
+    project.write("src/a.luau", "emit(\"known\")\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
+    assert_eq!((project.run(&["--all"]).0, project.pleamar_runs()), (0, 1), "nothing changed");
+    project.write("made/names.plm", "renamed\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("unknown event known"), "{shown}");
+}
+
+#[test]
+fn a_module_that_git_ignores_runs_the_tool_again() {
+    let project = Project::new("ignored-module", LUAU);
+    project.write(".gitignore", "mod.luau\n");
+    project.write("mod.luau", "return {}\n");
+    project.write("src/a.luau", "local mod = require(\"mod\")\n");
+    assert_eq!(project.run(&["--all"]).0, 0);
+    project.write("mod.luau", "return BAD\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+}
+
+#[test]
+fn lint_cache_off_makes_the_definitions_again() {
+    let project = Project::new("definitions-off", LUAU);
+    project.write("src/a.luau", "emit(\"known\")\n");
+    for runs in [1, 2] {
+        let (code, shown) = project.run_with(&[("LINT_CACHE", Path::new("0"))], &["--all"]);
+        assert_eq!((code, project.pleamar_runs()), (0, runs), "{shown}");
+    }
 }

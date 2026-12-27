@@ -1,8 +1,8 @@
 //! `--trust`: what the rules of a project would run, for the user to agree to it (`docs/project-rules.md`).
 
 use crate::model::error::Error;
-use crate::service::files::{project_files, project_files_without, project_links};
-use crate::service::project_rules::crate_folder;
+use crate::service::files::{every_file, every_link};
+use crate::service::project_rules::{crate_folder, forget_builds};
 use crate::service::trust::{self, BUILD_FOLDER};
 use std::path::{Path, PathBuf};
 
@@ -35,23 +35,28 @@ pub fn offer(configuration: &Path) -> Result<Option<Offer>, Error> {
 /// there: its thousands of files would hide the sources.
 fn shown_files(folder: &Path) -> Result<Vec<String>, Error> {
     let build = folder.join(BUILD_FOLDER);
-    let has_build = build.symlink_metadata().is_ok_and(|state| state.is_dir());
+    let has_build = trust::has_build(folder);
     let is_build = |path: &str| has_build && path == BUILD_FOLDER;
-    let mut files = project_files_without(folder, is_build)?;
-    let links = project_links(folder, is_build)?;
+    let mut files = every_file(folder, is_build)?;
+    let links = every_link(folder, is_build)?;
     files.extend(links.into_iter().map(|(path, target)| format!("{path} -> {}", target.display())));
     files.sort_unstable();
     if has_build {
-        files.push(format!("{BUILD_FOLDER}/ (not listed; files: {})", project_files(&build)?.len()));
+        files.push(format!(
+            "{BUILD_FOLDER}/ (not listed; files: {}): what `cargo` leaves there, but the rules can run it too",
+            every_file(&build, |_| false)?.len()
+        ));
     }
     Ok(files)
 }
 
-/// Keeps the agreement of the user to `offer`.
+/// Keeps the agreement of the user to `offer`, for the project `root`. It holds for the files shown: what is already
+/// built, which may have come with the project, goes first.
 ///
 /// # Errors
 ///
-/// One that cannot be written.
-pub fn accept(offer: &Offer) -> Result<(), Error> {
+/// A build that cannot be removed, or an agreement that cannot be written.
+pub fn accept(offer: &Offer, root: &Path) -> Result<(), Error> {
+    forget_builds(root)?;
     trust::give(&offer.folder)
 }

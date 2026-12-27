@@ -4,6 +4,7 @@
 use crate::core::luau::tree::{Outline, Span, Tree};
 use crate::core::luau::{Piece, constant_declarations, runs};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 /// The marks of several characters, the longest first.
 const MARKS: &[&str] =
@@ -11,6 +12,9 @@ const MARKS: &[&str] =
 
 /// The marks that write their left side.
 const ASSIGNING: &[&str] = &["=", "+=", "-=", "*=", "/=", "//=", "%=", "^=", "..="];
+
+/// What calls a function without stopping at its errors.
+const TRYING: &[&str] = &["pcall", "xpcall"];
 
 /// What, after a text, makes it only a part of a value.
 const JOINING: &[&str] = &["..", "==", "~=", "<", ">", "<=", ">=", "and", "or"];
@@ -26,6 +30,11 @@ pub(in crate::model) struct Word<'text> {
     pub text: &'text str,
 }
 
+/// Whether `name` is that of a function that calls the one it is given and goes on after its errors.
+pub(in crate::model) fn is_trying(name: &str) -> bool {
+    TRYING.contains(&name)
+}
+
 pub(in crate::model) fn is_name(text: &str) -> bool {
     text.starts_with(|letter: char| letter.is_ascii_alphabetic() || letter == '_')
 }
@@ -37,6 +46,17 @@ pub(in crate::model) fn content(text: &str) -> Option<&str> {
     }
     let rest = text.strip_prefix('[')?.trim_start_matches('=').strip_prefix('[')?;
     rest.strip_suffix(']')?.trim_end_matches('=').strip_suffix(']')
+}
+
+/// What is between the quotes of `literal`, or what would be there if it were not between long brackets: these have no
+/// escape, and leave out a first line end.
+fn between_quotes(literal: &str) -> Option<String> {
+    let inside = content(literal)?;
+    if !literal.starts_with('[') {
+        return Some(inside.to_owned());
+    }
+    let inside = inside.strip_prefix("\r\n").or_else(|| inside.strip_prefix('\n')).unwrap_or(inside);
+    Some(inside.replace('\\', "\\\\"))
 }
 
 /// What is between the backquotes of `text`.
@@ -221,6 +241,12 @@ impl<'text> LuauCode<'text> {
         self.pairs.get(&index).filter(|&&close| close > index).map_or(index, |&close| close) + 1
     }
 
+    /// What `pcall` and `xpcall` are given, from their `(` to their `)`: an error there stops nothing.
+    pub(in crate::model) fn tried(&self) -> Vec<Range<usize>> {
+        let calls = (0..self.count()).filter(|&at| is_trying(self.text(at)) && self.text(at + 1) == "(");
+        calls.map(|at| at + 1..self.skip(at + 1)).collect()
+    }
+
     pub(in crate::model) fn text(&self, index: usize) -> &'text str {
         self.words.get(index).map_or("", |word| word.text)
     }
@@ -300,16 +326,25 @@ impl<'text> LuauCode<'text> {
         (0..self.count()).any(|index| is_same(index) && change(self, index))
     }
 
-    /// The name given at `index`: a text, or a constant of the file.
-    fn name_at(&self, index: usize) -> Option<&'text str> {
+    /// The text given at `index`, itself or by a constant of the file, with its quotes.
+    fn literal_at(&self, index: usize) -> Option<&'text str> {
         let text = self.text(index);
-        content(text).or_else(|| self.constants.get(text).copied())
+        if content(text).is_some() { Some(text) } else { self.constants.get(text).copied() }
     }
 
     /// The name given by the words from `from` to `to`: a text, a constant of the file or `Class.NAME`.
     pub(in crate::model) fn name_in(&self, from: usize, to: usize) -> Option<&'text str> {
+        self.literal_in(from, to).and_then(content)
+    }
+
+    /// The same name, as it is written between quotes.
+    pub(in crate::model) fn quoted_in(&self, from: usize, to: usize) -> Option<String> {
+        self.literal_in(from, to).and_then(between_quotes)
+    }
+
+    fn literal_in(&self, from: usize, to: usize) -> Option<&'text str> {
         if to == from + 1 {
-            return self.name_at(from);
+            return self.literal_at(from);
         }
         let is_field = to == from + 3 && self.text(from + 1) == ".";
         is_field.then(|| self.fields.get(&(self.text(from), self.text(from + 2))).copied())?
@@ -404,10 +439,10 @@ impl<'text> LuauCode<'text> {
             .collect();
     }
 
-    /// The name and the value of `name = "value"` or `name: Type = "value"` at `index`.
+    /// The name and the value, with its quotes, of `name = "value"` or `name: Type = "value"` at `index`.
     fn constant_at(&self, index: usize) -> Option<(&'text str, &'text str)> {
         let equals = if self.text(index + 1) == ":" { index + 3 } else { index + 1 };
-        let value = content(self.text(equals + 1))?;
+        let value = Some(self.text(equals + 1)).filter(|text| content(text).is_some())?;
         (self.text(equals) == "=" && !JOINING.contains(&self.text(equals + 2))).then(|| (self.text(index), value))
     }
 

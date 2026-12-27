@@ -185,6 +185,7 @@ fn every_file_the_tools_read_is_declared_by_the_cache() {
         project: &files,
         storage: &cache,
         use_outputs: false,
+        use_definitions: false,
         fingerprints: &Fingerprints::default(),
     };
     let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();

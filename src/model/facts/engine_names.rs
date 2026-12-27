@@ -27,7 +27,6 @@ pub(in crate::model) const WATCHED: &[&str] = &[
     "brightness",
     "clock",
     "clock.seconds",
-    "fps",
     "gamepad",
     "media",
     "microphone",
@@ -156,6 +155,10 @@ pub(in crate::model) const OPTIONS: &[(&str, usize, &[&str])] = &[
         1,
         &["connect", "spawn", "file", "fps", "loop", "wait", "answers", "cwd", "colour", "range", "camera", "screen"],
     ),
+    ("sound.play", 1, &["volume", "pitch", "pan", "loop", "delay"]),
+    ("microphone.open", 0, &["device", "rate", "channels"]),
+    ("run", 3, &["stdin", "input", "output", "errors", "env", "cwd"]),
+    ("spawn", 4, &["input", "errors", "stdin", "env", "cwd"]),
 ];
 
 /// The options of an image inside a text (`picture_options` of `src/markdown.rs`).
@@ -248,7 +251,11 @@ pub(in crate::model) fn misnamed_alone(written: &str, is_held: bool) -> Option<M
 /// What is wrong in the name of a key.
 fn misnamed(key: &str) -> Option<Misnamed> {
     let is_digit = key.len() == 1 && key.starts_with(|letter: char| letter.is_ascii_digit());
-    if is_digit {
+    // `0x1008ff99`: the engine says so a key that has no name (`src/platform/wayland.rs:3434`).
+    let is_number = key
+        .strip_prefix("0x")
+        .is_some_and(|number| !number.is_empty() && number.chars().all(|digit| matches!(digit, '0'..='9' | 'a'..='f')));
+    if is_digit || is_number {
         return None;
     }
     let right = match KEYS.get(key) {

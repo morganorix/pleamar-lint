@@ -1,7 +1,7 @@
 //! The calls that the logic makes to the engine, and what their arguments say (`src/logic_luau.rs` of
 //! pleamar 0.9.0-exp.17).
 
-use crate::model::facts::luau_code::content;
+use crate::model::facts::luau_code::{content, is_trying};
 use crate::model::facts::luau_project::{Key, Place, Project};
 use std::collections::BTreeSet;
 
@@ -17,9 +17,6 @@ const TABLES: [(&str, &[&str]); 5] = [
 /// Those that no table holds.
 const ALONE: [&str; 8] = ["run", "spawn", "pad", "emit", "on", "require", "focus", "held"];
 
-/// The functions that call the one they are given.
-const CALLERS: [&str; 2] = ["pcall", "xpcall"];
-
 /// A call of the engine: the function, and what it is given.
 pub(in crate::model) struct Called {
     pub file: usize,
@@ -27,6 +24,8 @@ pub(in crate::model) struct Called {
     /// `sys.call`, or `run`.
     pub function: String,
     pub items: Vec<Place>,
+    /// Whether the logic goes on when the engine refuses it: `pcall` or `xpcall` is around it.
+    pub is_tried: bool,
 }
 
 /// A text that an expression gives.
@@ -42,7 +41,12 @@ pub(in crate::model) fn engine_calls(project: &Project<'_, '_>) -> Vec<Called> {
     let replaced = replaced(project);
     let calls = project.files().flat_map(|(file, code)| {
         let is_kept = |index: &usize| !replaced.contains(code.text(*index));
-        (0..code.count()).filter(is_kept).filter_map(|index| called(project, file, index)).collect::<Vec<_>>()
+        let tried = code.tried();
+        let read = |index: usize| {
+            let is_tried = tried.iter().any(|given| given.contains(&index));
+            Some(Called { is_tried, ..called(project, file, index)? })
+        };
+        (0..code.count()).filter(is_kept).filter_map(read).collect::<Vec<_>>()
     });
     calls.collect()
 }
@@ -70,20 +74,21 @@ fn called(project: &Project<'_, '_>, file: usize, index: usize) -> Option<Called
     let line = code.line(index);
     if code.text(last + 1) == "(" {
         let (items, _) = project.items(file, last + 1)?;
-        return Some(Called { file, line, function, items });
+        return Some(Called { file, line, function, items, is_tried: false });
     }
     // `run "date"`
     if content(code.text(last + 1)).is_some() {
-        return Some(Called { file, line, function, items: vec![Place { file, from: last + 1, to: last + 2 }] });
+        let items = vec![Place { file, from: last + 1, to: last + 2 }];
+        return Some(Called { file, line, function, items, is_tried: false });
     }
     // `pcall(run, "date", …)`
     let open = index.checked_sub(1).filter(|&open| code.text(open) == "(")?;
-    if code.text(last + 1) != "," || !CALLERS.contains(&code.before(open)) {
+    if code.text(last + 1) != "," || !is_trying(code.before(open)) {
         return None;
     }
     let given = if code.before(open) == "pcall" { 1 } else { 2 };
     let (items, _) = project.items(file, open)?;
-    Some(Called { file, line, function, items: items.into_iter().skip(given).collect() })
+    Some(Called { file, line, function, items: items.into_iter().skip(given).collect(), is_tried: true })
 }
 
 /// The names of the engine that the project gives a value of its own, for all its files.

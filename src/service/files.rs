@@ -6,9 +6,9 @@ use crate::model::error::Error;
 use crate::service::git::Repository;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
-use std::fs;
+use std::fs::{self, FileType};
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Folder never entered: git internals hold no project file.
 const SKIPPED_FOLDER: &str = ".git";
@@ -29,14 +29,31 @@ pub fn project_files(root: &Path) -> Result<Vec<String>, Error> {
 ///
 /// Those of [`project_files`].
 pub fn project_files_without(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<String>, Error> {
-    walked(root, skipped, |_, error| Err(error))
+    walked(root, skipped, FileType::is_file, |_, error| Err(error))
 }
 
-/// The files under `root` that `skipped` does not accept; `unread` says whether the walk goes on
+/// The links that [`project_files_without`] leaves out, each with what it points to.
+///
+/// # Errors
+///
+/// Those of [`project_files`].
+pub fn project_links(root: &Path, skipped: impl Fn(&str) -> bool) -> Result<Vec<(String, PathBuf)>, Error> {
+    let links = walked(root, skipped, FileType::is_symlink, |_, error| Err(error))?;
+    links
+        .into_iter()
+        .map(|path| {
+            let full = root.join(&path);
+            fs::read_link(&full).map(|target| (path, target)).map_err(|error| read_error(&full, &error))
+        })
+        .collect()
+}
+
+/// The entries under `root` that are of the `wanted` kind and that `skipped` does not accept; `unread` says whether the walk goes on
 /// past a folder or an entry that cannot be read.
 fn walked<Stop>(
     root: &Path,
     skipped: impl Fn(&str) -> bool,
+    wanted: impl Fn(&FileType) -> bool,
     mut unread: impl FnMut(&Path, Error) -> Result<(), Stop>,
 ) -> Result<Vec<String>, Stop> {
     let mut found = Vec::new();
@@ -56,7 +73,7 @@ fn walked<Stop>(
             let Some(path) = relative(root, &entry.path()).filter(|path| !skipped(path)) else { continue };
             if kind.is_dir() && entry.file_name() != SKIPPED_FOLDER {
                 folders.push(entry.path());
-            } else if kind.is_file() {
+            } else if wanted(&kind) {
                 found.push(path);
             }
         }
@@ -92,6 +109,7 @@ pub fn listed_readable_files(root: &Path, read: &[String]) -> (Vec<String>, Vec<
     let walk: Result<_, Infallible> = walked(
         root,
         |path| by_git.contains(path),
+        FileType::is_file,
         |path, _| {
             let inside = relative(root, path).filter(|inside| !inside.is_empty());
             shut.push(inside.unwrap_or_else(|| path.display().to_string()));
@@ -193,12 +211,6 @@ pub fn write_new_text(path: &Path, text: &str) -> Result<(), Error> {
             }
             _ => read_error(path, &error),
         })
-}
-
-/// Content of the running program; `None` when the system does not give it.
-#[must_use]
-pub fn running_program() -> Option<Vec<u8>> {
-    std::env::current_exe().and_then(fs::read).ok()
 }
 
 /// Whether `path`, relative to `root`, is a regular file reached through no symbolic link.

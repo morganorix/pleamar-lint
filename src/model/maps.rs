@@ -62,6 +62,11 @@ impl<'files> Maps<'files> {
         is_there
     }
 
+    /// Whether the run can tell which files exist besides those the rule is given.
+    pub(in crate::model) fn knows_files(&self) -> bool {
+        self.shared.is_file.is_some()
+    }
+
     /// Whether `path` of the project is a file, read by the run or not.
     #[must_use]
     pub fn is_file(&self, path: &str) -> bool {

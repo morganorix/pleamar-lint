@@ -278,5 +278,6 @@ fn kept_answers_do_not_pile_up() {
         fs::write(folder(&project).join(number.to_string()), "").unwrap();
     }
     answer(&project, &[], true);
-    assert_eq!(entries(&project), 1);
+    // Four fifths of the limit are left, and the new answer.
+    assert_eq!(entries(&project), 41);
 }

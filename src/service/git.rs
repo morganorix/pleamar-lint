@@ -2,11 +2,16 @@
 //! everything, so it is returned as a short text.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 /// Changed line numbers of one file: in the base, then now.
 pub type ChangedLines = (BTreeSet<usize>, BTreeSet<usize>);
+
+/// A key of the configuration of git, and its value.
+type Setting = (OsString, &'static str);
 
 /// The repository holding the project folder.
 #[derive(Debug, Clone)]
@@ -49,7 +54,7 @@ impl Repository {
     ///
     /// Git refusing the comparison.
     pub fn changed(&self, base: &str) -> Result<BTreeSet<String>, String> {
-        let mut found = listed(&self.run(&["diff", "--name-only", "--no-renames", "--relative", "-z", base, "--"])?);
+        let mut found = listed(&self.compared(&["--name-only", "--no-renames", "--relative", "-z", base, "--"])?);
         found.extend(listed(&self.run(&["ls-files", "--others", "--exclude-standard", "-z"])?));
         Ok(found)
     }
@@ -95,15 +100,10 @@ impl Repository {
     ///
     /// Git refusing the comparison.
     pub fn changed_lines(&self, base: &str) -> Result<BTreeMap<String, ChangedLines>, String> {
-        let diff = self.run(&[
-            "-c",
-            "core.quotePath=false",
-            "diff",
+        let diff = self.compared(&[
             "--unified=0",
             "--no-renames",
             "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             "--relative",
@@ -163,6 +163,43 @@ impl Repository {
     fn run(&self, arguments: &[&str]) -> Result<String, String> {
         run(&self.root, arguments)
     }
+
+    /// `git diff` with the files of the working copy as they are: `git` would run the filters that its configuration
+    /// names, those of the submodules too, to compare a file whose date changed.
+    fn compared(&self, arguments: &[&str]) -> Result<String, String> {
+        let mut settings = stopped_programs(&self.root)?;
+        settings.push(("core.quotePath".into(), "false"));
+        let arguments: Vec<&str> = ["diff", "--ignore-submodules=all", "--no-ext-diff", "--no-textconv"]
+            .iter()
+            .chain(arguments)
+            .copied()
+            .collect();
+        answered(command(&self.root, &arguments, settings)).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// The settings that stop the filters and the hooks named by the configuration of the project. A name is kept as the
+/// bytes that git gave: written another way, it would be the name of another filter.
+fn stopped_programs(root: &Path) -> Result<Vec<Setting>, String> {
+    let keys = output(root, &["config", "--null", "--name-only", "--list"])?;
+    let named: BTreeSet<&[u8]> = keys
+        .split(|byte| *byte == 0)
+        .filter_map(|key| key.get(..key.iter().rposition(|byte| *byte == b'.')?))
+        .collect();
+    let mut settings = Vec::new();
+    for name in named {
+        let stops = if name.starts_with(b"filter.") {
+            &[("clean", ""), ("process", ""), ("required", "false")][..]
+        } else if name.starts_with(b"hook.") {
+            &[("enabled", "false")]
+        } else {
+            continue;
+        };
+        settings.extend(
+            stops.iter().map(|(key, value)| (OsString::from_vec([name, b".", key.as_bytes()].concat()), *value)),
+        );
+    }
+    Ok(settings)
 }
 
 /// Changed line numbers of each file of a `git diff --unified=0`.
@@ -213,22 +250,56 @@ pub fn common_folder(root: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(found.trim_end_matches('\n')))
 }
 
+/// The top of the working copy that holds `folder`, and the common folder of its repository. Only the folders tell it:
+/// git gives variables to the programs that its hooks run, and with them it answers for another folder.
+#[must_use]
+pub fn working_copy(folder: &Path) -> Option<(PathBuf, PathBuf)> {
+    let arguments = ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"];
+    let mut asked = command(folder, &arguments, Vec::new());
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
+        asked.env_remove(name);
+    }
+    // A name that is not UTF-8 gives a path that does not exist: the agreement then holds for the folder alone.
+    let found = String::from_utf8_lossy(&answered(asked).ok()?).into_owned();
+    let mut paths = found.lines();
+    // A path that holds a line break cannot be told from two.
+    let (top, common) = (paths.next()?, paths.next()?);
+    paths.next().is_none().then(|| (PathBuf::from(top), PathBuf::from(common)))
+}
+
 fn run(root: &Path, arguments: &[&str]) -> Result<String, String> {
     output(root, arguments).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn output(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .arg("--literal-pathspecs")
-        .args(arguments)
-        .output()
-        .map_err(|error| format!("git failed: {error}"))?;
-    if output.status.success() {
-        return Ok(output.stdout);
+    answered(command(root, arguments, Vec::new()))
+}
+
+/// `git` in `root`, with `settings` that win over the configuration of the project. They go through the environment:
+/// `-c` cuts a name at its first `=`, so a filter `a=b` would keep its program.
+fn command(root: &Path, arguments: &[&str], mut settings: Vec<Setting>) -> Command {
+    // No program that the configuration of the project names.
+    settings.extend([("core.fsmonitor".into(), "false"), ("core.hooksPath".into(), "/dev/null")]);
+    // Those that the user gives the same way stay.
+    let given: usize = std::env::var("GIT_CONFIG_COUNT").ok().and_then(|count| count.parse().ok()).unwrap_or(0);
+    let mut command = Command::new("git");
+    command.env("GIT_CONFIG_COUNT", (given + settings.len()).to_string());
+    for (number, (key, value)) in (given..).zip(settings) {
+        command.env(format!("GIT_CONFIG_KEY_{number}"), key).env(format!("GIT_CONFIG_VALUE_{number}"), value);
     }
-    let error = String::from_utf8_lossy(&output.stderr);
+    // Nor one that brings an object missing from a partial clone: an old git only knows the second.
+    command.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "");
+    command.arg("-C").arg(root).arg("--literal-pathspecs").args(arguments);
+    command
+}
+
+/// The standard output of `command`, or the first line of its error.
+fn answered(mut command: Command) -> Result<Vec<u8>, String> {
+    let Output { status, stdout, stderr } = command.output().map_err(|error| format!("git failed: {error}"))?;
+    if status.success() {
+        return Ok(stdout);
+    }
+    let error = String::from_utf8_lossy(&stderr);
     Err(format!("git failed: {}", error.lines().next().unwrap_or("no message")))
 }
 

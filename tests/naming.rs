@@ -18,8 +18,19 @@ const ABBREVIATIONS: &[&str] = &[
 ];
 
 /// Names owned by `std` or a dependency: allowed anywhere.
-const EXTERNAL: &[&str] =
-    &["CurDir", "DirBuilder", "DirBuilderExt", "Ipv4Addr", "PathBuf", "as_str", "fmt", "from_str", "str"];
+const EXTERNAL: &[&str] = &[
+    "CurDir",
+    "DirBuilder",
+    "DirBuilderExt",
+    "IpAddr",
+    "Ipv4Addr",
+    "OsStrExt",
+    "PathBuf",
+    "as_str",
+    "fmt",
+    "from_str",
+    "str",
+];
 
 /// Names of `std` or a dependency allowed only as a member (`value.len()`, `#[cfg(…)]`, `std::env::args_os`):
 /// the same word naming a variable of the project fails.
@@ -27,12 +38,14 @@ const EXTERNAL_MEMBERS: &[&str] = &[
     "arg",
     "args",
     "args_os",
+    "as_os_str",
     "cfg",
     "checked_sub",
     "create_dir",
     "create_dir_all",
     "current_dir",
     "dev",
+    "from_secs",
     "get_or_init",
     "include_str",
     "is_dir",
@@ -46,6 +59,7 @@ const EXTERNAL_MEMBERS: &[&str] = &[
     "saturating_sub",
     "temp_dir",
     "to_path_buf",
+    "to_str",
 ];
 
 fn rust_files(folder: &Path, out: &mut Vec<PathBuf>) {

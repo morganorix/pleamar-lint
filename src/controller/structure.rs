@@ -23,7 +23,7 @@ use crate::model::{ReadFile, hidden_in};
 use crate::service::cache::Cache;
 use crate::service::configuration::written_in;
 use crate::service::cores::spare_a_core;
-use crate::service::files::{listed_files, listed_readable_files, read_text_if_present, running_program};
+use crate::service::files::{listed_files, listed_readable_files, read_text_if_present};
 use crate::service::git::Repository;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -64,8 +64,9 @@ pub fn run(
     // Without the content of the program, a changed program could not be told: no cache then.
     let repository = cache.then(|| Repository::open(root).ok()).flatten();
     let kept = repository.and_then(|repository| {
-        let program = running_program()?;
-        Some((Cache::new(&repository.data_folder), key(&program, format, &inputs)))
+        let cache = Cache::new(&repository.data_folder);
+        let key = key(cache.running_program()?, format, &inputs);
+        Some((cache, key))
     });
     if let Some(lines) = kept.as_ref().and_then(|(cache, key)| cache.structure(key)) {
         return Ok(lines);
@@ -173,7 +174,7 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
 /// - the text of the baseline, or that it does not count.
 ///
 /// The dates of the files are not part of it: only what is read is.
-fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
+fn key(program: String, format: Format, inputs: &Inputs) -> String {
     // `written`, `ordering` and `left_out` follow from the others.
     let Inputs {
         shown,
@@ -190,7 +191,7 @@ fn key(program: &[u8], format: Format, inputs: &Inputs) -> String {
         baseline,
     } = inputs;
     let form = if format == Format::Json { "json" } else { "text" };
-    let mut parts = vec![fingerprint(program), form.to_owned(), shown.clone()];
+    let mut parts = vec![program, form.to_owned(), shown.clone()];
     // Each list starts with its length, so that none can be taken for the next one.
     for optional in [configuration, baseline] {
         parts.push(usize::from(optional.is_some()).to_string());

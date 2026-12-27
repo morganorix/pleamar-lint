@@ -210,6 +210,15 @@ fn dry_run_shows_the_difference_and_writes_nothing() {
 }
 
 #[test]
+fn dry_run_keeps_the_ends_of_windows_lines() {
+    let useless = "local a = 1 -- pleamar-lint: allow whitespace -- old";
+    let project = project("dry-windows", &[("a.luau", &format!("{useless}\r\nreturn a\r\n"))]);
+    let (code, shown) = project.run(&["--fix", "--dry-run", "--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains(&format!("-{useless}\r\n+local a = 1\r\n return a\r\n")), "{shown:?}");
+}
+
+#[test]
 fn wrong_options_are_refused() {
     let project = project("usage", &[]);
     for arguments in [

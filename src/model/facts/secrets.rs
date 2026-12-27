@@ -34,13 +34,18 @@ const fn is_base_32(letter: char) -> bool {
     letter.is_ascii_uppercase() || matches!(letter, '2'..='7')
 }
 
-const KEYS: [Form; 6] = [
+const KEYS: [Form; 11] = [
     Form { kind: "GitHub token", start: "ghp_", length: 36..=255, holds: is_letter_or_digit },
     Form { kind: "GitHub token", start: "github_pat_", length: 82..=255, holds: is_word },
     Form { kind: "GitLab token", start: "glpat-", length: 20..=300, holds: is_word_or_dash },
     Form { kind: "AWS key", start: "AKIA", length: 16..=16, holds: is_base_32 },
+    Form { kind: "AWS key", start: "ASIA", length: 16..=16, holds: is_base_32 },
     Form { kind: "Slack token", start: "xoxb-", length: 40..=255, holds: is_word_or_dash },
+    Form { kind: "Slack token", start: "xoxp-", length: 40..=255, holds: is_word_or_dash },
     Form { kind: "Anthropic key", start: "sk-ant-", length: 80..=255, holds: is_word_or_dash },
+    Form { kind: "OpenAI key", start: "sk-proj-", length: 40..=255, holds: is_word_or_dash },
+    Form { kind: "Google key", start: "AIza", length: 35..=35, holds: is_word_or_dash },
+    Form { kind: "Stripe key", start: "sk_live_", length: 24..=255, holds: is_letter_or_digit },
 ];
 
 const PRIVATE_KEY: &str = "private key";

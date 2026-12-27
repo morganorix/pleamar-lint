@@ -49,6 +49,30 @@ files = ["**/*.plm", "**/*.luau", "**/*.sh"]   # add the scripts without the ext
 [rules.written-secret]
 files = ["**/*.plm", "**/*.luau", "**/*.sh"]   # and any other file that is written by hand
 
+[rules.missing-permission]
+files = ["**/*.plm", "**/*.luau"]
+
+[rules.refused-argument]
+files = ["**/*.plm", "**/*.luau"]
+
+[rules.unknown-name]
+files = ["**/*.plm", "**/*.luau"]
+
+[rules.idle-property]
+files = ["**/*.plm"]
+
+# Only asks.
+[rules.accessible-control]
+files = ["**/*.plm"]
+
+# Only asks.
+[rules.missing-keyboard]
+files = ["**/*.plm", "**/*.luau"]
+
+# Only asks.
+[rules.unguarded-control]
+files = ["**/*.plm", "**/*.luau"]
+
 [rules.unused-permission]
 files = ["**/*.plm", "**/*.luau"]
 

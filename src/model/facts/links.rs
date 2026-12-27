@@ -99,9 +99,14 @@ impl<'files> Links<'files> {
     /// How to name the file that `path`, written in the file `from`, means when it is not given to
     /// the rule: its path from the root of the project, or `path` itself when there is none.
     pub(in crate::model) fn named(&self, from: usize, path: &str) -> String {
-        let from = self.files.get(from).map_or("", |source| source.path);
         let written = || path.to_owned();
-        if path.starts_with("lib:") { written() } else { joined(from, path).unwrap_or_else(written) }
+        if path.starts_with("lib:") { written() } else { self.path_from(from, path).unwrap_or_else(written) }
+    }
+
+    /// The path from the root of the project that `path`, written in the file `from`, means;
+    /// nothing when it leaves the project.
+    pub(in crate::model) fn path_from(&self, from: usize, path: &str) -> Option<String> {
+        joined(self.files.get(from)?.path, path)
     }
 
     /// The files that `path`, written in the file `from`, means: none when they are not given to

@@ -6,7 +6,7 @@
 //!
 //! Options: `listeners` (the names of the functions or methods that listen, `["on"]` by default).
 
-use crate::model::facts::names::{Declaration, SceneNames, UnreadNames};
+use crate::model::facts::names::{Declaration, SceneNames, UnreadNames, closest};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::maps::{Maps, logic};
@@ -19,36 +19,13 @@ use std::collections::BTreeSet;
 /// Name of the kind of rule.
 pub const NAME: &str = "unsent-event";
 
-/// The most letters that may differ between a name and the one it is likely meant to be.
-const CLOSE: usize = 2;
-
-/// How many letters must be added, removed or changed to make `other` from `name`.
-fn distance(name: &str, other: &str) -> usize {
-    let mut row: Vec<usize> = (0..=other.chars().count()).collect();
-    for (number, letter) in name.chars().enumerate() {
-        let mut next = vec![number + 1];
-        for (other_letter, pair) in other.chars().zip(row.windows(2)) {
-            let &[diagonal, above] = pair else { continue };
-            let left = next.last().copied().unwrap_or_default();
-            next.push((diagonal + usize::from(letter != other_letter)).min(above + 1).min(left + 1));
-        }
-        row = next;
-    }
-    row.last().copied().unwrap_or_default()
-}
-
 /// The question about an event that nothing declares.
 fn unknown_question(scene: &SceneNames, name: &str) -> String {
     let head = format!(
         "`{name}` is listened to, but no scene file declares this event and the engine does not send it by itself"
     );
-    let closest = scene
-        .events()
-        .map(|event| (distance(name, event), event))
-        .filter(|&(steps, event)| steps <= CLOSE && steps < event.len())
-        .min();
-    match closest {
-        Some((_, event)) => format!("{head}; closest declared: `{event}`: is that the one meant?"),
+    match closest(name, scene.events()) {
+        Some(event) => format!("{head}; closest declared: `{event}`: is that the one meant?"),
         None => format!("{head}: who sends it?"),
     }
 }

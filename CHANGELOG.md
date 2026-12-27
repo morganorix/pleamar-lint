@@ -4,6 +4,73 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - Unreleased
+
+### Security
+
+- The rules written by a project are a program: they are built and run only after you agree to it, once per project, with
+  the new `--trust`. Until then a check of such a project stops with exit code 2. A CI sets `LINT_TRUST=1`.
+- `cargo` builds these rules from their own folder, and no longer follows the `.cargo/config.toml` of the folder where the
+  lint is started.
+- The programs that the git configuration of a project can name (`core.fsmonitor`, filters, hooks, the download of a
+  partial clone) are not run any more. A file kept by git-lfs can then be seen as changed when only its date is, and a
+  partial clone that lacks an old version of a file is checked whole.
+- The control characters of a name or of a text read in a project are shown as `�`, as are those that turn the order of a
+  text: they could rewrite the terminal, or show a name as another.
+  `--scope` still gives the exact names.
+
+### Added
+
+- `written-secret` knows the keys of OpenAI (`sk-proj-`), Google (`AIza`) and Stripe (`sk_live_`), the temporary keys of
+  AWS (`ASIA`) and the user tokens of Slack (`xoxp-`).
+- New rule `missing-permission`: a program, a service, another scene, a machine or a variable that the logic uses and that
+  the `permissions` of its scene do not allow. The scene compiles, then the engine refuses the call. It also asks about
+  what is allowed too widely, such as `run: "sh"`. It acts only once `config.toml` names it.
+- New rule `refused-argument`: what a function of the engine is given and refuses while the scene runs. A file outside its
+  folder, a loudspeaker opened as a microphone, two commands in one `say`, an address instead of a file, a function sent
+  with an event. It also asks about an event sent without all that its declaration carries, which the engine never says.
+  It acts only once `config.toml` names it.
+- New rule `unknown-name`: a key that no keyboard gives, such as `on key Page_Up` (the engine says `Prior`), `on key Space`
+  or `held("A")`, for which nothing ever happens. It also asks about a zone, a field, a service, an action or an option
+  that nothing has, with the closest name. It acts only once `config.toml` names it.
+- New rule `missing-keyboard`: it asks about the keys that a scene waits for while none of its surfaces asks for the
+  keyboard. It acts only once `config.toml` names it.
+- New rule `accessible-control`: it asks about the zones and the fields that a screen reader cannot name, the toggles and
+  the tabs whose state is never told, and the sliders that it cannot turn. It acts only once `config.toml` names it.
+- New rule `idle-property`: a property that the engine reads and never uses where it is written, such as `tight: true` on
+  a text without a `width:`, `blend` outside a `body` or `anchor` on a window. It acts only once `config.toml` names it.
+- New rule `unguarded-control`, which only asks: a password shown as it is typed, a screen that locks and never opens
+  again, an answer to polkit, a deletion of everything or a payment that an agent could give in place of a person, an
+  answer to a pairing that does not name its question. It acts only once `config.toml` names it.
+- New rule `scene-check`: what `pleamar --check` says of each scene, in the file and on the line that it names. Its notes
+  are questions. Nothing is kept between two runs. It acts only once `config.toml` names it.
+- `ToolRule` has three new methods, each with a default: `runs_on`, `keeps_outputs` and `interpret_among`.
+- `unsafe-script` asks about what is typed in a secret field and given to a program as an argument, which any program of
+  the machine can read.
+- `file-dependency` asks about a Luau file that nothing loads (the engine only starts the logic that bears the name of its
+  scene, and what it requires) and about an image whose file is not there: the engine says nothing of either.
+- `redrawn-shape` has an option, `ask_unsure` (default `true`): `false` leaves out the questions that rest on numbers
+  alone, a component whose corner is unknown or measures equal without a common `let`. Nothing changes without it.
+- `--structure` gives the kinds of rules that `config.toml` does not name, and that check nothing (`unnamed_kinds` in
+  JSON).
+
+### Changed
+
+- A change of `config.toml` no longer makes every file be judged again: only those of the rules whose settings changed,
+  and a comment costs nothing. The first run after the update judges everything once.
+- Past 10 000 remembered results, those not used for the longest time are forgotten, instead of all.
+- A run reads its own program, and that of the rules of a project, only when they changed.
+- When the rules of a project are built, the build folders of crates that are gone are removed from the cache.
+
+### Fixed
+
+- `unsent-event` knows the events of a live document: `on("html:app", …)` is no longer asked about when the scene
+  declares `image app = html from page live`. A name that no such image has is still asked about, with the closest one.
+- `luau-types` knows `html.post`, `html.theme`, `html.restart` and the row of an event, `emit("tell", data, row)`, which
+  `pleamar --luau-types` does not declare.
+- When `pleamar --luau-types` or `luau-compile` fails, its first line that says something is told, and for the first the
+  signal that stopped it, if any.
+
 ## [0.3.0] - 2026-12-26
 
 This version checks how a project is built, not only how its lines are written:

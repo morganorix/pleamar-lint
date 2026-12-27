@@ -17,7 +17,12 @@ const MOTION: &str = "redrawn-motion";
 
 /// The findings of the rule `name` on `files`, in order.
 fn found(name: &str, files: &[(&str, &str)]) -> Vec<Finding> {
-    let text = format!("[rules.{name}]\nfiles = [\"**/*.plm\"]\n");
+    found_with(name, "", files)
+}
+
+/// The findings of the rule `name` with these `options`, in order.
+fn found_with(name: &str, options: &str, files: &[(&str, &str)]) -> Vec<Finding> {
+    let text = format!("[rules.{name}]\nfiles = [\"**/*.plm\"]\n[rules.{name}.options]\n{options}\n");
     let rules = active_rules(&Configuration::parse(&text).unwrap());
     let rule = rules.first().unwrap();
     let sources: Vec<Source<'_>> = files.iter().map(|&(path, text)| Source { path, text }).collect();
@@ -320,6 +325,63 @@ fn equal_numbers_without_a_common_let_are_a_doubt() {
     let scene = "import \"k.plm\"\nscene S { let HALF = 20\n    Tag()\n    Two()\n    box { from: 5, 5; size: 2 * HALF, 20; corner: 4 }\n}\n";
     let findings = found(SHAPE, &[("k.plm", other), ("s.plm", scene)]);
     assert_eq!(lines(&findings), (vec![], vec![("s.plm", 5)]), "{findings:?}");
+}
+
+/// The findings of `redrawn-shape` as by default, then without the questions that rest on numbers alone.
+fn asked_and_not(library: &str, calls: &str, shapes: &str) -> [Vec<Finding>; 2] {
+    let scene = format!("scene S {{ let W = 40\n{calls}\n{shapes}\n}}\n{library}");
+    ["", "ask_unsure = false"].map(|options| found_with(SHAPE, options, &[("s.plm", &scene)]))
+}
+
+#[test]
+fn ask_unsure_false_leaves_out_an_unknown_corner_and_equal_numbers() {
+    let unknown = "component A() { size: W, 20\n children }";
+    let known = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
+    let bare = "box { from: 5, 5; size: 40, 20; corner: 4 }";
+    for (library, shape) in [(unknown, BOX), (known, bare)] {
+        let [asked, not_asked] = asked_and_not(library, "A()", shape);
+        assert_eq!(lines(&asked), (vec![], vec![("s.plm", 3)]), "{asked:?}");
+        assert!(not_asked.is_empty(), "{not_asked:?}");
+    }
+}
+
+#[test]
+fn ask_unsure_false_keeps_an_unknown_corner_when_the_component_writes_the_shape() {
+    // The face of `A` is unknown by its second shape, but its first one is the shape of the scene.
+    let library = "component A(r: number) { size: W, 20
+    box { from: 0, 0; size: W, 20; corner: 0 }
+    box { from: 0, 30; size: W, 20; corner: r } }";
+    let [asked, not_asked] = asked_and_not(library, "A(4)", "box { from: 5, 5; size: W, 20 }");
+    assert_eq!(lines(&asked), (vec![], vec![("s.plm", 3)]), "{asked:?}");
+    assert_eq!(asked, not_asked);
+}
+
+#[test]
+fn ask_unsure_false_keeps_the_faults_and_the_other_doubts() {
+    let known = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }";
+    let [asked, not_asked] = asked_and_not(known, "A()", BOX);
+    assert_eq!(lines(&asked), (vec![("s.plm", 3)], vec![]), "{asked:?}");
+    assert_eq!(asked, not_asked);
+    let two = format!("{known}\n{}", known.replace("component A", "component B"));
+    let [asked, not_asked] = asked_and_not(&two, "A()\nB()", BOX);
+    assert_eq!(lines(&asked).1.len(), 3, "{asked:?}");
+    assert_eq!(asked, not_asked);
+}
+
+#[test]
+fn ask_unsure_false_never_turns_a_question_into_a_fault() {
+    let library = "component A() { size: W, 20\n box { from: 0, 0; size: W, 20; corner: 4 } }
+component B() { size: W, 20\n children }";
+    let [asked, not_asked] = asked_and_not(library, "A()\nB()", BOX);
+    let at_scene = |findings: &[Finding]| findings.iter().find(|one| one.line == 4).cloned();
+    let question = at_scene(&asked).unwrap();
+    assert!(question.doubt && question.message.contains("`A`") && question.message.contains("`B`"), "{asked:?}");
+    assert_eq!(at_scene(&not_asked), Some(question));
+    // Beside two originals that are sure, the unknown one says nothing more: it is left out of the question.
+    let more = format!("{library}\ncomponent C() {{ size: W, 20\n box {{ from: 0, 0; size: W, 20; corner: 4 }} }}");
+    let [_, not_asked] = asked_and_not(&more, "A()\nB()\nC()", BOX);
+    let question = not_asked.iter().find(|one| one.line == 5).unwrap();
+    assert!(question.doubt && question.message.contains("`C`") && !question.message.contains("`B`"), "{not_asked:?}");
 }
 
 #[test]

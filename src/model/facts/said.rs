@@ -4,6 +4,7 @@
 use crate::core::path::extension;
 use crate::core::plm::tree::{Shape, Tree};
 use crate::core::plm::{Kind, Token, is_mark, name_of, written};
+use crate::model::facts::typed_fields::elements;
 use std::collections::BTreeSet;
 
 /// The `$` of a name made by a `repeat`, which the engine reads as a part of the name.
@@ -103,8 +104,18 @@ pub(in crate::model) struct Said {
     pub given: Option<Vec<String>>,
     pub names: Vec<String>,
     pub events: Vec<String>,
+    /// The images that run a document (`image app = html from page live`), which send events.
+    pub documents: Vec<String>,
+    /// What each event carries: the names between its parentheses.
+    pub carried: Vec<(String, Vec<String>)>,
+    /// The files of the images (`image fox = file "fox.png"`), each with its line.
+    pub pictures: Vec<(String, usize)>,
     /// The events declared with `->`.
     pub sent: BTreeSet<String>,
+    /// The fields to type in, and the instances of a component, which may be one.
+    pub fields: BTreeSet<String>,
+    /// The names in the headers of the elements.
+    pub shapes: BTreeSet<String>,
     pub models: BTreeSet<String>,
     /// The first part of the names that the engine makes for what is written here.
     pub engine_owned: BTreeSet<String>,
@@ -113,8 +124,10 @@ pub(in crate::model) struct Said {
     pub mounts: Vec<(String, usize)>,
     /// What each `permissions` block allows.
     pub permissions: Vec<Vec<Allowed>>,
-    /// The services of the engine that a `service` listens to.
-    pub services: BTreeSet<String>,
+    /// The services of the engine that a `service` listens to, each with its line.
+    pub services: Vec<(String, usize)>,
+    /// Whether the file is a scene: neither a library nor a part.
+    pub is_scene: bool,
     pub last_library: Option<String>,
     /// Libraries and surnames, which may be written before a name.
     pub owners: BTreeSet<String>,
@@ -146,6 +159,15 @@ fn is_sent(found: &[Token], position: usize) -> bool {
     is_mark(found.get(after), "->")
 }
 
+/// The names between the parentheses that open at `open`, if they do.
+fn carried(found: &[Token], open: usize) -> Vec<String> {
+    if !is_mark(found.get(open), "(") {
+        return Vec::new();
+    }
+    let inside = found.iter().skip(open + 1).take_while(|token| !matches!(token.kind, Kind::Mark(")")));
+    inside.filter_map(|token| name_of(Some(token))).map(str::to_owned).collect()
+}
+
 /// The position of the last token of the statement that holds the token at `from`.
 fn statement_end(found: &[Token], from: usize) -> usize {
     let mut depth = 0_usize;
@@ -159,6 +181,17 @@ fn statement_end(found: &[Token], from: usize) -> usize {
         }
     }
     found.len()
+}
+
+/// Whether the `image` at `position` is a document whose scripts run: `image app = html from page live`.
+fn is_live_document(found: &[Token], position: usize) -> bool {
+    let is_word = |ahead: usize, word: &str| name_of(found.get(position + ahead)) == Some(word);
+    let mut options =
+        found.iter().skip(position + 6).take_while(|token| !matches!(token.kind, Kind::Line | Kind::Mark(";" | "}")));
+    is_mark(found.get(position + 2), "=")
+        && is_word(3, "html")
+        && is_word(4, "from")
+        && options.any(|token| name_of(Some(token)) == Some("live"))
 }
 
 /// The position of the `}` that closes the first block opened after `from`.
@@ -216,6 +249,16 @@ impl Said {
         let words: Vec<Token> = tree.words_by_line().into_iter().map(|(word, _)| word).collect();
         let found = words.as_slice();
         let mut said = Self { given: given(tree), ..Self::default() };
+        for element in elements(tree) {
+            let mut names = element.words();
+            let Some(head) = names.next() else { continue };
+            let is_component = head.contains('.') || head.starts_with(|letter: char| letter.is_uppercase());
+            let given_names: Vec<String> = names.map(str::to_owned).collect();
+            if head == "input" || is_component {
+                said.fields.extend(given_names.iter().cloned());
+            }
+            said.shapes.extend(given_names);
+        }
         let mut depth = 0_usize;
         for (position, token) in found.iter().enumerate() {
             match token.kind {
@@ -290,9 +333,11 @@ impl Said {
                 self.joins.push(Joined { head: head.to_owned(), is_scene, path: path.to_owned(), surname, line });
             }
             "library" => self.library = next.map(str::to_owned),
+            "scene" if depth == 0 => self.is_scene = true,
             "event" => {
                 if let Some(name) = next {
                     self.events.push(name.to_owned());
+                    self.carried.push((name.to_owned(), carried(found, position + 2)));
                     if is_sent(found, position + 1) {
                         self.sent.insert(name.to_owned());
                     }
@@ -303,6 +348,11 @@ impl Said {
                 let is_declared = is_mark(found.get(position + 2), "=") || (self.library.is_some() && depth == 1);
                 self.names.extend(next.filter(|_| is_declared).map(str::to_owned));
             }
+            "image" if is_mark(found.get(position + 2), "=") && name_of(found.get(position + 3)) == Some("file") => {
+                let path = found.get(position + 4);
+                self.pictures.extend(written(path).zip(path).map(|(text, token)| (text.to_owned(), token.line)));
+            }
+            "image" if is_live_document(found, position) => self.documents.extend(next.map(str::to_owned)),
             "permissions" => self.permissions.push(allowed(found.get(position + 1..).unwrap_or_default())),
             _ if matches!(declaring(head), Some(Declaring::Written | Declaring::List)) => {
                 if let Some(name) = next {
@@ -315,7 +365,10 @@ impl Said {
             _ if declaring(head) == Some(Declaring::Owner) => {
                 match head {
                     "mount" => self.note_mounts(found.get(position + 1..).unwrap_or_default()),
-                    "service" => self.services.extend(next.map(str::to_owned)),
+                    "service" => {
+                        let line = found.get(position).map_or(0, |token| token.line);
+                        self.services.extend(next.map(|name| (name.to_owned(), line)));
+                    }
                     _ => {}
                 }
                 let statement = found.get(position + 1..statement_end(found, position)).unwrap_or_default();

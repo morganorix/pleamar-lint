@@ -1,8 +1,9 @@
 //! `unsafe-script`: what a script does that lets others act on the machine. Three faults: a download
 //! given to an interpreter (`curl … | sh`, `bash -c "$(curl …)"`, CWE-494), a download that does not
 //! check who answers (`curl -k`, `wget --no-check-certificate`, CWE-295), a file that everyone may
-//! write (`chmod 777`, `chmod o+w`, CWE-732). One doubt: an address in `http://`, which anyone on the
-//! way can read and change (CWE-319).
+//! write (`chmod 777`, `chmod o+w`, CWE-732). A doubt: an address in `http://`, which anyone on the
+//! way can read and change (CWE-319). Another: what is typed in a secret field and given as an argument
+//! (CWE-214).
 //!
 //! It reads the shell scripts, the scripts written in the Luau for a shell (`run("sh", { "-c", "…" })`),
 //! the programs that the Luau starts itself (`run("curl", { … })`) and the `launch "…"` of the scenes.
@@ -14,8 +15,11 @@ use crate::core::path::extension;
 use crate::core::plm::Kind;
 use crate::core::script::is_shell;
 use crate::core::shell::{Command, Redirection, Word, commands};
+use crate::model::ReadFile;
 use crate::model::facts::commands::{Interpreter, Script, launches, starts};
+use crate::model::facts::engine_calls::engine_calls;
 use crate::model::facts::luau_project::Project;
+use crate::model::facts::typed_fields::{Marked, elements, handlers, typed_in};
 use crate::model::finding::LineFinding;
 use crate::model::level::Level;
 use crate::model::maps::{Maps, logic};
@@ -25,6 +29,7 @@ use crate::model::source::Source;
 use core::net::Ipv4Addr;
 use serde::Deserialize;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// Name of the kind of rule.
 pub const NAME: &str = "unsafe-script";
@@ -392,6 +397,31 @@ fn faults_of_logic(project: &Project<'_, '_>, runners: &BTreeSet<String>) -> Vec
     found
 }
 
+/// What to say of the programs that receive as an argument what is typed in one of the fields `secrets`.
+fn typed_secrets(
+    project: &Project<'_, '_>,
+    runners: &BTreeSet<String>,
+    secrets: &BTreeSet<&str>,
+) -> Vec<(usize, LineFinding)> {
+    if secrets.is_empty() {
+        return Vec::new();
+    }
+    let handlers = handlers(project, &engine_calls(project));
+    let mut found = Vec::new();
+    for start in starts(project, runners) {
+        let given = start.lists.iter().flatten().flat_map(|list| &list.items);
+        let typed: BTreeSet<String> = given.flat_map(|&place| typed_in(project, &handlers, place)).collect();
+        found.extend(typed.iter().filter(|name| secrets.contains(name.as_str())).map(|name| {
+            let message = format!(
+                "`{}` receives as an argument what is typed in the secret field `{name}`: any program of the machine can read the arguments of another. Can it be given on the input (`input = …`) instead?",
+                start.program
+            );
+            (start.file, LineFinding::doubt(start.line, message))
+        }));
+    }
+    found
+}
+
 /// Options of `unsafe-script`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -441,7 +471,11 @@ impl ReadingRule for UnsafeScript {
         let reads = maps.cut(files);
         let logic = logic(&reads);
         let project = Project::new(logic.iter().map(|(_, file)| (file.code(), file.script())).collect());
-        let started = faults_of_logic(&project, &self.runners).into_iter();
+        let is_scene = |file: &&Arc<ReadFile<'files>>| extension(file.source().path) == Some("plm");
+        let fields = reads.iter().filter(is_scene).flat_map(|file| elements(file.scene()));
+        let secrets = fields.filter(Marked::is_secret).filter_map(|one| one.field()).collect();
+        let typed = typed_secrets(&project, &self.runners, &secrets);
+        let started = faults_of_logic(&project, &self.runners).into_iter().chain(typed);
         let mut findings: Vec<_> = started.filter_map(|(file, one)| Some((logic.get(file)?.0, one))).collect();
         for (index, file) in reads.iter().enumerate() {
             let source = file.source();

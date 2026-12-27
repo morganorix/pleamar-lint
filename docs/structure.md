@@ -15,8 +15,8 @@ line or a file that cannot be read.
 In a git repository the answer is kept under `$(git rev-parse --git-dir)/pleamar-lint/structure/`, one for each form
 (text, JSON), and given back while nothing that can change it has changed: the program, the listed files and the
 content of those read, the configuration and its path, what cannot be read, the baseline. A date alone changes
-nothing. `LINT_CACHE=0` neither reads nor writes it, a run in error is not kept, and past 50 answers all are
-forgotten. Without a repository nothing is kept.
+nothing. `LINT_CACHE=0` neither reads nor writes it, a run in error is not kept, and past 50 answers those
+not used for the longest time are forgotten, down to 40. Without a repository nothing is kept.
 
 It needs no `config.toml`. When there is one, `[project] ignore` is respected, and the file itself is judged ([The configuration](#the-configuration)). `--structure` goes with no other
 action, nor with `--all`, `--scope`, `--fix`, `--write-baseline` or `--format github`.
@@ -595,6 +595,12 @@ Each remark gives `config.toml:line`, what is seen, why it counts and a correcti
   such as `*Test.luau`, an absolute path, a path in `~/` and one that starts with a variable, such as `$HOME/a.plm`,
   name none).
 
+### Kinds of rules that are not named
+
+A kind of rule checks nothing until the configuration has a rule of that kind, so a new version of the lint changes no
+project by its new kinds. One line gives those that no rule has, by its name or its `kind`; a rule turned off with
+`enabled = false` counts as named. [rules.md](rules.md) says what each one checks.
+
 ### Kept on purpose
 
 A remark is a choice when a comment is written on the line it is about, just above it, or above the header of its
@@ -602,5 +608,6 @@ rule: it is then only counted (`N kept on purpose, with a comment`). This never 
 the analysis.
 
 In JSON, the same is in `configuration`: `path`, `found`, `ignored_files`, `reached`, `remarks` (`line`, `null` when
-the configuration has no line for it, `seen`, `why`, `fix`), `more`, `kept`, `notes`. Each entry of `scenes` gives in
+the configuration has no line for it, `seen`, `why`, `fix`), `more`, `kept`, `notes`,
+`unnamed_kinds`. Each entry of `scenes` gives in
 `ignored` the ignored files it reaches.

@@ -17,6 +17,7 @@ Options:
   --write-baseline         note the faults already there, from the whole project
   --plan                   write the plan of the rules in report mode
   --init                   write a starting configuration
+  --trust                  show the rules written by the project, and ask for your agreement to run them
   --structure              show how the project is built, and the first step for its common values
   --rename MAP             replace whole names as MAP says
   --fix [FILE...]          correct what can be proven (trailing spaces, useless exceptions,
@@ -32,6 +33,7 @@ Variables:
   LINT_ADD=\"FILE FILE\"     add files to the scope
   LINT_CACHE=0             do not use the remembered results
   LINT_FAILURES=1          run only the rules that failed last time
+  LINT_TRUST=1             run the rules written by the project without your agreement (for a CI)
 
 Exit codes:
   0  green, or done

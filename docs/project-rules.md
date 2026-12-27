@@ -6,15 +6,41 @@ configuration: `<project>/.pleamar-lint/rules/`. Its rules run like those of the
 
 ## How it runs
 
-Running `pleamar-lint` on a project with such a crate runs the code of that project (its `build.rs`, its
-binary): do not run it on a project you do not trust.
+The rules of a project are a program: its `build.rs` and its binary run with your rights. So they never run before you
+agree to it, once per project:
+
+```sh
+pleamar-lint --trust [ROOT]
+```
+
+- It shows the files of the crate, its links with what they point to, and what `cargo` follows elsewhere to build it:
+  `.cargo/config.toml`, `rust-toolchain.toml`, a `Cargo.toml` above, the paths that its own `Cargo.toml` names. Read
+  them, then answer `y`. What these paths name in turn is not shown.
+- It needs a terminal, so that nothing agrees by accident. This stops no program that means to: whatever runs as you can
+  make a terminal, or write the agreement itself.
+- Until then, a check stops with one line and exit code 2: neither `cargo` nor a binary already built is run. A project
+  without such a crate needs no agreement.
+- The agreement is kept outside the project, in `$XDG_STATE_HOME/pleamar-lint/trusted/`, else
+  `~/.local/state/pleamar-lint/trusted/`: one file, whose text names the crate; remove it to take the agreement back.
+- It holds for this crate in this repository and its worktrees; without git (2.31 at least), for the path of the crate.
+  `git worktree prune` forgets the worktrees that you removed by hand: another folder put at their place would share it.
+- **It also covers what the crate becomes**: after a `git pull`, the new code of the rules runs without another
+  question, as after a change of branch. Read what changes in `.pleamar-lint/rules/` as you would read any program, and
+  in what `--trust` showed elsewhere: `.cargo/config.toml`, `rust-toolchain.toml`, the dependencies by path.
+- `LINT_TRUST=1` runs the rules without agreement, for a CI. It protects from nothing: whoever can set the variables of
+  the lint, an agent for instance, can set this one.
 
 - When `rules/Cargo.toml` exists next to the configuration file, `pleamar-lint` builds the crate with
-  `nice -n 19 cargo build --release -j 2`, then runs its binary with the same arguments and variables: the output
+  `nice -n 19 cargo build --release -j 2`, run in the folder of the crate, then runs its binary with the same arguments and variables: the output
   and exit code are those of that binary.
+- That binary holds the version of `pleamar-lint` that its `Cargo.toml` depends on, and answers for every rule, not only
+  those of the project: to follow an update of the program, update this dependency too.
 - The build goes to `<git common folder>/pleamar-lint/<crate>/` of the project (inside `.git`, never
   tracked); without git, to `$XDG_CACHE_HOME/pleamar-lint/<crate>/`, else `$HOME/.cache/pleamar-lint/<crate>/`.
   `<crate>` is a fingerprint of the crate path: two worktrees never share a build.
+- The build folder holds the path of its crate (file `crate`). When a crate is built, the build folders whose crate is no
+  longer there (a removed worktree) are removed; one without this file, or whose path does not give the folder its name, is
+  left as it is.
 - That cache folder is created with mode 0700. One that belongs to another user, or is open to others, stops
   the run: one line, exit code 2.
 - A crate modified while it is built is not recorded as built: one `pleamar-lint: warning: …` line, and the next

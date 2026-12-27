@@ -1,10 +1,11 @@
 //! One run: configuration, files, rules; each file is read once and every rule that reads it runs on it.
 
 use crate::controller::arguments::{Request, Selection};
+use crate::controller::keys::Keys;
 use crate::controller::reading::read_into;
 use crate::controller::scope::decide;
 use crate::controller::structure::shown;
-use crate::core::fingerprint::fingerprint;
+use crate::core::fingerprint::{Fingerprints, fingerprint};
 use crate::core::parallel::{map_all, map_longest_first};
 use crate::model::ReadFile;
 use crate::model::baseline::{self, Baseline};
@@ -25,12 +26,10 @@ use crate::model::syntax;
 use crate::model::tool::ToolRule;
 use crate::service::cache::{Cache, KeptResult, LastRun};
 use crate::service::cores::spare_a_core;
-use crate::service::files::{
-    is_folder, listed_files, read_text, read_text_if_present, running_program, write_text_atomically,
-};
+use crate::service::files::{is_folder, listed_files, read_text, read_text_if_present, write_text_atomically};
 use crate::service::git::Repository;
-use crate::service::project_rules;
 use crate::service::tools::{self, Definitions, Environment};
+use crate::service::user_folders;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a run gives.
@@ -168,7 +167,7 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
     let cache = repository.as_ref().ok().map(|repository| Cache::new(&repository.data_folder));
     let last = cache.as_ref().and_then(Cache::last_run);
     // Without the content of the program, a changed rule could not be told: no cache then.
-    let program = cache.as_ref().and_then(|_| running_program()).map(|content| fingerprint(&content));
+    let program = cache.as_ref().and_then(Cache::running_program);
     let mut current = LastRun {
         binary: program.clone().unwrap_or_default(),
         configuration: fingerprint(text.as_bytes()),
@@ -194,14 +193,14 @@ pub fn run_with(request: &Request, project: &[Kind]) -> Result<Outcome, Error> {
         retry_failures(last, &mut rules, &mut decision.scope, &mut decision.summary, &project, &settings);
     }
 
-    let usable = cache.as_ref().filter(|_| request.cache && program.is_some() && !request.plan);
+    let usable = cache.as_ref().zip(program.as_deref()).filter(|_| request.cache && !request.plan);
     // Definitions need a folder even without git; outputs are kept only where results are.
     let storage = match &cache {
         Some(cache) => cache.clone(),
-        None => Cache::new(&project_rules::user_cache_folder()?),
+        None => Cache::new(&user_folders::user_cache_folder()?),
     };
     let remembered = Remembered {
-        results: usable.map(|cache| (cache, &current)),
+        results: usable,
         storage: &storage,
         outputs: request.cache && cache.is_some() && !request.plan,
         every_rule: retried.is_none() && !request.write_baseline,
@@ -378,8 +377,8 @@ fn listed(scope: Option<Scope>, summary: Summary, project: Vec<String>) -> Outco
 
 /// What earlier runs left that this one may use.
 struct Remembered<'run> {
-    /// The results of the rules, with the state of this run.
-    results: Option<(&'run Cache, &'run LastRun)>,
+    /// The results of the rules, with the fingerprint of this program.
+    results: Option<(&'run Cache, &'run str)>,
     /// Where the outputs of tools and the definitions are kept.
     storage: &'run Cache,
     /// Whether the outputs kept may be used.
@@ -408,7 +407,7 @@ fn check(
     remembered: &Remembered<'_>,
     texts: &mut BTreeMap<String, String>,
 ) -> Result<Checking, Error> {
-    let Remembered { results: cache, every_rule, .. } = *remembered;
+    let Remembered { results, every_rule, .. } = *remembered;
     let known_rules: &[&str] = &configuration.names();
     let mut files: BTreeMap<&str, Vec<ActiveRule>> = BTreeMap::new();
     for rule in rules {
@@ -416,7 +415,7 @@ fn check(
             files.entry(path).or_default().push(rule.clone());
         }
     }
-    // Reference files, read once: their texts for the rules, their fingerprints for the cache.
+    // Reference files, read once: their texts for the rules and for the cache.
     // Looked for in the whole project, even when only some files are checked.
     let whole_project = match request.selection {
         Selection::Files(_) if rules.iter().any(|rule| rule.has_references() || rule.rule().tool().is_some()) => {
@@ -442,8 +441,8 @@ fn check(
     let texts: &BTreeMap<String, String> = texts;
     let text_of = |path: &str| texts.get(path).map_or("", String::as_str);
     let sources: Vec<Source<'_>> = reference_paths.iter().map(|&path| Source { path, text: text_of(path) }).collect();
-    let references: BTreeMap<&str, String> =
-        sources.iter().map(|source| (source.path, fingerprint(source.text.as_bytes()))).collect();
+    let fingerprints = &Fingerprints::new(texts);
+    let keys = results.map(|(cache, program)| (cache, Keys::new(program, known_rules, rules, &sources, fingerprints)));
     let context = Context { known_rules, references: &sources };
     // Texts of the files read by a rule comparing several files, checked together at the end.
     let mut together: BTreeMap<&str, &str> = BTreeMap::new();
@@ -454,21 +453,7 @@ fn check(
     let checked = map_longest_first(&files, length, |(relative_path, file_rules)| {
         let relative_path = *relative_path;
         let text = text_of(relative_path);
-        let key = cache.map(|(cache, current)| {
-            let mut parts = vec![current.binary.clone(), current.configuration.clone(), relative_path.to_owned()];
-            parts.push(fingerprint(text.as_bytes()));
-            // The result of the rules that judged it: in another scope, others may read it.
-            for rule in file_rules.iter().filter(|rule| !rule.rule().several_files()) {
-                parts.push(rule.name().to_owned());
-                parts.extend(written_inputs(rule));
-            }
-            for (path, content) in &references {
-                if file_rules.iter().any(|rule| rule.refers_to(path)) {
-                    parts.extend([(*path).to_owned(), content.clone()]);
-                }
-            }
-            (cache, fingerprint(parts.join("\n").as_bytes()))
-        });
+        let key = keys.as_ref().map(|(cache, keys)| (*cache, keys.of_file(relative_path, text, file_rules)));
         let known = key.as_ref().and_then(|(cache, key)| {
             let names: Vec<&'static str> = file_rules.iter().map(ActiveRule::name).collect();
             cache.result(key, &names).map(|kept| kept.findings)
@@ -499,12 +484,12 @@ fn check(
             project: whole_project.as_deref().unwrap_or(project),
             storage: remembered.storage,
             use_outputs: remembered.outputs,
+            fingerprints,
         },
         texts: &together,
         maps: Maps::beside(|path| request.root.join(path).is_file()),
-        references: &references,
         known_rules,
-        results: cache,
+        results: keys.as_ref().map(|(cache, keys)| (*cache, keys)),
         every_rule,
     };
     let (findings, errors) = comparison.findings(rules);
@@ -545,10 +530,9 @@ struct Comparison<'run> {
     texts: &'run BTreeMap<&'run str, &'run str>,
     /// The maps the rules of the program build from them.
     maps: Maps<'run>,
-    /// Fingerprint of each reference file.
-    references: &'run BTreeMap<&'run str, String>,
     known_rules: &'run [&'run str],
-    results: Option<(&'run Cache, &'run LastRun)>,
+    /// The results kept, with their keys.
+    results: Option<(&'run Cache, &'run Keys<'run>)>,
     every_rule: bool,
 }
 
@@ -601,9 +585,7 @@ impl<'run> Comparison<'run> {
     /// the disk still has the same answers.
     fn findings_of(&self, rule: &ActiveRule, definitions: Option<&Definitions>) -> Result<Vec<Finding>, Error> {
         let files = self.files_of(rule);
-        let key = self.results.and_then(|(cache, current)| {
-            several_key(rule, &files, current, self.references).map(|key| (cache, fingerprint(key.as_bytes())))
-        });
+        let key = self.results.and_then(|(cache, keys)| Some((cache, keys.of_rule(rule, &files)?)));
         let holds = |kept: &KeptResult| kept.asked.iter().all(|(path, &is_there)| self.maps.is_file(path) == is_there);
         let kept = key.as_ref().and_then(|(cache, key)| cache.result(key, &[rule.name()]));
         if let Some(kept) = kept.filter(holds) {
@@ -631,42 +613,6 @@ impl<'run> Comparison<'run> {
             .filter_map(|path| self.texts.get(path).map(|&text| Source { path, text }))
             .collect()
     }
-}
-
-/// What the rule declares reading besides its files (`Rule::cache_inputs`), each text written with its
-/// length so that two lists of inputs cannot make the same key.
-fn written_inputs(rule: &ActiveRule) -> Vec<String> {
-    let inputs = rule.rule().cache_inputs().unwrap_or_default();
-    let mut written = vec![format!("inputs {}", inputs.len())];
-    written.extend(inputs.iter().map(|input| format!("{}:{input}", input.len())));
-    written
-}
-
-/// What the result of a rule comparing several files depends on: the program, the
-/// configuration (so the options), the rule, what it declares reading besides its files, and the
-/// path and fingerprint of each file it is given and of each reference. `None` when the rule does
-/// not declare its inputs: it is not cached.
-fn several_key(
-    rule: &ActiveRule,
-    files: &[Source<'_>],
-    current: &LastRun,
-    references: &BTreeMap<&str, String>,
-) -> Option<String> {
-    rule.rule().cache_inputs()?;
-    let mut parts =
-        vec!["several-files".to_owned(), current.binary.clone(), current.configuration.clone(), rule.name().to_owned()];
-    parts.extend(written_inputs(rule));
-    parts.push("files".to_owned());
-    for source in files {
-        parts.extend([source.path.to_owned(), fingerprint(source.text.as_bytes())]);
-    }
-    parts.push("references".to_owned());
-    for (path, content) in references {
-        if rule.refers_to(path) {
-            parts.extend([(*path).to_owned(), content.clone()]);
-        }
-    }
-    Some(parts.join("\n"))
 }
 
 /// The message of a read error, without its path (already given by the caller).

@@ -1,4 +1,4 @@
-//! The rules that run a tool (`shell-check`, `luau-types`), with small scripts for tools: the output,
+//! The rules that run a tool (`shell-check`, `luau-types`, `scene-check`), with small scripts for tools: the output,
 //! the exceptions and the baseline, what is kept between runs, and what a missing or broken tool does.
 //! The tests that need the real tools are ignored: `cargo test --test tools -- --ignored`.
 
@@ -45,6 +45,24 @@ exit 0
 /// The definitions are the scene itself.
 const FAKE_PLEAMAR: &str = "#!/bin/sh\necho run >> \"$FAKE_PLEAMAR_LOG\"\ncat \"$2\"\n";
 
+/// Like `pleamar --check`: an error for each line `BAD` of the scene and of `lib/part.plm` when the scene brings it, and
+/// a note for `NOTE`.
+const FAKE_CHECK: &str = r#"#!/bin/sh
+echo "$@" >> "$FAKE_PLEAMAR_LOG"
+[ "$1" = --check ] || exit 2
+grep -q CRASH "$2" && kill -9 $$
+name=$(basename "$2")
+grep -n NOTE "$2" | while IFS=: read -r number rest; do echo "note   · $name:$number: loose clip" >&2; done
+brought=
+grep -q 'include "lib/part.plm"' "$2" && brought=lib/part.plm
+found=$(grep -Hn BAD "$2" $brought | cut -d: -f1,2)
+[ -z "$found" ] && exit 0
+for one in $found; do printf '%s:5: unknown word\n   1 | BAD\n       ^\n\n' "$one" >&2; done
+echo "one error" >&2
+exit 1
+"#;
+
+const CHECK: &str = "[rules.scene-check]\nfiles = [\"**/*.plm\"]\n";
 const SHELL: &str = "[rules.shell-check]\nfiles = [\"bin/*.sh\"]\n";
 const LUAU: &str = "[rules.luau-types]\nfiles = [\"src/*.luau\"]\n[rules.luau-types.options]\nscene = \"menu.plm\"\n";
 
@@ -457,6 +475,47 @@ fn a_failing_pleamar_is_an_error() {
     assert!(shown.contains("luau-types") && shown.contains("failed"), "{shown}");
 }
 
+/// What the project says when its `pleamar` is `script`.
+fn said_with_pleamar(name: &str, script: &str) -> String {
+    let project = Project::new(name, LUAU);
+    project.write("src/a.luau", "emit(\"known\")\n");
+    project.script("tools/pleamar", script);
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    shown
+}
+
+#[test]
+fn the_first_line_that_says_something_is_the_cause_of_a_failing_pleamar() {
+    let shown = said_with_pleamar("blank-line", "#!/bin/sh\nprintf '\\n  \\nthe cause\\nmore\\n' >&2\nexit 3\n");
+    assert!(shown.contains("failed: the cause") && !shown.contains("more"), "{shown}");
+}
+
+#[test]
+fn a_pleamar_stopped_by_a_signal_is_told_with_its_number() {
+    let shown = said_with_pleamar("signal", "#!/bin/sh\nprintf '\\nstack overflow\\n' >&2\nkill -ABRT $$\n");
+    assert!(shown.contains("was stopped by signal 6: stack overflow"), "{shown}");
+}
+
+/// How many times `html` is declared in the definitions given to `luau-lsp`, when the engine writes `text`.
+fn html_declarations(name: &str, text: &str) -> usize {
+    let project = Project::new(name, LUAU);
+    project.write("src/a.luau", "emit(\"known\")\n");
+    project.write("menu.plm", text);
+    let keep = "#!/bin/sh\nfor argument; do case $argument in --definitions=*) cp \"${argument#--definitions=}\" seen ;; esac; done\n";
+    project.script("tools/luau-lsp", keep);
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
+    let seen = fs::read_to_string(project.0.join("seen")).unwrap();
+    seen.lines().filter(|line| line.starts_with("declare html:")).count()
+}
+
+#[test]
+fn the_functions_of_the_documents_are_declared_once() {
+    assert_eq!(html_declarations("html-absent", "known\n"), 1);
+    assert_eq!(html_declarations("html-present", "known\ndeclare html: {\n}\n"), 1);
+}
+
 /// A program downloaded into `<skill>/target/release/` runs the tools of `<skill>/vendor/`.
 #[test]
 fn a_program_placed_in_a_skill_folder_runs_the_tools_of_that_folder() {
@@ -495,6 +554,28 @@ fn real_tools_find_an_unquoted_variable_and_an_unknown_event() {
     assert_eq!(code, 1, "{shown}");
     assert!(shown.contains("bin/a.sh:3: shell-check: SC2086"), "{shown}");
     assert!(shown.contains("src/a.luau:2: luau-types: TypeError:"), "{shown}");
+}
+
+/// With the real tools: the row given to `emit` and the functions of `html` are known and checked, though
+/// `pleamar --luau-types` leaves them out. It fails when the engine writes the declaration of `emit` otherwise.
+#[test]
+#[ignore = "needs the real tools: vendor/install.sh, and pleamar (PLEAMAR)"]
+fn real_tools_know_the_row_of_an_event_and_the_functions_of_the_documents() {
+    let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/linux-x86_64");
+    let project = Project::new("real-html", LUAU);
+    project
+        .write("menu.plm", "scene Menu {\n    surface { size: 300, 60; anchor: top; margin: 60 }\n    event go\n}\n");
+    let calls = "html.post(\"app\", \"pong\", 1)\nhtml.post(\"app\", \"pong\")\nhtml.theme(\"app\", {})\nhtml.restart(\"app\")\n";
+    let wrong = "html.restart(1)\nhtml.close(\"app\")\nemit(1)\nemit(\"gone\")\nemit(\"go\", 1, 2)\n";
+    let emits = "emit(\"go\", { a = 1 }, \"r0\")\nemit(\"go\")\n";
+    project.write("src/a.luau", &format!("--!strict\n{calls}{emits}{wrong}"));
+    let pleamar = std::env::var_os("PLEAMAR").map(PathBuf::from).unwrap();
+    let (code, shown) =
+        project.run_with(&[("PLEAMAR_LINT_VENDOR", &vendor), ("PLEAMAR", &pleamar)], &["--all", "--each"]);
+    assert_eq!(code, 1, "{shown}");
+    let faults: Vec<&str> = shown.lines().filter(|line| line.contains(": luau-types: ")).collect();
+    let lines: Vec<&str> = faults.iter().filter_map(|fault| fault.split(':').nth(1)).collect();
+    assert_eq!(lines, ["8", "9", "10", "11", "12"], "{shown}");
 }
 
 /// A copy of `vendor/install.sh` in its own folder, run against a local mirror.
@@ -745,4 +826,60 @@ fn real_tools_agree_on_which_files_are_strict() {
     assert_eq!(asked.len(), 1, "{shown}");
     assert!(asked[0].contains("src/computed/a.luau:1:"), "{shown}");
     assert!(asked[0].contains("1 of 4 files not in strict mode, 1 of 4 files of unknown mode"), "{shown}");
+}
+
+/// A project whose `pleamar` is [`FAKE_CHECK`].
+fn checked(name: &str) -> Project {
+    let project = Project::new(name, CHECK);
+    project.script("tools/pleamar", FAKE_CHECK);
+    project.write("menu.plm", "scene Menu {\n    include \"lib/part.plm\"\n}\n");
+    project.write("lib/part.plm", "part {\n}\n");
+    project.write("lib/kit.plm", "library Kit {\n    BAD\n}\n");
+    project
+}
+
+#[test]
+fn scene_check_gives_the_scenes_alone_to_the_engine_at_each_run() {
+    let project = checked("check-scenes");
+    for runs in 1..=2 {
+        let (code, shown) = project.run(&["--all"]);
+        assert_eq!(code, 0, "{shown}");
+        assert_eq!(project.pleamar_runs(), runs, "nothing is kept, and a part or a library is no scene");
+    }
+    assert_eq!(fs::read_to_string(project.0.join("pleamar.log")).unwrap(), "--check ./menu.plm\n".repeat(2));
+}
+
+#[test]
+fn error_of_a_part_brought_by_two_scenes_is_told_once_in_the_part() {
+    let project = checked("check-part");
+    project.write("other.plm", "scene Other {\n    include \"lib/part.plm\"\n    BAD\n}\n");
+    project.write("lib/part.plm", "part {\n    BAD\n}\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    assert_eq!(shown.matches("lib/part.plm:2: scene-check: unknown word\n").count(), 1, "{shown}");
+    assert!(shown.contains("other.plm:3: scene-check: unknown word\n"), "{shown}");
+    project.write("lib/part.plm", "part {\n    // pleamar-lint: allow scene-check -- known\n    BAD\n}\n");
+    let (_, shown) = project.run(&["--all"]);
+    assert!(!shown.contains("lib/part.plm:"), "the exception is read in the part: {shown}");
+}
+
+#[test]
+fn note_of_the_engine_is_a_question_that_fails_nothing() {
+    let project = checked("check-note");
+    project.write("menu.plm", "scene Menu {\n    NOTE\n}\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.contains("menu.plm:2: scene-check: loose clip"), "{shown}");
+}
+
+#[test]
+fn engine_that_is_missing_or_dies_is_an_error() {
+    let project = checked("check-missing");
+    let (code, shown) = project.run_with(&[("PLEAMAR", Path::new("/nowhere/pleamar"))], &["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("`pleamar` not found; set PLEAMAR"), "{shown}");
+    project.write("menu.plm", "scene Menu {\n    CRASH\n}\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("pleamar was stopped by a signal on `menu.plm`"), "{shown}");
 }

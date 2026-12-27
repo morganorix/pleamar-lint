@@ -13,7 +13,7 @@ use crate::view::groups::{group_lines, option_lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::iter;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The unified diff of each `(path, before, after)` of `changes`, three lines of context.
 #[must_use]
@@ -303,6 +303,21 @@ pub fn written_line(added: usize, removed: usize, total: usize) -> String {
 #[must_use]
 pub fn started_line(configuration: &Path) -> String {
     format!("pleamar-lint: {} written: adapt it to the project, then run with --all", configuration.display())
+}
+
+/// What `--trust` shows before the question: the `files` of the crate of rules `folder`, then what `cargo` follows
+/// elsewhere.
+#[must_use]
+pub fn trust_lines(folder: &Path, files: &[String], followed: &[PathBuf]) -> Vec<String> {
+    let mut lines =
+        vec![format!("`{}` is a program, built with cargo, then run at each check. Its files:", folder.display())];
+    lines.extend(files.iter().map(|file| format!("  {file}")));
+    if !followed.is_empty() {
+        lines.push("Elsewhere, cargo also follows:".to_owned());
+        lines.extend(followed.iter().map(|path| format!("  {}", path.display())));
+    }
+    lines.push("Your agreement also covers its later changes, and the worktrees of its repository.".to_owned());
+    lines
 }
 
 /// The single line printed for `error`.

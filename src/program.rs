@@ -4,7 +4,7 @@
 
 use crate::controller::arguments::{self, Action, Information, Request};
 use crate::controller::runner::{self, Outcome};
-use crate::controller::{fix, proofs, rename, starter, structure};
+use crate::controller::{fix, proofs, rename, starter, structure, trust};
 use crate::model::arrangement::Detail;
 use crate::model::error::Error;
 use crate::model::format::Format;
@@ -15,9 +15,12 @@ use crate::view::choice::output_of;
 use crate::view::help::{help_lines, version_line};
 use crate::view::output::{Check, Printed};
 use crate::view::report::{
-    diff_lines, error_line, fixed_line, left_lines, plan_lines, proof_lines, rename_lines, started_line, written_line,
+    diff_lines, error_line, fixed_line, left_lines, plan_lines, proof_lines, rename_lines, started_line, trust_lines,
+    written_line,
 };
-use std::io::{ErrorKind, Write};
+use std::borrow::Cow;
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 /// `pleamar-lint`: runs the binary of the project rules when the project has a crate of rules
@@ -35,7 +38,7 @@ pub fn skill_main() -> ExitCode {
     if let Some(action) = &request.action {
         return perform(&request, action);
     }
-    match project_rules::binary(&request.configuration, &request.root) {
+    match project_rules::binary(&request.configuration, &request.root, request.is_trusted) {
         Ok(Some(built)) => delegate(&built),
         Ok(None) => check(&request, &[]),
         Err(error) => fail(&error_line(&error)),
@@ -96,7 +99,7 @@ fn check(request: &Request, project: &[Kind]) -> ExitCode {
 fn tell(lines: &[String]) {
     let mut output = std::io::stderr().lock();
     // Nowhere left to report a failure to write the error output.
-    let _ = lines.iter().try_for_each(|line| writeln!(output, "{line}"));
+    let _ = lines.iter().try_for_each(|line| writeln!(output, "{}", visible(line)));
 }
 
 /// The help or the version, printed when asked for.
@@ -108,12 +111,13 @@ fn informed() -> Option<ExitCode> {
     Some(print(&lines, ExitCode::SUCCESS))
 }
 
-/// Starts a configuration, shows the structure, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
+/// Starts a configuration, asks for an agreement, shows the structure, renames or proves: exit code 0 when done or proven, 1 when refused or not proven, 2 on error.
 fn perform(Request { root, configuration, format, cache, .. }: &Request, action: &Action) -> ExitCode {
     let done = match action {
         Action::Start => {
             starter::run(configuration).map(|()| (Printed::lines(vec![started_line(configuration)]), true))
         }
+        Action::Trust => ask_trust(configuration).map(|(line, is_given)| (Printed::lines(vec![line]), is_given)),
         Action::Structure => {
             // Only the standard output is kept: `--structure` writes nothing on the error output.
             let render = |structure::Report { map, advice, review }: &structure::Report| {
@@ -131,6 +135,38 @@ fn perform(Request { root, configuration, format, cache, .. }: &Request, action:
         Ok((printed, false)) => emit(&printed, ExitCode::from(1)),
         Err(error) => fail(&error_line(&error)),
     }
+}
+
+/// Shows what the rules of the project would run and asks for the agreement to it: the line that says how it ended,
+/// and whether nothing prevents them from running.
+fn ask_trust(configuration: &Path) -> Result<(String, bool), Error> {
+    let said = |line: &str| format!("pleamar-lint: {line}");
+    let Some(offer) = trust::offer(configuration)? else {
+        return Ok((said("this project has no rules of its own: nothing to agree to"), true));
+    };
+    if offer.is_given {
+        return Ok((said("you already agreed to run the rules of this project"), true));
+    }
+    // A program that runs the lint on its own has no terminal: it cannot agree instead of the user.
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err(Error::ProjectRules("`--trust` asks a question: type it in a terminal".to_owned()));
+    }
+    let failed = |error: std::io::Error| Error::ProjectRules(format!("no answer: {error}"));
+    let mut output = std::io::stdout();
+    // Nothing is asked about what could not be shown.
+    trust_lines(&offer.folder, &offer.files, &offer.followed)
+        .iter()
+        .try_for_each(|line| writeln!(output, "{}", visible(line)))
+        .and_then(|()| write!(output, "Run it from now on? [y/N] "))
+        .and_then(|()| output.flush())
+        .map_err(failed)?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(failed)?;
+    if !["y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+        return Ok((said("not agreed: nothing changed"), false));
+    }
+    trust::accept(&offer)?;
+    Ok((said("agreed: the rules of this project now run"), true))
 }
 
 /// The request of the command line and of the `LINT*` variables.
@@ -198,9 +234,10 @@ fn finish(request: &Request, outcome: Result<Outcome, Error>, fixed: Option<(usi
         Ok(Outcome::Listed { files, reason }) => {
             if let Some(reason) = reason {
                 // The list stays alone on the standard output; the reason is only information.
-                let _ = writeln!(std::io::stderr(), "scope: all ({reason})");
+                tell(&[format!("scope: all ({reason})")]);
             }
-            print(&files, ExitCode::SUCCESS)
+            // The exact names: scripts read them.
+            print_exactly(files.iter().map(|file| Cow::Borrowed(file.as_str())), ExitCode::SUCCESS)
         }
         Ok(Outcome::Written { added, removed, total }) => {
             print(&[written_line(added, removed, total)], ExitCode::SUCCESS)
@@ -219,10 +256,32 @@ fn finish(request: &Request, outcome: Result<Outcome, Error>, fixed: Option<(usi
     }
 }
 
-/// Writes `lines` on the standard output and returns `code`.
+/// Writes `lines`, made [`visible`], on the standard output and returns `code`.
 fn print(lines: &[String], code: ExitCode) -> ExitCode {
+    print_exactly(lines.iter().map(|line| visible(line)), code)
+}
+
+/// Writes `lines` on the standard output as they are and returns `code`.
+fn print_exactly<'a>(mut lines: impl Iterator<Item = Cow<'a, str>>, code: ExitCode) -> ExitCode {
     let mut output = std::io::stdout().lock();
-    written(lines.iter().try_for_each(|line| writeln!(output, "{line}")), code)
+    written(lines.try_for_each(|line| writeln!(output, "{line}")), code)
+}
+
+/// `line` with `\u{fffd}` in place of its control characters, tabulation aside, and of those that end a line or turn the
+/// order of a text: a name read in a project could otherwise move the cursor of the terminal, write a line that looks
+/// like one of the lint, or show itself as another name.
+fn visible(line: &str) -> Cow<'_, str> {
+    let is_hidden = |character: char| {
+        (character.is_control() && character != '\t')
+            || matches!(character, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    // The end of a Windows line changes nothing there, and `patch` needs it in what `--dry-run` shows.
+    let (text, end) = line.strip_suffix('\r').map_or((line, ""), |text| (text, "\r"));
+    if text.contains(is_hidden) {
+        Cow::Owned(format!("{}{end}", text.replace(is_hidden, "\u{fffd}")))
+    } else {
+        Cow::Borrowed(line)
+    }
 }
 
 /// `code`, unless the standard output could not be written.
@@ -249,13 +308,23 @@ fn utf8_arguments() -> Result<Vec<String>, Error> {
 /// Prints `line` on the error output and returns exit code 2.
 fn fail(line: &str) -> ExitCode {
     // Nowhere left to report a failure to write the error itself.
-    let _ = writeln!(std::io::stderr(), "{line}");
+    let _ = writeln!(std::io::stderr(), "{}", visible(line));
     ExitCode::from(2)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_control_character_never_reaches_the_terminal() {
+        assert_eq!(visible("a\u{1b}[2Jb\nc\rd\u{9b}e\tf é"), "a\u{fffd}[2Jb\u{fffd}c\u{fffd}d\u{fffd}e\tf é");
+        assert!(matches!(visible("plain\ttext"), Cow::Borrowed(_)));
+        assert_eq!(visible("a\u{202e}b\u{2066}c\u{2028}d"), "a\u{fffd}b\u{fffd}c\u{fffd}d");
+        // The end of a Windows line stays.
+        assert!(matches!(visible("+local a = 1\r"), Cow::Borrowed(_)));
+        assert_eq!(visible("a\rb\r"), "a\u{fffd}b\r");
+    }
 
     #[test]
     fn an_option_unknown_to_the_project_binary_is_named() {

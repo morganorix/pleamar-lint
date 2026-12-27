@@ -8,7 +8,7 @@ use crate::model::baseline::{self, Entry};
 use crate::model::configuration::{Setting, Written, WrittenRule};
 use crate::model::exception;
 use crate::model::orders::Layering;
-use crate::model::rules::{duplicate, function_length, literal_outside_let, nesting_depth, similar_code};
+use crate::model::rules::{duplicate, function_length, kind_names, literal_outside_let, nesting_depth, similar_code};
 use crate::model::structure::Construction;
 use crate::model::syntax;
 use crate::model::values::Judgement;
@@ -89,6 +89,8 @@ pub struct Review {
     pub kept: usize,
     /// What is only told: nothing to fix.
     pub notes: Vec<String>,
+    /// The kinds of rules of the program that it does not name: they check nothing.
+    pub unnamed_kinds: Vec<String>,
     /// The orders of the folders that it writes.
     pub layering: Layering,
 }
@@ -164,6 +166,7 @@ pub fn review(mut review: Review, facts: &Facts<'_>) -> Review {
         remarks.extend(frozen(rule, facts));
     }
     remarks.extend(noted(written, facts.baseline));
+    review.unnamed_kinds = unnamed_kinds(written);
     let before = remarks.len();
     remarks.retain(|remark| remark.gravity == Gravity::Distorts || !is_kept(&written.lines, remark));
     review.kept = before - remarks.len();
@@ -204,6 +207,15 @@ fn ignored_by_aside(written: &Written, review: &Review) -> Option<String> {
             first_of(&aside, 3),
         )
     })
+}
+
+/// The kinds of the program that no rule of the configuration has, turned off or not.
+fn unnamed_kinds(written: &Written) -> Vec<String> {
+    let mut kinds = kind_names();
+    for rule in &written.rules {
+        kinds.remove(rule.kind.as_str());
+    }
+    kinds.into_iter().map(str::to_owned).collect()
 }
 
 fn remark(rule: &WrittenRule, gravity: Gravity, line: usize, told: [String; 3]) -> Remark {

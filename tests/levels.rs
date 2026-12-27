@@ -8,7 +8,9 @@ use pleamar_lint::model::configuration::Configuration;
 use pleamar_lint::model::finding::LineFinding;
 use pleamar_lint::model::level::Level;
 use pleamar_lint::model::rule::Rule;
+use pleamar_lint::model::rules::kind_names;
 use repository::Project;
+use std::collections::BTreeSet;
 
 /// Every kind of rule with the options it requires, under its own name.
 const EVERY_KIND: &str = r#"
@@ -54,6 +56,8 @@ files = ["*"]
 [rules.same-value]
 files = ["*"]
 options = { values = [{ file = "a", pattern = '(a)' }, { file = "b", pattern = '(b)' }], message = "m" }
+[rules.scene-check]
+files = ["*"]
 [rules.shell-check]
 files = ["*"]
 [rules.similar-code]
@@ -64,9 +68,33 @@ files = ["*"]
 files = ["*"]
 [rules.unused-permission]
 files = ["*"]
+[rules.missing-permission]
+files = ["*"]
+[rules.refused-argument]
+files = ["*"]
+[rules.unknown-name]
+files = ["*"]
+[rules.accessible-control]
+files = ["*"]
+[rules.missing-keyboard]
+files = ["*"]
+[rules.idle-property]
+files = ["*"]
+[rules.unguarded-control]
+files = ["*"]
 [rules.unsafe-script]
 files = ["*"]
 [rules.unsent-event]
+files = ["*"]
+[rules.file-dependency]
+files = ["*"]
+[rules.layer-call]
+files = ["*"]
+[rules.redrawn-motion]
+files = ["*"]
+[rules.redrawn-shape]
+files = ["*"]
+[rules.suspicious-code]
 files = ["*"]
 [rules.whitespace]
 files = ["*"]
@@ -96,22 +124,43 @@ fn a_rule_without_its_own_level_is_medium() {
 #[test]
 fn each_kind_of_the_program_has_its_default_level() {
     let configuration = Configuration::parse(EVERY_KIND).unwrap();
+    assert_eq!(configuration.names().into_iter().collect::<BTreeSet<_>>(), kind_names(), "a kind is missing here");
     let expected: [(Level, &[&str]); 4] = [
         (Level::Critical, &["injected-command", "undeclared-write", "unsafe-script", "unsent-event", "written-secret"]),
         (
             Level::High,
-            &["body-shape-property", "captured-name", "declared-names", "luau-global", "luau-types", "shell-check"],
+            &[
+                "body-shape-property",
+                "captured-name",
+                "declared-names",
+                "luau-global",
+                "luau-types",
+                "scene-check",
+                "shell-check",
+                "suspicious-code",
+                "unguarded-control",
+            ],
         ),
         (
             Level::Medium,
             &[
+                "accessible-control",
                 "duplicate",
+                "file-dependency",
                 "forbidden-pattern",
                 "function-length",
+                "idle-property",
+                "layer-call",
                 "literal-outside-let",
+                "missing-keyboard",
+                "missing-permission",
                 "nesting-depth",
+                "redrawn-motion",
+                "redrawn-shape",
+                "refused-argument",
                 "same-value",
                 "similar-code",
+                "unknown-name",
                 "unused-name",
                 "unused-permission",
             ],

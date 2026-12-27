@@ -1,15 +1,17 @@
 //! `file-dependency`: how files join each other. A `require` that finds no file, Luau files that
 //! require each other in a circle and an import that serves no scene are faults; folders that depend
-//! on each other, when no circle of files says it already, are a doubt.
+//! on each other, when no circle of files says it already, are a doubt; so are a Luau file that
+//! nothing loads, and the file of an image that is not there: the engine says nothing of either.
 //!
 //! What the engine refuses (an `import` or an `include` that finds no file or goes in a circle) and
 //! what `luau-types` says (a `require` never used) are left to them.
 
 use crate::core::path::extension;
+use crate::core::plm::{Token, is_mark, name_of, written};
 use crate::model::ReadFile;
 use crate::model::configuration::NoOptions;
 use crate::model::facts::links::Links;
-use crate::model::facts::requires::{Missing, is_module_name, module_file};
+use crate::model::facts::requires::{Missing, Requires, is_module_name, module_file};
 use crate::model::finding::LineFinding;
 use crate::model::imports::unused_imports;
 use crate::model::layers::{Below, FileLink, Folder, folders, layers, shortest};
@@ -129,6 +131,39 @@ fn not_found(one: &Missing<'_>) -> String {
     )
 }
 
+/// The pictures that the glass of `words` bends (`lens = image "wallpaper.png"`), each with its line.
+fn lenses(words: &[Token]) -> impl Iterator<Item = (&str, usize)> {
+    words.windows(4).filter_map(|found| {
+        let is_lens = name_of(found.first()) == Some("lens")
+            && is_mark(found.get(1), "=")
+            && name_of(found.get(2)) == Some("image");
+        let path = found.get(3).filter(|_| is_lens)?;
+        Some((written(Some(path))?, path.line))
+    })
+}
+
+/// The documents of the images of `words` (`image page = html from body`) whose text is born as the
+/// path of a file (`text body = "page.html"`), each with the line of the text.
+fn documents(words: &[Token]) -> Vec<(&str, usize)> {
+    let is_word = |position: usize, word: &str| name_of(words.get(position)) == Some(word);
+    let shown: BTreeSet<&str> = (0..words.len())
+        .filter(|&at| is_word(at, "image") && is_mark(words.get(at + 2), "=") && is_word(at + 3, "html"))
+        .filter(|&at| is_word(at + 4, "from"))
+        .filter_map(|at| name_of(words.get(at + 5)))
+        .collect();
+    let texts = (0..words.len()).filter(|&at| is_word(at, "text") && is_mark(words.get(at + 2), "="));
+    texts
+        .filter(|&at| name_of(words.get(at + 1)).is_some_and(|name| shown.contains(name)))
+        .filter_map(|at| words.get(at + 3).and_then(|token| Some((written(Some(token))?, token.line))))
+        .filter(|(text, _)| !text.starts_with('<') && matches!(extension(text), Some("html" | "htm")))
+        .collect()
+}
+
+/// Whether `path` is looked for from the file that writes it, and says all of its name.
+fn is_beside(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with(['/', '~']) && !path.contains(['$', '{', ':'])
+}
+
 /// The files of a rule, read, and what is asked of them.
 struct Dependencies<'run, 'files> {
     links: &'run Links<'files>,
@@ -174,6 +209,63 @@ impl<'files> Dependencies<'_, 'files> {
             let message = format!("files that require each other in a circle: {}: move what they share to a file that requires none of them", round.join(" → "));
             Some((self.links.number(circle.link.from)?, LineFinding::new(circle.link.line, message)))
         }));
+        found.extend(self.never_loaded(&requires));
+        found
+    }
+
+    /// The Luau files that no scene and no library starts, and that no `require` names. A module
+    /// whose name is not written in full may be any of them: nothing is asked then.
+    fn never_loaded(&self, requires: &Requires<'_>) -> Vec<(usize, LineFinding)> {
+        let has_scene = scene_files(self.links, self.map).next().is_some();
+        if !has_scene || !requires.unread.is_empty() || !self.maps.knows_files() {
+            return Vec::new();
+        }
+        let file_name = |path: &'files str| path.rsplit('/').next().unwrap_or(path);
+        let named: BTreeSet<&str> =
+            requires.modules.iter().map(|module| module.rsplit('/').next().unwrap_or(module)).collect();
+        let logics = self.links.files.iter().enumerate().filter_map(|(file, source)| {
+            let stem = source.path.strip_suffix(".luau")?;
+            // `types.d.luau` declares types for the tools.
+            (self.map.is_judged(source.path) && extension(stem) != Some("d")).then_some((file, stem))
+        });
+        logics
+            .filter(|(_, stem)| !named.contains(file_name(stem)))
+            .filter(|(_, stem)| {
+                let scene = format!("{stem}.plm");
+                self.links.number(&scene).is_none() && !self.maps.is_unread_file(&scene)
+            })
+            .map(|(file, stem)| {
+                let name = file_name(stem);
+                let message = format!(
+                    "nothing loads this file: the engine starts the logic that bears the name of its scene (`{name}.luau` beside `{name}.plm`) and what it requires: is it to be renamed, required or removed?"
+                );
+                (file, LineFinding::doubt(1, message))
+            })
+            .collect()
+    }
+
+    /// The files of the images that are not there.
+    fn of_pictures(&self) -> Vec<(usize, LineFinding)> {
+        if !self.maps.knows_files() {
+            return Vec::new();
+        }
+        let scenes = self.reads.iter().enumerate().filter(|(_, file)| extension(file.source().path) == Some("plm"));
+        let mut found = Vec::new();
+        for (file, read) in scenes {
+            let pictures = read.said().pictures.iter().map(|(path, line)| (path.as_str(), *line));
+            let words = &read.scene().words;
+            let absent = pictures.chain(lenses(words)).chain(documents(words)).filter_map(|(path, line)| {
+                let looked = self.links.path_from(file, path).filter(|_| is_beside(path))?;
+                let is_there = self.links.number(&looked).is_some() || self.maps.is_unread_file(&looked);
+                (!is_there).then_some((looked, line))
+            });
+            found.extend(absent.map(|(looked, line)| {
+                let message = format!(
+                    "no file `{looked}`: the engine shows nothing there and does not say it: is the path right, or is the file made later?"
+                );
+                (file, LineFinding::doubt(line, message))
+            }));
+        }
         found
     }
 
@@ -228,6 +320,7 @@ impl ReadingRule for FileDependency {
         let dependencies = Dependencies { links: &Links::new(files), reads: &reads, map: mapped.map(), maps };
         let mut found = dependencies.of_logic();
         found.extend(dependencies.of_scenes());
+        found.extend(dependencies.of_pictures());
         found
     }
 }

@@ -81,6 +81,9 @@ The norms and good practices behind it, and what checks each one today: [docs/pr
 
 It also runs without Claude: [SKILL.md](SKILL.md) gives the commands. To work on it: `tests/verify.sh` runs every check.
 
+What only shows once drawn is not judged here: texts over each other or cut, weak contrast, uneven margins and alignments.
+The engine measures them on the real picture: `pleamar --layout SCENE`.
+
 ## Support
 
 If pleamar-lint helps you, you can support it:

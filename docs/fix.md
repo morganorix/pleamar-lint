@@ -73,5 +73,5 @@ With `--dry-run`: a unified diff, the files that would be left, and the same cou
 `(dry run, nothing written)`. The exit code is 1 when there is something to change, 0 when not, 2 when a rule could
 not run (as `ruff --diff`).
 
-`--fix --dry-run` is refused with `--format json` and `--format github`, and `--fix` with `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options.
+`--fix --dry-run` is refused with `--format json` and `--format github`, and `--fix` with `--write-baseline`, `--plan`, `--scope`, `--init`, `--trust`, `--rename` and the `--same-*` options.
 `--dry-run` goes with `--rename` or `--fix` only.

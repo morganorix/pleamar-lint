@@ -52,6 +52,7 @@ fn run_as(root: &Path, arguments: &[&str]) -> Output {
         .arg(root)
         // The dependencies of the crate are those of the skill, already downloaded.
         .env("CARGO_NET_OFFLINE", "true")
+        .env("LINT_TRUST", "1")
         .output()
         .unwrap()
 }
@@ -180,6 +181,7 @@ fn cache_folder_open_to_others_is_one_line_with_exit_code_two() {
     let output = Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
         .arg(&project)
         .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("LINT_TRUST", "1")
         .output()
         .unwrap();
     fs::remove_dir_all(&root).unwrap();

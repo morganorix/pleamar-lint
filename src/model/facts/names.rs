@@ -3,7 +3,7 @@
 
 use crate::core::path::extension;
 use crate::model::ReadFile;
-use crate::model::facts::engine::{ENGINE_EVENT_PREFIXES, ENGINE_EVENTS, made_by_engine};
+use crate::model::facts::engine::{DOCUMENT_EVENT_PREFIX, ENGINE_EVENT_PREFIXES, ENGINE_EVENTS, made_by_engine};
 use crate::model::facts::links::{EngineLibrary, Links, engine_library};
 use crate::model::facts::said::HOLE;
 use crate::model::finding::LineFinding;
@@ -65,6 +65,33 @@ pub(in crate::model) fn can_make(template: &str, name: &str) -> bool {
     }
 }
 
+/// The most letters that may differ between a name and the one it is likely meant to be.
+const CLOSE: usize = 2;
+
+/// How many letters must be added, removed or changed to make `other` from `name`.
+fn distance(name: &str, other: &str) -> usize {
+    let mut row: Vec<usize> = (0..=other.chars().count()).collect();
+    for (number, letter) in name.chars().enumerate() {
+        let mut next = vec![number + 1];
+        for (other_letter, pair) in other.chars().zip(row.windows(2)) {
+            let &[diagonal, above] = pair else { continue };
+            let left = next.last().copied().unwrap_or_default();
+            next.push((diagonal + usize::from(letter != other_letter)).min(above + 1).min(left + 1));
+        }
+        row = next;
+    }
+    row.last().copied().unwrap_or_default()
+}
+
+/// The one of `names` that `name` is likely meant to be.
+pub(in crate::model) fn closest<Name: AsRef<str>>(name: &str, names: impl Iterator<Item = Name>) -> Option<String> {
+    let length = name.chars().count();
+    let near = names
+        .filter(|other| other.as_ref().chars().count().abs_diff(length) <= CLOSE)
+        .map(|other| (distance(name, other.as_ref()), other.as_ref().to_owned()));
+    near.filter(|(steps, other)| *steps <= CLOSE && *steps < other.len()).min().map(|(_, other)| other)
+}
+
 /// The names of all the scene files of a rule.
 #[derive(Debug, Default)]
 pub(in crate::model) struct SceneNames {
@@ -89,6 +116,12 @@ pub(in crate::model) struct SceneNames {
     sent: BTreeSet<String>,
     /// The events under their library and their surnames.
     owned_events: BTreeSet<String>,
+    /// The images that run a document, plain, under their library and their surnames.
+    documents: BTreeSet<String>,
+    /// The fields to type in.
+    fields: BTreeSet<String>,
+    /// What the headers of the elements name: the shapes, the zones, the instances of a component.
+    shapes: BTreeSet<String>,
 }
 
 impl SceneNames {
@@ -128,6 +161,8 @@ impl SceneNames {
             scene.sent.extend(said.sent.iter().cloned());
             scene.models.extend(said.models.iter().cloned());
             scene.engine_owned.extend(said.engine_owned.iter().cloned());
+            scene.fields.extend(said.fields.iter().cloned());
+            scene.shapes.extend(said.shapes.iter().cloned());
         }
         scene.join(files, &surnames);
         scene
@@ -186,6 +221,10 @@ impl SceneNames {
             let owners: Vec<&String> = file.library.iter().chain(own).collect();
             for name in &file.events {
                 self.owned_events.extend(owners.iter().map(|owner| format!("{owner}.{name}")));
+            }
+            for name in &file.documents {
+                self.documents.insert(name.clone());
+                self.documents.extend(owners.iter().map(|owner| format!("{owner}.{name}")));
             }
             for owner in &owners {
                 self.prefixes.insert((*owner).clone());
@@ -259,6 +298,11 @@ impl SceneNames {
 
     /// Where the event `name`, listened to by the logic, comes from.
     pub(in crate::model) fn find_event(&self, name: &str) -> Declaration {
+        if let Some(image) = name.strip_prefix(DOCUMENT_EVENT_PREFIX) {
+            // `Page.doc@a` is the image `Page.doc` of the mount `a`.
+            let image = image.split_once('@').map_or(image, |(image, _)| image);
+            return self.find_through_scenes(image, |image| !self.has_scene || self.documents.contains(image));
+        }
         self.find_through_scenes(name, |name| {
             !self.has_scene
                 || ENGINE_EVENTS.contains(&name)
@@ -270,9 +314,46 @@ impl SceneNames {
         })
     }
 
-    /// The names of the declared events.
-    pub(in crate::model) fn events(&self) -> impl Iterator<Item = &str> {
-        self.events.iter().filter(|name| !name.contains(HOLE)).map(String::as_str)
+    /// Where the field `name`, that the logic focuses or listens to, comes from.
+    pub(in crate::model) fn find_field(&self, name: &str) -> Declaration {
+        self.find_element(name, &self.fields)
+    }
+
+    /// Where the zone `name`, that the logic listens to, comes from. A rule that names a shape makes a zone
+    /// of it, so any shape is one.
+    pub(in crate::model) fn find_zone(&self, name: &str) -> Declaration {
+        self.find_element(name, &self.shapes)
+    }
+
+    /// The fields to type in and the shapes, without those that a `repeat` makes.
+    pub(in crate::model) fn fields(&self) -> impl Iterator<Item = &String> {
+        self.fields.iter().filter(|name| !name.contains(HOLE))
+    }
+
+    /// See `fields`.
+    pub(in crate::model) fn shapes(&self) -> impl Iterator<Item = &String> {
+        self.shapes.iter().filter(|name| !name.contains(HOLE))
+    }
+
+    /// Where `name` is declared when `among` are the elements of its sort: it may be written after what owns
+    /// it, a library or the instance of a component.
+    fn find_element(&self, name: &str, among: &BTreeSet<String>) -> Declaration {
+        let is_among = |name: &str| {
+            among.contains(name) || among.iter().any(|other| other.contains(HOLE) && can_make(other, name))
+        };
+        self.find_through_scenes(name, |name| {
+            let starts = std::iter::once(0).chain(name.match_indices('.').map(|(dot, _)| dot + 1));
+            let mut ends = starts.filter_map(|start| name.get(start..));
+            !self.has_scene
+                || ends.any(is_among)
+                || name.split_once('.').is_some_and(|(prefix, _)| self.engine_owned.contains(prefix))
+        })
+    }
+
+    /// The names of the declared events, those of the live documents included.
+    pub(in crate::model) fn events(&self) -> impl Iterator<Item = String> {
+        let documents = self.documents.iter().map(|image| format!("{DOCUMENT_EVENT_PREFIX}{image}"));
+        self.events.iter().filter(|name| !name.contains(HOLE)).cloned().chain(documents)
     }
 
     /// Whether the engine makes the name built from `start`, then a part unknown, then `end`. Without a known

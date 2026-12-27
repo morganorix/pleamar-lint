@@ -82,6 +82,8 @@ pub(in crate::model) struct Requires<'files> {
     pub missing: Vec<Missing<'files>>,
     /// The files with a `require` whose module cannot be read.
     pub unread: BTreeSet<usize>,
+    /// Every module asked for, found or not.
+    pub modules: BTreeSet<&'files str>,
 }
 
 impl<'files> Requires<'files> {
@@ -104,6 +106,7 @@ impl<'files> Requires<'files> {
         let unread = reads.iter().enumerate().filter(|(_, file)| file.is_logic() && asks_unread(file.code()));
         let mut requires = Self { unread: unread.map(|(file, _)| file).collect(), ..Self::default() };
         for (from, one) in (0..asked.len()).flat_map(|file| of(file).map(move |one| (file, one))) {
+            requires.modules.insert(one.module);
             let known = folders.get(&from);
             let targets: BTreeSet<usize> =
                 known.unwrap_or(&every).iter().filter_map(|folder| found(folder, one.module)).collect();

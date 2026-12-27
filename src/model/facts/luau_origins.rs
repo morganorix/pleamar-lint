@@ -157,6 +157,14 @@ impl<'text> Project<'_, 'text> {
         Some(Origins { names: names.collect::<Option<_>>()?, is_sure: found.is_sure })
     }
 
+    /// The same for any text, `audio.volume` or `./tool`; what may also be `nil` is not sure.
+    pub(in crate::model) fn texts(&self, place: Place) -> Option<Origins> {
+        let found = self.follow(place, Trail::new(&Cell::new(WORK)))?;
+        let is_sure = found.is_sure && found.all.iter().all(|held| held.text.is_some());
+        let texts = found.all.into_iter().filter_map(|held| Some((held.file, held.line, held.text?)));
+        Some(Origins { names: texts.collect(), is_sure })
+    }
+
     fn follow(&self, place: Place, trail: Trail<'_, 'text>) -> Option<Values> {
         let trail = trail.next()?;
         let Place { file, from, to } = place;

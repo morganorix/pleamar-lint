@@ -11,8 +11,8 @@ The default level of each rule, which its `level` setting replaces ([config.md](
 | Level | Rules |
 |---|---|
 | `critical` | `injected-command`, `undeclared-write`, `unsafe-script`, `unsent-event`, `written-secret`; also what is badly written ([`syntax`](#syntax)) |
-| `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `shell-check`, `suspicious-code` |
-| `medium` | `duplicate`, `file-dependency`, `forbidden-pattern`, `function-length`, `layer-call`, `literal-outside-let`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `same-value`, `similar-code`, `unused-name`, `unused-permission`; also the findings of the linter itself (`exception`, `baseline`) |
+| `high` | `body-shape-property`, `captured-name`, `declared-names`, `luau-global`, `luau-types`, `scene-check`, `shell-check`, `suspicious-code`, `unguarded-control` |
+| `medium` | `accessible-control`, `duplicate`, `file-dependency`, `forbidden-pattern`, `function-length`, `idle-property`, `layer-call`, `literal-outside-let`, `missing-keyboard`, `missing-permission`, `nesting-depth`, `redrawn-motion`, `redrawn-shape`, `refused-argument`, `same-value`, `similar-code`, `unknown-name`, `unused-name`, `unused-permission`; also the findings of the linter itself (`exception`, `baseline`) |
 | `low` | `abbreviation`, `comment-language`, `header-comment`, `name-style`, `whitespace` |
 
 ## Exceptions
@@ -262,13 +262,45 @@ echo "$x"
 Exception: `# pleamar-lint: allow shell-check -- the value is a number` on the line or the line above.
 Missing program, failure or unreadable output: one error line and exit code 2, never a green run.
 
+## scene-check
+
+**Purpose** (`.plm`): runs `pleamar --check` (the program of `PLEAMAR`, else of `PATH`) on each scene, and says what it says,
+in the file and on the line that it names. It acts only once `config.toml` names it: a project that already checks its
+scenes otherwise does not need it. An error is a fault. What the engine only notes (a `let` that hides a fact, a
+`clip` loose in the scene) and its warnings about the logic are questions, which fail nothing.
+A `part`, a `library` or a `shared` file is not checked alone, but through the scenes that bring it: one that no scene
+brings is not checked at all. A fault that two scenes find in it is told once. **Give the rule all the `.plm` files, with the Luau files of the logic:** `files = ["**/*.plm", "**/*.luau"]`.
+What the engine says of a file that the rule does not read is told on the first line of the scene (``in `lib/bar.plm:3`: …``),
+and a change of that file alone does not run the rule.
+
+**Limits:** nothing is kept between two runs, since the engine also reads libraries outside the project; it has a cache of
+its own. A scene that needs a file made at installation is refused where that file is missing: leave it out with
+`exclude`. The texts without a translation are not said, nor what only `--check-html` finds.
+**Options:** none.
+
+Faulty:
+```
+scene Bar {
+    surface { size: 10, 10; anchor: topp }
+}
+```
+Correct:
+```
+scene Bar {
+    surface { size: 10, 10; anchor: top }
+}
+```
+Exception: `// pleamar-lint: allow scene-check -- reason` on the line or the line above.
+Errors are as for `shell-check`: without `pleamar`, or when it dies, one error line and exit code 2.
+
 ## luau-types
 
 **Purpose** (`.luau`): runs [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) on each file against the Luau
 definitions of a scene, written by `pleamar --luau-types` (the program of `PLEAMAR`, else of `PATH`) into the cache
 folder of the repository, never into the project. An unknown event (`emit("inexistant")`) or a value of the wrong type is
 a finding, said as `Name: text` on one line (cut at 160 characters). A name of a fact that the scene does not declare is
-not seen: the definitions let any name through.
+not seen: the definitions let any name through. When the engine leaves out the functions of the live documents
+(`html.post`, `html.theme`, `html.restart`) or the row of an event (`emit("tell", data, row)`), the rule adds them.
 
 **Strict mode:** outside strict mode luau-lsp checks little, so most type errors are not seen. A file is strict when its
 header (the comments before the first code) says `--!strict`. When the header gives no mode, the settings files decide,
@@ -409,6 +441,15 @@ let size_open = 4
 Correct:
 ```
 let sizeOpen = 4
+```
+
+The engine takes a component whose name starts with a small letter, and it then reads like a keyword of the language. No
+rule of its own says so; this one does:
+```toml
+[rules.naming-component]
+kind = "name-style"
+files = ["**/*.plm"]
+options = { declaration = '^\s*component ([A-Za-z_][A-Za-z0-9_]*)', style = "PascalCase", message = "component without a capital letter", comment = "//" }
 ```
 
 ## abbreviation
@@ -628,7 +669,9 @@ a listener, on its Luau line, whose name is declared `event x` without `->` in a
   per listener, with the closest declared name when there is one. The engine sends by itself `shown`, `key`,
   `key_down`, `key_up`, `link`, `copy`, `focus`, `blur`, `frame`, `demo`, `microphone`, and the names that start with
   `enter:`, `leave:`, `press:`, `release:`, `scroll:`, `text:`, `submit:`, `paste:`, `drop:`, `fact:`, `model:`,
-  `layer:`, `stream:`;
+  `layer:`, `stream:`. An event `html:app` is known when a scene file declares the image `app` as a document that
+  runs (`image app = html from page live`), also as `html:Page.doc` for the image of a library and `html:Page.doc@a` for
+  the one of the mount `a`;
 - the name may be declared by an included file or a library that the rule is not given: one doubt per such file, on
   the line of its `include` or `import`, naming it and the events concerned.
 
@@ -852,6 +895,9 @@ Each scene is judged by itself; a place that several scenes reach is told once, 
   numbers** (`10, 10`, a `1` px line): such numbers say nothing about where the shape comes from. A rounded corner,
   or a measure written with a name (a `let`, one of a component included), is compared. The name is read on the
   shape itself: a zone at the same place does not make bare numbers comparable.
+- **Option** `ask_unsure` (default `true`): `false` leaves out what rests on numbers alone. A component whose corner is
+  unknown is then no original, unless it writes the same shape itself, and `same numbers as …` is not asked. It
+  makes no fault: when such a component stands beside one sure original, the question between the two stays.
 
 ```toml
 [rules.redrawn-shape]
@@ -994,6 +1040,13 @@ reads the `.plm` and the `.luau` files together; it has no option.
 - **Folders that depend on each other**, by `require` or by `import`, in twos or in a longer circle: one **doubt** per
   circle. Nothing is asked when a circle of files says it already, nor when [`layer-call`](#layer-call) asks about
   the same folders; tests, examples and generated files do not count.
+- **A Luau file that nothing loads**: one **doubt**. The engine starts the logic that bears the name of its scene or of its
+  library (`s.luau` beside `s.plm`), then what it requires, and says nothing of the others. Nothing is asked in a project
+  without a scene, nor where a `require` has a path that is computed; tests, examples, generated files and
+  `*.d.luau` do not count.
+- **An image whose file is not there**: one **doubt**, on `image x = file "..."`, on `lens = image "..."` and on the text
+  of an `html from`. The engine compiles the scene and shows nothing. Not judged: a full path, a path in `~`, a path that
+  leaves the project, `pixels "..."`, a file named by the logic (`sound.play`).
 
 Left to others: an `import` or an `include` that finds no file or goes in a circle (the engine refuses it), a
 `require` that is never used ([`luau-types`](#luau-types)).
@@ -1049,6 +1102,9 @@ the `launch "..."` of the scenes.
 - **A download that accepts any certificate** is a **fault** (CWE-295): `curl -k`, `wget --no-check-certificate`.
 - **A file that everyone may write** is a **fault** (CWE-732): `chmod 777`, `chmod o+w`, `chmod a+w`. Not with the sticky
   bit (`1777`), nor for `+w` alone, which the system limits.
+- **What is typed in a secret field, given as an argument** is a **doubt** (CWE-214): `run("sudo", { "-v", text.pw })` with
+  `input pw { secret: true }`. Any program of the machine can read the arguments of another: `{ input = text.pw .. "\n" }`
+  gives it on the input instead. The fields are those of the scenes that the rule reads.
 - **An address in `http://`** is a **doubt** (CWE-319), unless it is the machine itself (`localhost`, `127.0.0.1`).
 
 The program that `find` starts (`-exec`, `-execdir`, `-ok`, `-okdir`) is read too. A line whose place in the script is
@@ -1076,8 +1132,9 @@ Exception: `# pleamar-lint: allow unsafe-script -- the server of the house has n
 keeps it. Any text file can be given to the rule; comments are read too.
 
 - **A whole known key** is a **fault**: a private key (PEM), a token of GitHub (`ghp_`, `github_pat_`), GitLab (`glpat-`)
-  or Slack (`xoxb-`), a key of AWS (`AKIA`) or Anthropic (`sk-ant-`). The length and the characters count: a start alone, or
-  a made-up key (`ghp_xxxx`, a row such as `ABCDEF`, the end `EXAMPLE`) is none.
+  or Slack (`xoxb-`, `xoxp-`), a key of AWS (`AKIA`, `ASIA`), Anthropic (`sk-ant-`), OpenAI (`sk-proj-`), Google (`AIza`)
+  or Stripe (`sk_live_`). The length and the characters count: a start alone, or a made-up key (`ghp_xxxx`, a row such as
+  `ABCDEF`, the end `EXAMPLE`) is none.
 - **A name that says a secret** (`password`, `token`, `apiKey`...) and receives a text of 12 characters or more, without
   space, that mixes letters and digits, is a **doubt**. A text with a part to fill in (`$NAME`, `{name}`, `<name>`,
   `name(x)`) is none.
@@ -1092,6 +1149,214 @@ Correct: the token is read from a file out of the project, and the one that was 
 is not enough.
 Not seen: a key cut in pieces, a key of another service under a name that says nothing.
 Exception: `-- pleamar-lint: allow written-secret -- a key of the tests` on the line, or just above.
+
+## missing-permission
+
+**Purpose** (`.plm` and `.luau` together): what the logic uses must be allowed by the `permissions` of its scene. The
+scene compiles without it, `pleamar --check` says nothing: the engine refuses the call while the scene runs.
+
+A **fault**, at the line of the call, when the code writes the name and no permission allows it:
+
+- a program of `run`, `spawn` or `stream.spawn`, and the words after it when `run:` names some: `run: "git status"` does
+  not allow `git push`;
+- a service: listening (`sys.watch`, `sys.ask`, `service … as …`) is allowed by `"audio"`, commanding (`sys.call`) by
+  `"audio.volume"` or `"audio.*"`. The functions that use a service are counted: `sound.play`, `pad.on`, `canvas.save`…;
+- another scene, `sys.call("say", "bar", …)`: `services: "say:bar"`;
+- another machine, `stream.open(…, { connect = … })`: `hosts: "cam.local:8080"`. This machine needs none;
+- a variable given to a program when it decides which code runs (`PATH`, `LD_PRELOAD`…): `env: "PATH"`.
+
+A **doubt**:
+
+- what is allowed too widely (CWE-250): an interpreter alone (`run: "sh"`), every scene (`"say:*"`), a variable that
+  decides which code runs;
+- a service that an imported library listens to and that its scene does not allow;
+- what the code does not write whole: an argument with a computed value, an `include` that is not found, a logic shared
+  with a scene that does allow it.
+
+Not seen: a name that is computed, a program that only a script of `sh -c` starts (the engine checks `sh` alone). What
+the project defines under a name of the engine (`local function run`) is not a call of the engine. The names are those
+of pleamar 0.9.0-exp.17. The rule has no option.
+
+```toml
+[rules.missing-permission]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty: `permissions { run: "date" }` with a logic that calls `run("grim")`.
+Correct: `permissions { run: "date", "grim" }`.
+Exception: `-- pleamar-lint: allow missing-permission -- only called by the other scene` on the line, or just above.
+
+## refused-argument
+
+**Purpose** (`.plm` and `.luau` together): what the logic gives to a function of the engine must be something that it
+takes. The scene compiles and `pleamar --check` says nothing: the engine refuses the call while the scene runs, whatever
+the permissions.
+
+A **fault**, at the line of the call, when the code writes the value:
+
+- a file outside the folder that the function reads: `sys.ask("files.read", "../secret.txt")`, `sound.play("../coin.wav")`,
+  `stream.open(…, { file = "/etc/film.mjpeg" })`, `require("../shared")`, `canvas.save(…, "../art.png")`;
+- a recording that is not a `.wav`: `microphone.record("notes.mp3")`;
+- what a loudspeaker plays, opened as a microphone: a `device` that ends with `.monitor`;
+- several commands in one: `sys.call("say", "bar", "emit a\nemit b")`;
+- an address instead of a file of this machine: `video.open`, `image pic = file "https://…"`;
+- a function, or a table inside six others, sent with an event: it becomes `nil`.
+
+A **doubt**:
+
+- an event sent without all that its declaration carries: `event moved(x, y)` and `emit("moved", { x = 1 })`. The engine
+  sends it and says nothing;
+- a sound whose name ends with `.mp3`, `.flac`…: the engine reads what the file holds, WAV or Ogg Vorbis only.
+
+Not seen: a value that is computed, a file that does not exist, the bounds of `rate`, `channels` and of the format of a
+camera. What the project defines under a name of the engine is not a call of the engine. The refusals are those of pleamar
+0.9.0-exp.17. The rule has no option.
+
+```toml
+[rules.refused-argument]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty: `sys.ask("files.read", "../notes.json", "json")`.
+Correct: `sys.ask("files.read", "notes.json", "json")`.
+Exception: `-- pleamar-lint: allow refused-argument -- the project's own test of the refusal` on the line, or just above.
+
+## unknown-name
+
+**Purpose** (`.plm` and `.luau` together): a name must be the one of something. The engine takes a key, a zone, a field or
+an action that does not exist without a word, `pleamar --check` too, and nothing ever happens.
+
+A **fault**, with the name to write:
+
+- a key that no keyboard gives: `on key Escap`, `on key Space` (`space`), `on key Page_Up` (the engine says `Prior`, and
+  `Next` for `Page_Down`), `on key ctrl+z` (`Ctrl+z`), a multimedia key without what the engine puts before it
+  (`XF86AudioPlay` for `XF86XK_AudioPlay`);
+- Shift alone with a key that writes a character: `on key Shift+question` is `on key question`, `Shift+a` is `A`;
+- in `held(…)`, an upper case letter or a modifier: `held("A")` is `held("a")`.
+
+A **doubt**, with the closest name:
+
+- `on("press:…")`, `release:`, `enter:`, `leave:`, `scroll:`, `drop:` for a zone or a shape that no scene file has;
+- `focus("…")`, `on("text:…")`, `submit:`, `paste:` for a field that no scene file has;
+- a service that `sys.watch` does not follow, an action that `sys.call` and `sys.ask` do not have, an option that
+  `sound.tone`, `stream.open` or an image in a text (`![a](b){size=2}`) does not read, a state that the microphone never
+  has;
+- a field of a `model` that a service does not give, or that a row of the logic writes otherwise, when it is one of the
+  known fields but for a letter or two.
+
+Not seen: a name that is computed, one that a file not given to the rule may declare, `play("…")` and `on("layer:…")`,
+`Ctrl+Shift+z` and `Shift+Tab`, which depend on the keyboard. A service or a field that the scene itself writes wrong is
+an error of the engine. The names are those of pleamar 0.9.0-exp.17: with a newer engine, `allow` one that it adds. The
+rule has no option.
+
+```toml
+[rules.unknown-name]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty: `on key Page_Up { page -= 1 }`.
+Correct: `on key Prior { page -= 1 }`.
+Exception: `// pleamar-lint: allow unknown-name -- the key that our own keyboard sends` on the line, or just above.
+
+## idle-property
+
+**Purpose** (`.plm`): a property must do something where it is written. The engine reads it, `pleamar --check` says
+nothing, and what was asked for is never seen.
+
+| Property | Has no effect |
+|---|---|
+| `blend` | on a shape that is not in a `body`: a shape melts only into the others of its `body` |
+| `glass` | on a shape inside a `body`: the `body` says it for all of them |
+| `frost` | with `lens: false`: the compositor blurs, and nothing says how much |
+| `steps` | without a `corner:`, whose rounding it draws as a staircase (`box`, `row`, `column`, `shader`) |
+| `tight` | on a text without a `width:`, or with `align: center` or `right` |
+| `link`, `code`, `quote`, `heading`, `strike` | on a text without `markdown: true` |
+| `carry_icon` | without `carries:` |
+| `anchor`, `margin`, `level`, `reserve` | on a surface with `kind: window`, which the compositor places |
+
+Not judged: a value that is computed (`lens: is_bent`) or that turns the property off (`blend: 0`, `tight: false`), what is
+given to a component, and `blend` right inside a component, which may be called in a `body`. `opacity` and `show` on a
+shape of a `body` are those of [`body-shape-property`](#body-shape-property). Each line was read in the code of pleamar
+0.9.0-exp.17: with a newer engine that uses one of them, `allow` it. The rule has no option.
+
+```toml
+[rules.idle-property]
+files = ["**/*.plm"]
+```
+Faulty: `text "{message}" { at: 0, 0; tight: true }`.
+Correct: `text "{message}" { at: 0, 0; width: 240; tight: true }`.
+Exception: `// pleamar-lint: allow idle-property -- the width comes with the next version` on the line, or just above.
+
+## accessible-control
+
+**Purpose** (`.plm`): what a person presses, turns or fills must be told to a person who cannot see it, and to an agent.
+`pleamar --check` says nothing: the engine names in its log the zones that say nothing, once it is asked for them.
+
+| Asked about | When |
+|---|---|
+| a zone or a shape that can be pressed | it has no `label:`, and no word is written where it is |
+| an `input` | neither `label:` nor `placeholder:` |
+| `role: toggle`, `role: tab` | without `checked:`, without `selected:`: the state is never told |
+| `role: slider` | no `on drag` nor `on scroll` listens to it: a screen reader cannot turn it up or down |
+| `value:` of a slider | written as a text: it is read as words, not as the number of a slider |
+
+It is always a question: whether a word falls in a zone is only known once it is drawn. A zone is asked about when what is
+drawn beside it, in the same group or the same component, writes no word and calls no component that may write one. A zone
+drawn apart from what it covers, in a `part` or in a `repeat` without a size, is left alone. Never asked about: what is
+`agent: hidden`, and the files with a surface that locks the session or that is kept out of captures or from agents. The
+rule has no option.
+
+```toml
+[rules.accessible-control]
+files = ["**/*.plm"]
+```
+Asked about: `zone box mute { from: 0, 0; size: 24, 24; cursor: pointer }` beside an `image`.
+Correct: `zone box mute { from: 0, 0; size: 24, 24; cursor: pointer; label: "Mute" }`.
+Exception: `// pleamar-lint: allow accessible-control -- only a preview, nothing to press` on the line, or just above.
+
+## missing-keyboard
+
+**Purpose** (`.plm`, `.luau`): a surface that says no `keyboard:` asks for none. The keys that its scene waits for then go
+to another window, and the engine says nothing of it.
+
+Asked about, once for a scene, at its first place that waits for keys: `on key`, `on keyup`, `hints`, and `on("key", …)`,
+`on("key_down", …)`, `on("key_up", …)` in its logic. The files that it includes and the modules of its logic are followed.
+
+Never asked about: a scene with one surface that asks for the keyboard, that is a window (`kind: window`) or that locks the
+session (`kind: lock`); one with a `popup` that has `keyboard: true`, or with `windows`; a part or a library alone; a scene
+that another one shows; a scene that includes a file not found. An `input` alone is not asked about: another program may hand
+over what is typed. The rule has no option.
+
+```toml
+[rules.missing-keyboard]
+files = ["**/*.plm", "**/*.luau"]
+```
+Asked about: `surface { size: 300, 200; anchor: top }` with `on key Escape { open = false }`.
+Correct: `surface { size: 300, 200; anchor: top; keyboard: on_demand }`, or `keyboard: exclusive while open`.
+Exception: `// pleamar-lint: allow missing-keyboard -- the shell hands the keys over` on the line, or just above.
+
+## unguarded-control
+
+**Purpose** (`.plm` and `.luau` together): a sensitive place of a scene has the precaution that the documentation of
+pleamar asks for. The engine says nothing when it is missing, and it may be wanted: the rule only asks (**doubts**).
+
+- **A password that is shown** (CWE-549): an `input` without `secret:`, whose name ends with `password`, `passphrase`,
+  `passcode`, `pwd`…, or whose `placeholder` or `label` says password, passphrase, passcode or PIN. `agent: no` does not
+  hide it; `agent: hidden` does.
+- **A screen that locks and never opens again**: a surface `kind: lock` with `open: locked`, when no scene and no logic
+  writes anything but `true` in `locked`.
+- **An answer that only a person should give**: the field whose text goes to `sys.call("polkit.answer", …)`, the button that
+  sends it, and a control whose `label` deletes everything or pays, without `agent: no`.
+- **An answer to a pairing that names no question**: `sys.call("bluetooth.confirm")` without the `pairing_id`.
+
+Not seen: a `label` or a `placeholder` in another language than English, or given by a parameter; an answer sent by a
+function of the project; a lock whose `open:` is more than one name. What the documentation asks is that of pleamar
+0.9.0-exp.17. The rule has no option.
+
+```toml
+[rules.unguarded-control]
+files = ["**/*.plm", "**/*.luau"]
+```
+Faulty: `input answer { at: 9, 9; placeholder: "Password" }`.
+Correct: `input answer { at: 9, 9; placeholder: "Password"; secret: true; agent: no }`.
+Exception: `// pleamar-lint: allow unguarded-control -- the code is read aloud by the device` on the line, or just above.
 
 ## unused-permission
 
@@ -1109,7 +1374,7 @@ A file brought by `include` shares the permissions of its scene, a library has i
 a file could not be read, the question says so.
 
 A program that only a script of `sh -c` starts needs no permission: the engine checks `sh` alone. The `hosts` are not
-checked. The engine says itself, on start, what is used without being allowed. The rule has no option.
+checked. What is used without being allowed is for [`missing-permission`](#missing-permission). The rule has no option.
 
 ```toml
 [rules.unused-permission]

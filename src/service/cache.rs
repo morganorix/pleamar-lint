@@ -10,15 +10,21 @@ use crate::model::syntax;
 use crate::model::tool::ToolOutput;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 
 /// The folder of the results of the rules: its name is of the time when only those without a fault were kept.
 const RESULTS: &str = "clean";
 
-/// Results kept: each changed content adds one, and none is removed one by one.
+/// Results kept: each changed content adds one.
 const RESULT_LIMIT: usize = 10_000;
+
+/// How long an entry is served before its date says so again: a date written at each run would cost a write per file.
+const SERVED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Files of definitions kept: each changed scene adds one.
 const DEFINITIONS_LIMIT: usize = 50;
@@ -123,7 +129,8 @@ impl Cache {
     }
 
     /// What a tool said for `key`, even when it found faults; `None` when nothing was kept or what was
-    /// kept cannot be read back whole.
+    /// kept cannot be read back whole. Not read while the result of its rule is served: past the limit, it may be
+    /// forgotten before that result, and the tool is then run again on more files than the changed one.
     #[must_use]
     pub fn output(&self, key: &str) -> Option<ToolOutput> {
         let body = self.checked("output", key)?;
@@ -151,7 +158,7 @@ impl Cache {
         Some(self.checked("structure", key)?.split_terminator('\n').map(str::to_owned).collect())
     }
 
-    /// Keeps `lines` as what `--structure` printed for `key`. Forgets all once they pile up: it is
+    /// Keeps `lines` as what `--structure` printed for `key`. Forgets the oldest once they pile up: it is
     /// done here because a project that only asks for its structure never records a run.
     pub fn remember_structure(&self, key: &str, lines: &[String]) {
         self.forget_beyond(STRUCTURE_LIMIT, "structure");
@@ -161,9 +168,16 @@ impl Cache {
 
     /// The text kept in `folder` for `key`; `None` when nothing was kept or it is not whole.
     fn checked(&self, folder: &str, key: &str) -> Option<String> {
-        let text = fs::read_to_string(self.folder.join(folder).join(key)).ok()?;
+        let path = self.folder.join(folder).join(key);
+        let mut file = File::open(&path).ok()?;
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
         let (checksum, body) = text.split_once('\n')?;
-        (checksum == fingerprint(body.as_bytes())).then(|| body.to_owned())
+        if checksum != fingerprint(body.as_bytes()) {
+            return None;
+        }
+        note_served(&path, &file);
+        Some(body.to_owned())
     }
 
     /// Keeps `body` in `folder` for `key`, under the checksum that [`Self::checked`] asks for.
@@ -171,24 +185,78 @@ impl Cache {
         write(&self.folder.join(folder), key, &format!("{}\n{body}", fingerprint(body.as_bytes())));
     }
 
-    /// Empties `folder` once it holds more than `limit` entries: it only costs doing the work again.
+    /// Once `folder` holds more than `limit` entries, removes those that have not been served for the longest
+    /// time, down to four fifths of `limit` so that the next runs have nothing to remove. A removed entry only
+    /// costs doing its work again.
     fn forget_beyond(&self, limit: usize, folder: &str) {
         let folder = self.folder.join(folder);
-        if fs::read_dir(&folder).is_ok_and(|entries| entries.count() > limit) {
-            let _ = fs::remove_dir_all(&folder);
+        let count = fs::read_dir(&folder).map_or(0, Iterator::count);
+        if count <= limit {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&folder) else { return };
+        let mut dated: Vec<(SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+            .collect();
+        dated.sort_unstable();
+        for (_, path) in dated.iter().take(dated.len().saturating_sub(limit / 5 * 4)) {
+            let _ = fs::remove_file(path);
         }
     }
 
-    /// The fingerprint kept for the program whose state is `stamp`; `None` when it is not 64 hexadecimal characters.
+    /// The fingerprint of the content of the running program; `None` when the system does not give it.
     #[must_use]
-    pub fn program_fingerprint(&self, stamp: &str) -> Option<String> {
-        let text = fs::read_to_string(self.folder.join("programs").join(fingerprint(stamp.as_bytes()))).ok()?;
-        let found = text.trim_end();
-        (found.len() == 64 && found.chars().all(|character| character.is_ascii_hexdigit())).then(|| found.to_owned())
+    pub fn running_program(&self) -> Option<String> {
+        std::env::current_exe().and_then(|program| self.fingerprint_of_program(&program)).ok()
     }
 
-    /// Keeps `found` as the fingerprint of the program whose state is `stamp`.
-    pub fn remember_program_fingerprint(&self, stamp: &str, found: &str) {
+    /// The fingerprint of the content of `program`. A program is big (some tens of megabytes): its
+    /// fingerprint is kept with its state (place, size, times of change and of replacement, which a copy
+    /// that keeps the date cannot forge) and made again when the state differs.
+    ///
+    /// # Errors
+    ///
+    /// `program` cannot be read.
+    pub fn fingerprint_of_program(&self, program: &Path) -> io::Result<String> {
+        let state = fs::metadata(program)?;
+        let stamp = format!(
+            "{} {} {} {} {}.{} {}.{}",
+            program.display(),
+            state.dev(),
+            state.ino(),
+            state.size(),
+            state.mtime(),
+            state.mtime_nsec(),
+            state.ctime(),
+            state.ctime_nsec()
+        );
+        if let Some(kept) = self.program_fingerprint(&stamp) {
+            return Ok(kept);
+        }
+        let found = fingerprint(&fs::read(program)?);
+        self.remember_program_fingerprint(&stamp, &found);
+        Ok(found)
+    }
+
+    /// The fingerprint kept for the program whose state is `stamp`; `None` when it is not 64 hexadecimal characters.
+    fn program_fingerprint(&self, stamp: &str) -> Option<String> {
+        let path = self.folder.join("programs").join(fingerprint(stamp.as_bytes()));
+        let mut file = File::open(&path).ok()?;
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
+        let found = text.trim_end();
+        if found.len() != 64 || !found.chars().all(|character| character.is_ascii_hexdigit()) {
+            return None;
+        }
+        note_served(&path, &file);
+        Some(found.to_owned())
+    }
+
+    /// Keeps `found` as the fingerprint of the program whose state is `stamp`. Forgets the oldest once they
+    /// pile up: not every folder that keeps some records a run.
+    fn remember_program_fingerprint(&self, stamp: &str, found: &str) {
+        self.forget_beyond(DEFINITIONS_LIMIT, "programs");
         write(&self.folder.join("programs"), &fingerprint(stamp.as_bytes()), found);
     }
 
@@ -196,7 +264,12 @@ impl Cache {
     #[must_use]
     pub fn definitions(&self, key: &str) -> Option<PathBuf> {
         let path = self.folder.join("definitions").join(format!("{key}.d.luau"));
-        fs::metadata(&path).ok().filter(|found| found.len() > 0).map(|_| path)
+        let file = File::open(&path).ok()?;
+        if file.metadata().ok()?.len() == 0 {
+            return None;
+        }
+        note_served(&path, &file);
+        Some(path)
     }
 
     /// Keeps `text` as the definitions made for `key`; the file when it could be written.
@@ -225,14 +298,9 @@ impl Cache {
         Some(last)
     }
 
-    /// Records `last` as the last run. Forgets the results once they pile up.
+    /// Records `last` as the last run. Forgets the oldest results once they pile up.
     pub fn record(&self, last: &LastRun) {
-        for (folder, limit) in [
-            (RESULTS, RESULT_LIMIT),
-            ("output", RESULT_LIMIT),
-            ("definitions", DEFINITIONS_LIMIT),
-            ("programs", DEFINITIONS_LIMIT),
-        ] {
+        for (folder, limit) in [(RESULTS, RESULT_LIMIT), ("output", RESULT_LIMIT), ("definitions", DEFINITIONS_LIMIT)] {
             self.forget_beyond(limit, folder);
         }
         let mut text = format!("binary {}\nconfiguration {}\n", last.binary, last.configuration);
@@ -240,6 +308,17 @@ impl Cache {
             text.extend(["failed ", rule, " ", path, "\n"]);
         }
         write(&self.folder, "last-run", &text);
+    }
+}
+
+/// Dates the entry `path`, read through `file`, of now when its date is older than [`SERVED_AGAIN`]: the entries
+/// served the longest ago are the first forgotten.
+fn note_served(path: &Path, file: &File) {
+    let now = SystemTime::now();
+    let dated = file.metadata().and_then(|state| state.modified());
+    if dated.is_ok_and(|date| now.duration_since(date).is_ok_and(|age| age > SERVED_AGAIN)) {
+        // An entry that keeps its date is only forgotten sooner.
+        let _ = File::options().append(true).open(path).and_then(|entry| entry.set_modified(now));
     }
 }
 
@@ -258,6 +337,60 @@ fn write(folder: &Path, name: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty cache of its own, and the folder that holds it.
+    fn empty(name: &str) -> (PathBuf, Cache) {
+        let folder = std::env::temp_dir().join(format!("pleamar-lint-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let cache = Cache::new(&folder);
+        (folder, cache)
+    }
+
+    #[test]
+    fn beyond_the_limit_the_entries_served_the_longest_ago_are_forgotten() {
+        let (folder, cache) = empty("forget");
+        let result = |line| KeptResult { asked: BTreeMap::from([(format!("{line}"), true)]), ..KeptResult::default() };
+        let days_ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60 + 60);
+        let entry = |line: u64| folder.join("pleamar-lint").join(RESULTS).join(format!("{line}"));
+        for line in 0..11 {
+            cache.remember(&line.to_string(), &result(line));
+            File::options().append(true).open(entry(line)).unwrap().set_modified(days_ago(20 - line)).unwrap();
+        }
+        // The oldest one is served: it becomes the most recent.
+        assert_eq!(cache.result("0", &[]), Some(result(0)));
+        cache.forget_beyond(11, RESULTS);
+        assert!((0..11).all(|line| entry(line).is_file()), "nothing is forgotten up to the limit");
+        cache.forget_beyond(10, RESULTS);
+        let left: Vec<u64> = (0..11).filter(|line| entry(*line).is_file()).collect();
+
+        // Served again the same day, an entry keeps its date.
+        let date = || fs::metadata(entry(0)).unwrap().modified().unwrap();
+        let before = date();
+        assert!(cache.result("0", &[]).is_some());
+        let after = date();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(left, [0, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_program_replaced_under_its_former_date_and_size_has_another_fingerprint() {
+        let (folder, cache) = empty("program");
+        fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("program");
+        fs::write(&program, "one").unwrap();
+        let date = fs::metadata(&program).unwrap().modified().unwrap();
+        let first = cache.fingerprint_of_program(&program).unwrap();
+        let again = cache.fingerprint_of_program(&program).unwrap();
+        let other = folder.join("other");
+        fs::write(&other, "two").unwrap();
+        File::options().append(true).open(&other).unwrap().set_modified(date).unwrap();
+        fs::rename(&other, &program).unwrap();
+        let replaced = cache.fingerprint_of_program(&program).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((first.as_str(), again.as_str()), (&*fingerprint(b"one"), &*fingerprint(b"one")));
+        assert_eq!(replaced, fingerprint(b"two"));
+    }
 
     #[test]
     fn writes_of_the_same_entry_at_once_leave_one_whole_text() {

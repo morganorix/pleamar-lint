@@ -171,4 +171,4 @@ Why: What is allowed for nothing still serves whoever takes over the logic.
 
 - public specification: [Common Weakness Enumeration](https://cwe.mitre.org/data/definitions/250.html), CWE-250.
 
-Checked by: rule `unused-permission`.
+Checked by: rule `missing-permission`; rule `unused-permission`.

@@ -2,6 +2,7 @@
 //!
 //! Every table refuses unknown keys: a typo must stop the run, not silence a rule.
 
+use crate::core::fingerprint::{fingerprint, joined};
 use crate::core::pattern::Pattern;
 use crate::model::baseline;
 use crate::model::exception;
@@ -46,6 +47,8 @@ pub struct ConfiguredRule {
     pub rule: Arc<dyn Rule>,
     /// The same rule, when it judges files as the run read them.
     pub(crate) reading: Option<Arc<dyn ReadingRule>>,
+    /// Fingerprint of its whole table, `kind` included, whatever its layout and its comments.
+    pub(crate) settings: String,
 }
 
 impl ConfiguredRule {
@@ -85,6 +88,7 @@ impl ConfiguredRule {
             references: settings.references,
             rule,
             reading,
+            settings: String::new(),
         })
     }
 }
@@ -354,6 +358,7 @@ impl Configuration {
                 };
                 let name = rule_name(key.get_ref(), kind_name)
                     .map_err(|message| ParseError { line: Some(key_line), message })?;
+                let settings = fingerprint(settings_text(value.get_ref()).as_bytes());
                 // `level` belongs to every rule: read here, then left out of the table of the rule.
                 let level = match value.get_mut() {
                     DeValue::Table(table) => table.remove("level"),
@@ -361,7 +366,8 @@ impl Configuration {
                 };
                 let level = level.map(|level| Level::deserialize(ValueDeserializer::from(level))).transpose();
                 let level = level.map_err(refused)?;
-                let configured = load(name, ValueDeserializer::from(value)).map_err(refused)?;
+                let mut configured = load(name, ValueDeserializer::from(value)).map_err(refused)?;
+                configured.settings = settings;
                 validate(name, &configured)?;
                 configuration.levels.set(name, level.unwrap_or_else(|| configured.rule.level()));
                 configuration.rules.insert(name, configured);
@@ -403,6 +409,28 @@ impl Configuration {
     #[must_use]
     pub fn links(&self) -> &[Link] {
         &self.links
+    }
+}
+
+/// The settings `value` in one text: two different ones never make the same, and neither the order of the keys
+/// of a table nor the layout changes it.
+fn settings_text(value: &DeValue<'_>) -> String {
+    match value {
+        DeValue::String(text) => format!("text {text}"),
+        DeValue::Integer(number) => format!("integer {} {}", number.radix(), number.as_str()),
+        DeValue::Float(number) => format!("float {}", number.as_str()),
+        DeValue::Boolean(is_true) => format!("boolean {is_true}"),
+        DeValue::Datetime(date) => format!("date {date}"),
+        DeValue::Array(all) => {
+            let parts: Vec<String> = all.iter().map(|one| settings_text(one.get_ref())).collect();
+            format!("list {}", joined(&parts))
+        }
+        DeValue::Table(table) => {
+            let sorted: BTreeMap<&str, String> =
+                table.iter().map(|(key, one)| (key.get_ref().as_ref(), settings_text(one.get_ref()))).collect();
+            let parts: Vec<String> = sorted.into_iter().flat_map(|(key, one)| [key.to_owned(), one]).collect();
+            format!("table {}", joined(&parts))
+        }
     }
 }
 
@@ -474,6 +502,7 @@ fn validate(name: &str, configured: &ConfiguredRule) -> Result<(), ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn rule_settings_are_read() {
@@ -485,6 +514,34 @@ mod tests {
         assert_eq!(settings.rule.check("a: 0\n"), []);
         assert_eq!(settings.rule.check("a: 3\n").len(), 1);
         assert!(configuration.rule("whitespace").is_none());
+    }
+
+    #[test]
+    fn each_setting_changes_the_fingerprint_of_its_rule_and_the_layout_does_not() {
+        let settings = |table: &str| {
+            let text = format!("[rules.mine]\n{table}");
+            Configuration::parse(&text).unwrap().rule("mine").unwrap().settings.clone()
+        };
+        let start = "kind = \"function-length\"\nfiles = [\"*.plm\", \"*.sh\"]\n";
+        let written = settings(&format!("{start}[rules.mine.options]\nmax_lines = 80\n"));
+        assert_eq!(
+            settings("files = [ '*.plm',\n '*.sh' ] # why\noptions = { max_lines = 80 }\nkind = \"function-length\"\n"),
+            written
+        );
+        let mut seen = BTreeSet::from([written]);
+        for other in [
+            "",
+            "enabled = false\n",
+            "report = true\n",
+            "level = \"low\"\n",
+            "exclude = [\"a.sh\"]\n",
+            "references = [\"a.sh\"]\n",
+            "[rules.mine.options]\nmax_lines = 81\n",
+        ] {
+            assert!(seen.insert(settings(&format!("{start}{other}"))), "{other}");
+        }
+        assert!(seen.insert(settings("kind = \"function-length\"\nfiles = [\"*.plm*.sh\"]\n")));
+        assert!(seen.insert(settings("kind = \"whitespace\"\nfiles = [\"*.plm\", \"*.sh\"]\n")));
     }
 
     #[test]

@@ -289,6 +289,7 @@ mod tests {
             references: references.iter().map(|&text| text.to_owned()).collect(),
             rule,
             reading: None,
+            settings: String::new(),
         })
     }
 

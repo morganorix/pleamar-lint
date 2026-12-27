@@ -5,6 +5,7 @@
 //! test says so and passes its turn (`tests/verify.sh` requires `strace`); with
 //! `PLEAMAR_LINT_REQUIRE_TOOLS` set, it fails.
 
+use pleamar_lint::core::fingerprint::Fingerprints;
 use pleamar_lint::model::rule::Configurable;
 use pleamar_lint::model::rules::luau_types::LuauTypes;
 use pleamar_lint::model::rules::shell_check::ShellCheck;
@@ -179,7 +180,13 @@ fn every_file_the_tools_read_is_declared_by_the_cache() {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let files = project_files(&root).unwrap();
     let cache = Cache::new(&store);
-    let environment = Environment { root: &root, project: &files, storage: &cache, use_outputs: false };
+    let environment = Environment {
+        root: &root,
+        project: &files,
+        storage: &cache,
+        use_outputs: false,
+        fingerprints: &Fingerprints::default(),
+    };
     let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
 
     let mut failures = Vec::new();

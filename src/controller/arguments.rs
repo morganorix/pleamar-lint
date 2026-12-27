@@ -1,5 +1,5 @@
 //! Command line `pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format FORMAT] [--each] [ROOT]`,
-//! `--help`, `--version`, `--init`, `--rename MAP [--dry-run]`,
+//! `--help`, `--version`, `--init`, `--trust`, `--rename MAP [--dry-run]`,
 //! `--fix [--dry-run] [FILE]...`, `--structure`,
 //! `--same-names|--same-logic|--same-code BASE[..AFTER]`, and the `LINT*` variables.
 
@@ -48,6 +48,8 @@ pub struct Fix {
 pub enum Action {
     /// `--init`: write the starting configuration.
     Start,
+    /// `--trust`: ask the user for the agreement to run the rules of the project.
+    Trust,
     /// `--structure`: show how the project is built.
     Structure,
     /// `--rename MAP [--dry-run]`.
@@ -109,6 +111,8 @@ pub struct Request {
     pub cache: bool,
     /// Only run the rules that failed last time (`LINT_FAILURES=1`).
     pub failures_only: bool,
+    /// Run the rules of the project without the agreement of the user (`LINT_TRUST=1`, for a CI).
+    pub is_trusted: bool,
     /// Write the baseline from the whole project instead of checking it (`--write-baseline`).
     pub write_baseline: bool,
     /// Write the plan of the rules in report mode instead of checking (`--plan`).
@@ -143,6 +147,7 @@ impl Request {
         }
         self.cache = variable("LINT_CACHE").as_deref() != Some("0");
         self.failures_only = variable("LINT_FAILURES").as_deref() == Some("1");
+        self.is_trusted = variable("LINT_TRUST").as_deref() == Some("1");
     }
 }
 
@@ -176,6 +181,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
             "--plan" => plan = true,
             "--dry-run" => dry_run = true,
             "--init" => actions.push(Action::Start),
+            "--trust" => actions.push(Action::Trust),
             "--structure" => actions.push(Action::Structure),
             "--rename" => {
                 let value = arguments.next().ok_or_else(|| Error::Usage("`--rename` needs a map file".to_owned()))?;
@@ -198,7 +204,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     structure_alone(&actions, checking || format == Format::Github)?;
     if fix && (write_baseline || plan || list_only || !actions.is_empty()) {
         return Err(Error::Usage(
-            "`--fix` excludes `--write-baseline`, `--plan`, `--scope`, `--init`, `--rename` and the `--same-*` options"
+            "`--fix` excludes `--write-baseline`, `--plan`, `--scope`, `--init`, `--trust`, `--rename` and the `--same-*` options"
                 .to_owned(),
         ));
     }
@@ -211,7 +217,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     let has_action = actions.iter().any(|action| !matches!(action, Action::Structure) || format != Format::Json);
     if format != Format::Text && (not_a_check || has_action) {
         return Err(Error::Usage(
-            "`--format json` and `--format github` only go with a check, not with `--init`, `--rename`, `--same-*`, `--scope`, `--plan` or `--write-baseline`"
+            "`--format json` and `--format github` only go with a check, not with `--init`, `--trust`, `--rename`, `--same-*`, `--scope`, `--plan` or `--write-baseline`"
                 .to_owned(),
         ));
     }
@@ -224,7 +230,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
     }
     if actions.len() > 1 || (!actions.is_empty() && (list_only || write_baseline || plan)) {
         return Err(Error::Usage(
-            "`--init`, `--rename` and the `--same-*` options exclude each other, `--plan`, `--scope` and `--write-baseline`"
+            "`--init`, `--trust`, `--rename` and the `--same-*` options exclude each other, `--plan`, `--scope` and `--write-baseline`"
                 .to_owned(),
         ));
     }
@@ -252,6 +258,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
         list_only,
         cache: true,
         failures_only: false,
+        is_trusted: false,
         write_baseline,
         plan,
         action,
@@ -265,7 +272,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, Err
 fn each_in_text(each: bool, other_output: bool) -> Result<(), Error> {
     if each && other_output {
         return Err(Error::Usage(
-            "`--each` only goes with a check in text: not with `--format json`, `--format github`, `--structure`, `--init`, `--rename`, `--same-*`, `--scope`, `--plan`, `--write-baseline` or `--fix --dry-run`"
+            "`--each` only goes with a check in text: not with `--format json`, `--format github`, `--structure`, `--init`, `--trust`, `--rename`, `--same-*`, `--scope`, `--plan`, `--write-baseline` or `--fix --dry-run`"
                 .to_owned(),
         ));
     }
@@ -387,6 +394,8 @@ mod tests {
     fn starting_excludes_the_other_actions() {
         assert_eq!(parsed(&["--init", "/project"]).unwrap().action, Some(Action::Start));
         assert!(matches!(parsed(&["--init", "--plan"]), Err(Error::Usage(_))));
+        assert_eq!(parsed(&["--trust", "/project"]).unwrap().action, Some(Action::Trust));
+        assert!(matches!(parsed(&["--trust", "--fix"]), Err(Error::Usage(_))));
         assert!(matches!(parsed(&["--init", "--rename", "map"]), Err(Error::Usage(_))));
     }
 

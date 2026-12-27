@@ -46,6 +46,18 @@ pub trait ToolRule {
         None
     }
 
+    /// Whether the program is run on the file `path`, one of those the rule reads. By default on each of them.
+    fn runs_on(&self, path: &str, text: &str) -> bool {
+        let _ = (path, text);
+        true
+    }
+
+    /// Whether what the program says is kept between two runs. `false` for a program that reads what the key of the
+    /// cache cannot name: it then runs each time. By default `true`.
+    fn keeps_outputs(&self) -> bool {
+        true
+    }
+
     /// Arguments that check the file `path` (relative to the project root, which is the working
     /// folder), whose content is `text`. `definitions` is the file of definitions, when `scene` is given.
     fn arguments(&self, path: &str, text: &str, definitions: Option<&str>) -> Vec<String>;
@@ -66,6 +78,25 @@ pub trait ToolRule {
     ///
     /// What is wrong with an output that cannot be trusted (failure, text of no known shape).
     fn interpret(&self, path: &str, output: &ToolOutput) -> Result<Vec<LineFinding>, String>;
+
+    /// The findings of the file at `index` of `files` in `output`, that of a run in the folder `root`, each with the index of its own file: a program may
+    /// find something in another file than the one it is given. `files`: all those the rule reads, sorted by path. What
+    /// is said of one file by the runs on two others is told once. By default what [`ToolRule::interpret`] finds.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ToolRule::interpret`].
+    fn interpret_among(
+        &self,
+        root: &Path,
+        index: usize,
+        files: &[Source<'_>],
+        output: &ToolOutput,
+    ) -> Result<Vec<(usize, LineFinding)>, String> {
+        let _ = root;
+        let path = files.get(index).map_or("", |source| source.path);
+        Ok(self.interpret(path, output)?.into_iter().map(|finding| (index, finding)).collect())
+    }
 
     /// What the rule asks of its files as a whole, each with the index of its file in `files`:
     /// all the files the rule reads, sorted by path. `root` is the project root, absolute; `read`

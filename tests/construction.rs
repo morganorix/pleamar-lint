@@ -359,7 +359,15 @@ fn detector_sees_loops_through_every_form_of_path() {
 fn name_rules_do_not_cut_scenes() {
     let rules = source().join("model/rules");
     assert!(!rules.join("scene_names.rs").exists());
-    for name in ["captured_name", "unsent_event", "undeclared_write", "unused_name", "unused_permission"] {
+    for name in [
+        "captured_name",
+        "unsent_event",
+        "undeclared_write",
+        "unused_name",
+        "unused_permission",
+        "missing_permission",
+        "refused_argument",
+    ] {
         let text = fs::read_to_string(rules.join(format!("{name}.rs"))).unwrap();
         for cut in ["split_tokens", "core::plm", "statements("] {
             assert!(!text.contains(cut), "{name} cuts scenes with {cut}");

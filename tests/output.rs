@@ -286,7 +286,7 @@ fn github_escapes_messages_and_properties() {
     assert_eq!(code, 1, "{output}");
     assert_eq!(
         output.lines().next().unwrap(),
-        "::error file=a%2Cb%3Ac%25.sh,line=1,title=awkward::\"é\" 100%25 a\\b:c,d\te%0D%0Af\u{1}: `TODO`"
+        "::error file=a%2Cb%3Ac%25.sh,line=1,title=awkward::\"é\" 100%25 a\\b:c,d\te%0D%0Af\u{fffd}: `TODO`"
     );
 }
 

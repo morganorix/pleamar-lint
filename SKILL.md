@@ -66,6 +66,8 @@ By default only the files changed since `main` and their dependents (by name) ar
 - `LINT=all` (or `--all`): check everything.
 - `LINT_CACHE=0`: do not use the remembered results (doubts included).
 - `LINT_FAILURES=1`: run only the rules that failed last time.
+- "you did not agree to run it yet": the project has rules of its own, which are a program. Never set `LINT_TRUST=1` nor
+  write the agreement yourself: ask the user to read them and to type `pleamar-lint --trust [ROOT]`.
 
 A line `scope: ...` says what was checked. Details: `docs/scope.md`.
 
@@ -114,12 +116,19 @@ quality: `similar-code` (blocks copied, names changed) and `comment-language` (a
 `layer-call` reports a call that goes up the folders, against the order written in its option `orders`, else the one deduced
 from the calls. `--structure` proposes the order to write: show it to the user, who approves it, before copying it.
 `file-dependency` reports a `require` that finds no file, files or folders in a circle, and an import that serves
-no scene.
+no scene. It asks about a Luau file that nothing loads and an image whose file is not there.
 Security: `injected-command` (a value from outside in the script of an interpreter), `written-secret`, `unsafe-script` and
-`unused-permission` (questions only). `runners` names the functions of the project that start a program. A secret that was
+`unused-permission` (questions only). `missing-permission` finds what the engine will refuse: add the permission it names
+only when the call is wanted. `refused-argument` finds a value that the engine refuses whatever the permissions: change the
+value. `unknown-name` finds a key that no keyboard gives (write the name it proposes) and asks about a zone, a field or an
+action that nothing has. `missing-keyboard` asks about keys that no surface asks for:
+add `keyboard:` to one. `accessible-control` asks about what a screen reader cannot name: add the `label:`, or the state
+that it asks for. `idle-property` finds a property that does nothing where it is written: remove it, or add what it names.
+`unguarded-control` asks about a precaution left out: a password shown, a lock without a way back, an answer that an
+agent could give in place of a person. `runners` names the functions of the project that start a program. A secret that was
 found is to be revoked, not only removed; never copy it in an answer.
-Two kinds run an external tool: `shell-check` (ShellCheck) and `luau-types` (luau-lsp, with the `pleamar`
-definitions; `PLEAMAR` names the program, else `PATH`). Install the tools once with `vendor/install.sh`;
+Three kinds run an external tool: `shell-check` (ShellCheck), `luau-types` (luau-lsp, with the `pleamar`
+definitions; `PLEAMAR` names the program, else `PATH`) and `scene-check` (`pleamar --check` on each scene). Install the tools once with `vendor/install.sh`;
 without them the rule fails with a line that says so (exit code 2). Rules of the project
 itself: a small Rust crate in `<project>/.pleamar-lint/rules/`, built when it changes (`docs/project-rules.md`).
 

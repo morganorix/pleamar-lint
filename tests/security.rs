@@ -513,6 +513,11 @@ fn whole_key_of_a_known_service_is_a_fault() {
         format!("{}{upper}", "AKIA"),
         format!("{}123456789012-123456789012-{}", "xoxb-", body(24)),
         format!("{}api03-{}", "sk-ant-", body(93)),
+        format!("{}{upper}", "ASIA"),
+        format!("{}123456789012-123456789012-{}", "xoxp-", body(32)),
+        format!("{}{}", "sk-proj-", body(120)),
+        format!("{}{}", "AIza", body(35)),
+        format!("{}{}", "sk_live_", body(24)),
     ];
     for key in keys {
         assert_eq!(secrets_in("s.luau", &format!("\nlocal x = \"{key}\"\n")), [(2, Said::Fault)], "{key}");
@@ -541,6 +546,13 @@ fn start_of_a_key_is_no_key() {
         format!("{}{}", "AKIA", body(16)),
         format!("{}{}", "AKIA", body(40).to_uppercase()),
         format!("{}ABCDEFGHIJKLMNOP", "AKIA"),
+        format!("{}{}", "ASIA", body(16)),
+        format!("{}{}", "xoxp-", body(20)),
+        format!("{}{}", "sk-proj-", body(20)),
+        format!("{}{}", "AIza", body(34)),
+        format!("{}{}", "AIza", body(36)),
+        format!("{}{}", "sk_live_", "x".repeat(24)),
+        format!("{}{}", "sk_test_", body(24)),
         "-----BEGIN PRIVATE KEY-----".to_owned(),
         "-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----".to_owned(),
         private_key("PUBLIC KEY", 64),

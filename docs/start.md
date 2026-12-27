@@ -37,6 +37,8 @@ Its text is [starter.toml](../src/model/starter.toml). Remove the rules whose fi
 - `luau-types` needs `pleamar`: in `PATH`, else `PLEAMAR=/path/to/pleamar`; in neither, ask the user where it is. Several scenes: one rule each,
   `[rules.types-bar]` with `kind = "luau-types"`. It asks when files are not in strict mode: ask the user before adding
   `--!strict` or a `.luaurc` ([rules.md](rules.md#luau-types)).
+- `scene-check` runs `pleamar --check` on each scene, at each run: add it when nothing else in the project does. It needs
+  `pleamar` too ([rules.md](rules.md#scene-check)).
 - `shell-check`: leave out what is not `sh` or `bash` with `exclude` (Python, fish). It fails on the errors and warnings of ShellCheck;
   `severity = "info"` adds its remarks, such as the unquoted variables: many are on purpose (a list cut into words).
 - Copied code: leave tests out with `exclude` (they repeat on purpose), and folders of independent examples.
@@ -59,8 +61,10 @@ Its text is [starter.toml](../src/model/starter.toml). Remove the rules whose fi
 
 A run fails on the rules that find likely mistakes: `whitespace`, `body-shape-property`, `shell-check`,
 `unsent-event`, `undeclared-write`, `unused-name`, `suspicious-code` (and `luau-types` once turned on), and on what lets
-others act on the machine: `injected-command`, `unsafe-script`, `written-secret`. `unused-permission` only asks questions,
-which never fail a run.
+others act on the machine: `injected-command`, `unsafe-script`, `written-secret`; `missing-permission` and
+`refused-argument` find what the engine will refuse, `unknown-name` the keys that never come, `idle-property`
+what has no effect where it is written. `accessible-control`,
+`missing-keyboard`, `unused-permission` and `unguarded-control` only ask questions, which never fail a run.
 
 The others are written with `report = true`: their faults never fail a run, `pleamar-lint --plan` lists them.
 They are matters of quality or of convention, which a project that starts has by the hundred:
@@ -70,7 +74,7 @@ They are matters of quality or of convention, which a project that starts has by
 - comments: `comment-language-luau`, `comment-language-plm`, `component-header`, `function-header`;
 - `redrawn-shape`, `redrawn-motion`: a shape or an animation written again beside its component;
 - `layer-call`: a call that goes up the folders, against the order written in the configuration, else the one that most calls follow;
-- `file-dependency`: a `require` that finds no file, files or folders in a circle, an import that serves no scene;
+- `file-dependency`: a `require` that finds no file, files or folders in a circle, an import that serves no scene; it asks about a Luau file that nothing loads and an image that is not there;
 - `luau-global`: a project may share names between its files through globals on purpose.
 
 To make one of them fail a run, remove its `report = true` line in `.pleamar-lint/config.toml`:

@@ -449,7 +449,7 @@ fn configuration(review: &Review) -> String {
         )
     });
     format!(
-        "{{\"path\":{},\"found\":{},\"ignored_files\":{},\"reached\":{},\"remarks\":{},\"more\":{},\"kept\":{},\"notes\":{}}}",
+        "{{\"path\":{},\"found\":{},\"ignored_files\":{},\"reached\":{},\"remarks\":{},\"more\":{},\"kept\":{},\"notes\":{},\"unnamed_kinds\":{}}}",
         quoted(&review.path),
         review.is_found,
         review.ignored,
@@ -458,6 +458,7 @@ fn configuration(review: &Review) -> String {
         review.more,
         review.kept,
         json_strings(&review.notes),
+        json_strings(&review.unnamed_kinds),
     )
 }
 

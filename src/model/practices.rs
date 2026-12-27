@@ -3,8 +3,8 @@
 //! alike) and the view writes its sentences from it.
 
 use crate::model::rules::{
-    duplicate, file_dependency, injected_command, layer_call, literal_outside_let, redrawn_motion, redrawn_shape,
-    same_value, similar_code, unsafe_script, unused_name, unused_permission, written_secret,
+    duplicate, file_dependency, injected_command, layer_call, literal_outside_let, missing_permission, redrawn_motion,
+    redrawn_shape, same_value, similar_code, unsafe_script, unused_name, unused_permission, written_secret,
 };
 
 /// What sort of source a reference is.
@@ -346,7 +346,7 @@ pub const LEAST_PRIVILEGE: Practice = Practice {
     statement: "A scene is allowed only what it uses.",
     reason: "What is allowed for nothing still serves whoever takes over the logic.",
     references: &[listed_weakness("CWE-250", "https://cwe.mitre.org/data/definitions/250.html")],
-    checks: &[Check::Rule(unused_permission::NAME)],
+    checks: &[Check::Rule(missing_permission::NAME), Check::Rule(unused_permission::NAME)],
 };
 
 /// Every practice, from the values to the names, then the security.

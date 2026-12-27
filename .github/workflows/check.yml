@@ -15,8 +15,8 @@ env:
   CARGO_DENY_VERSION: 0.22.3
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
   # pleamar publishes no program: it is built from this tag, which must still be this commit.
-  PLEAMAR_TAG: v0.9.0-exp.15
-  PLEAMAR_COMMIT: b178ecae8c7c85f7414c29649a843bbfae289a97
+  PLEAMAR_TAG: v0.9.0-exp.17
+  PLEAMAR_COMMIT: 63d9d46f5609ee870f8a3ee4a341e10f7859c634
 
 jobs:
   verify:

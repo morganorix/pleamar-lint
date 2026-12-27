@@ -60,7 +60,7 @@ pub(super) fn made_by_engine(name: &str) -> bool {
 }
 
 /// The events the engine sends to `on` by itself, without any declaration
-/// (`src/logic_luau.rs` of pleamar 0.9.0-exp.12: `Logic::on_event`).
+/// (`src/logic_luau.rs` of pleamar: `Logic::on_event`, read again in 0.9.0-exp.15 and 0.9.0-exp.17).
 pub(super) const ENGINE_EVENTS: &[&str] =
     &["shown", "key", "key_down", "key_up", "link", "copy", "focus", "blur", "frame", "demo", "microphone"];
 
@@ -69,6 +69,10 @@ pub(super) const ENGINE_EVENT_PREFIXES: &[&str] = &[
     "enter:", "leave:", "press:", "release:", "scroll:", "text:", "submit:", "paste:", "drop:", "fact:", "model:",
     "layer:", "stream:",
 ];
+
+/// The start of those that a live document sends (`image app = html from page live`): what follows must be
+/// the name of such an image, so it is not one of the prefixes above.
+pub(super) const DOCUMENT_EVENT_PREFIX: &str = "html:";
 
 /// Names the engine reads that only the rules judging declarations need.
 const ENGINE_READ: &[&str] = &["pointer.pressure", "pointer.kind"];

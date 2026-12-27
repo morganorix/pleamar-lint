@@ -24,7 +24,8 @@ changed reads all its files too.
 
 `LINT=all` or `--all`, on request. Automatically, with the reason on the line, when:
 
-- git is missing or fails (not a repository, unknown `LINT_BASE`);
+- git is missing or fails (not a repository, unknown `LINT_BASE`, a partial clone that lacks the old version of a file:
+  the lint downloads nothing);
 - the current branch is `LINT_BASE` (after a merge the scope would be empty);
 - the program or the configuration differs from the last run;
 - `.pleamar-lint/` changed since `LINT_BASE`.
@@ -44,14 +45,20 @@ Writes only the files of the scope on the standard output, for other tools (targ
 ## Cache
 
 What the rules found in a file is remembered under `$(git rev-parse --git-dir)/pleamar-lint/` (never committed, one per
-worktree), keyed by the SHA-256 of its content, path, program, configuration, reference files and the names of the rules that
-judged it. It is then not read again by the rules that check one file. `LINT_CACHE=0` turns it off.
-Without a repository there is no cache. Past 10 000 remembered results, all are forgotten.
+worktree), keyed by the SHA-256 of its content, its path, the program, the names of all the configured rules (an exception
+may give each of them) and, for each rule that judged it, its settings and its own reference files. It is then not judged
+again by the rules that check one file. `LINT_CACHE=0` turns the cache off. Without a repository there is no cache.
+
+The settings of a rule are its whole table (`kind`, `files`, `options`…), without the comments, the layout and the order of
+the keys. So a comment added to the configuration costs nothing, and a changed option makes only the files of its rule be
+judged again: the scope is then everything, but the results of the other rules come from the cache.
+
+Past 10 000 remembered results, those that were not used for the longest time are forgotten, down to 8 000.
 
 Faults and doubts are remembered alike: they are shown again at each run without running the rules, until something in the
 key changes. An entry that cannot be read back whole is not believed: the rules look again.
 
-A finding quotes the line it is about, so that line is written there too, and stays until all is forgotten, even once the
+A finding quotes the line it is about, so that line is written there too, and stays until it is forgotten, even once the
 file has changed. A secret that the lint recognizes in the files the rule judged is taken out first; one that it does not
 recognize there is written as it is. The folder is inside git's own, on this machine only: remove it to forget everything.
 
@@ -62,12 +69,12 @@ The answer of `--structure` is kept there too, whole ([structure.md](structure.m
 
 ### Rules comparing several files
 
-Their result is remembered too, under a key made of the program, the configuration (so the options of the rule),
-the name of the rule, the path and content of **every file it is given** (a reference file included) and what the rule
+Their result is remembered too, under a key made of the program, the names of all the rules, the name and the settings of
+the rule, the path and content of **every file it is given** (a reference file included) and what the rule
 declares reading besides (`Rule::cache_inputs`: an external program, a variable). Any change to one of them is another
 key: the rule runs again.
 
-`file-dependency` and `unused-permission` also ask whether a file they are not given exists (an ignored or excluded one).
+`file-dependency`, `missing-permission` and `unused-permission` also ask whether a file they are not given exists (an ignored or excluded one).
 Each question is remembered with its answer, and asked again before the result is used: one different answer, and the
 rule runs again.
 
@@ -78,13 +85,14 @@ its file alone); `Some(parts)` adds the parts to the key. See [project-rules.md]
 
 ### Rules that run a tool
 
-`shell-check` and `luau-types` run one process per file, several at once ([as many as the
+`shell-check`, `luau-types` and `scene-check` run one process per file (per scene for the last), several at once ([as many as the
 machine allows](project-rules.md#several-rules-at-once)). What the tool said for a file is remembered **even when it found faults**
 (under `pleamar-lint/output/` of the git folder; a file the baseline covers does not run the tool again). The key is
 made of the program of the tool (its content), the options, the path and content of the file, and what the result
 depends on: the files it sources (`shell-check`), the modules it `require`s, transitively, and the content of the
 definitions (`luau-types`). Each part is written with its length. A remembered output that cannot be read back whole is
-not believed: the tool runs again. `LINT_CACHE=0` turns it off. Without a repository outputs are not kept (the
+not believed: the tool runs again. `scene-check` keeps nothing: `pleamar --check` reads libraries outside the project,
+that no key names, and has its own cache. `LINT_CACHE=0` turns the cache off. Without a repository outputs are not kept (the
 definitions are, in the temporary folder).
 
 For `luau-types` the key also holds the `.luaurc`, `.config.luau` and `.robloxrc` files that luau-lsp looks for in the

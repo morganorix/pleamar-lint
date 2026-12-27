@@ -777,6 +777,7 @@ fn a_listened_event_that_nothing_declares_is_a_doubt_with_the_closest_name() {
     assert!(doubts.iter().all(|doubt| doubt.2.ends_with('?')), "{doubts:?}");
 }
 
+/// All those of `Logic::on_event` in pleamar 0.9.0-exp.17: to read again when the CI takes another version.
 #[test]
 fn the_events_the_engine_sends_are_never_asked_about() {
     let names = [
@@ -804,10 +805,36 @@ fn the_events_the_engine_sends_are_never_asked_about() {
         "model:a",
         "layer:a",
         "stream:a",
+        "html:a",
+        "html:a@first",
     ];
     let logic = names.map(|name| format!("on(\"{name}\", f)\n")).concat();
-    let files = [("a.plm", "fact b = 1\n"), ("a.luau", logic.as_str())];
+    let files = [("a.plm", "text b = \"\"\nimage a = html from b live\n"), ("a.luau", logic.as_str())];
     assert_eq!(judged("unsent-event", "", &files), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn a_document_event_is_known_by_the_live_image_of_its_name() {
+    let library = "library Page {\n text file = \"\"\n image doc = html from file transparent live\n}\n";
+    let scene = "import \"page.plm\" as Kit\nimport scene \"other.plm\" as Other\ntext body = \"\"\n\
+                 image app = html from body live\nimage still = html from body\n\
+                 image live = file \"a.png\", 1, 1\nimage app { at: 0, 0; size: 1, 1 }\n";
+    let other = "scene Two {\n text body = \"\"\n image own = html from body live system\n group { image end = html from body live }\n}\n";
+    let known = ["app", "Page.doc", "Page.doc@a", "Kit.doc", "Other.own", "Other.end", "doc"];
+    let unknown = ["ap", "still", "live", "Page.dox", "Other.typo"];
+    let lines: Vec<String> = known.iter().chain(&unknown).map(|name| format!("on(\"html:{name}\", f)\n")).collect();
+    let logic = lines.concat();
+    let files = [("s.plm", scene), ("page.plm", library), ("other.plm", other), ("l.luau", logic.as_str())];
+    let (doubts, faults) = judged("unsent-event", "", &files);
+    assert_eq!((places(&doubts), faults.len()), ((8..=12).map(|line| ("l.luau", line)).collect(), 0), "{doubts:?}");
+    assert!(doubts[0].2.contains("`html:ap`") && doubts[0].2.contains("`html:app`"), "{doubts:?}");
+}
+
+#[test]
+fn a_document_event_that_an_absent_library_may_send_is_asked_once_on_its_import() {
+    let files = [("s.plm", "import \"page.plm\" as Kit\nfact b = 1\n"), ("l.luau", "on(\"html:Kit.doc\", f)\n")];
+    let (doubts, faults) = judged("unsent-event", "", &files);
+    assert_eq!((places(&doubts), faults.len()), (vec![("s.plm", 1)], 0), "{doubts:?}");
 }
 
 #[test]

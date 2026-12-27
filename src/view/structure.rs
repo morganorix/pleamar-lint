@@ -112,6 +112,14 @@ fn totals(map: &Construction) -> String {
     )
 }
 
+/// The kinds of rules that the configuration does not name: a new kind does nothing until it is named.
+fn unnamed_line(review: &Review) -> Option<String> {
+    let kinds: Vec<String> = review.unnamed_kinds.iter().map(|kind| format!("`{kind}`")).collect();
+    (!kinds.is_empty()).then(|| {
+        format!("kinds of rules that {} does not name, so that they check nothing: {}", review.path, kinds.join(", "))
+    })
+}
+
 /// What is said of the configuration.
 fn review_lines(review: &Review) -> Vec<String> {
     let path = &review.path;
@@ -209,6 +217,7 @@ pub fn structure_lines(map: &Construction, advice: &Advice, review: &Review) -> 
     // After the steps, before the last three stages.
     lines.extend(advice_lines(advice));
     lines.extend(review_lines(review));
+    lines.extend(unnamed_line(review));
     lines.extend(later_lines(advice));
     let mut told = BTreeSet::new();
     for scene in &map.scenes {

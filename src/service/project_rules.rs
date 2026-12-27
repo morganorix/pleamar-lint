@@ -3,13 +3,14 @@
 
 use crate::core::fingerprint::fingerprint;
 use crate::model::error::Error;
-use crate::service::files::{project_files, running_program};
+use crate::service::cache::Cache;
+use crate::service::files::{project_files, write_text_atomically};
 use crate::service::git::common_folder;
-use std::env::var_os;
+use crate::service::trust;
+use crate::service::user_folders::user_cache_folder;
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -25,6 +26,9 @@ const LOCK_FILE: &str = "Cargo.lock";
 /// Length of the fingerprint of the crate path that names its build folder.
 const FOLDER_NAME_LENGTH: usize = 16;
 
+/// File of a build folder that holds the path of its crate.
+const NOTE_FILE: &str = "crate";
+
 /// The binary of the rules of a project, ready to run.
 #[derive(Debug)]
 pub struct Built {
@@ -36,22 +40,76 @@ pub struct Built {
 
 /// The binary of the project rules, built first when the crate, or this program, changed since its
 /// last build; `None` when the project has no crate of rules (no `rules/Cargo.toml` next to
-/// `configuration`). The build goes to [`target_folder`], never tracked.
+/// `configuration`). The build goes to [`target_folder`], never tracked. Nothing is built nor run before the user
+/// agreed to it (`trust`), unless `is_trusted` says so.
 ///
 /// # Errors
 ///
-/// [`Error::Read`] when the crate cannot be read; [`Error::ProjectRules`] when it does not build, or
+/// [`Error::Untrusted`] without that agreement; [`Error::Read`] when the crate cannot be read; [`Error::ProjectRules`] when it does not build, or
 /// when the cache folder cannot be trusted.
-pub fn binary(configuration: &Path, root: &Path) -> Result<Option<Built>, Error> {
-    let folder = configuration.parent().unwrap_or_else(|| Path::new(".")).join(CRATE_FOLDER);
-    let manifest = folder.join("Cargo.toml");
-    if !manifest.is_file() {
-        return Ok(None);
+pub fn binary(configuration: &Path, root: &Path, is_trusted: bool) -> Result<Option<Built>, Error> {
+    let Some(folder) = crate_folder(configuration) else { return Ok(None) };
+    if !is_trusted && !trust::is_given(&folder)? {
+        return Err(Error::Untrusted { folder: folder.display().to_string(), root: root.display().to_string() });
     }
     let target = target_folder(&folder, root)?;
     // This program is part of the crate: its library is a dependency of the rules.
-    let program = running_program().map_or_else(String::new, |content| fingerprint(&content));
-    built(&folder, &target, &program, || build(&manifest, &target)).map(Some)
+    let kept = match common_folder(root) {
+        Ok(git) => Cache::new(&git),
+        Err(_) => Cache::new(&user_cache_folder()?),
+    };
+    let program = kept.running_program().unwrap_or_default();
+    let done = built(&folder, &target, &program, || {
+        build(&folder, &target)?;
+        if let Some(builds) = target.parent() {
+            forget_lost_builds(builds);
+        }
+        Ok(())
+    });
+    note_crate(&target, &folder);
+    done.map(Some)
+}
+
+/// The crate of rules next to `configuration`, if there is one.
+#[must_use]
+pub fn crate_folder(configuration: &Path) -> Option<PathBuf> {
+    // `config.toml` alone has an empty parent, which no program can start in.
+    let beside = configuration.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    Some(beside.join(CRATE_FOLDER)).filter(|folder| folder.join("Cargo.toml").is_file())
+}
+
+/// Writes in the build folder `target` the path of its crate `folder`, unless it says it already: a build folder
+/// may be the copy of another one. Never before the build: `cargo` marks the folders that it creates as not
+/// worth a backup. A path that is not UTF-8 is not written.
+fn note_crate(target: &Path, folder: &Path) {
+    let Ok(folder) = folder.canonicalize() else { return };
+    let Some(path) = folder.to_str() else { return };
+    let note = target.join(NOTE_FILE);
+    if target.is_dir() && !fs::read_to_string(&note).is_ok_and(|written| written == path) {
+        // Without its note, the folder is only never removed.
+        let _ = write_text_atomically(&note, path);
+    }
+}
+
+/// Removes from `builds` the build folders whose crate is no longer there (a removed worktree). A folder goes
+/// only when its note says a path that is gone and that gives this very folder its name.
+fn forget_lost_builds(builds: &Path) {
+    let Ok(entries) = fs::read_dir(builds) else { return };
+    for entry in entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())) {
+        let Ok(noted) = fs::read_to_string(entry.path().join(NOTE_FILE)) else { continue };
+        let is_lost = Path::new(&noted).join("Cargo.toml").try_exists().is_ok_and(|is_there| !is_there);
+        if is_lost && entry.file_name().to_str() == Some(&folder_name(&noted)) {
+            // What cannot be removed now is looked at again by the next build.
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// The name of the build folder of the crate at `path`.
+fn folder_name(path: &str) -> String {
+    let mut name = fingerprint(path.as_bytes());
+    name.truncate(FOLDER_NAME_LENGTH);
+    name
 }
 
 /// Calls `compile` unless the recorded build of the crate is current, then records the build, but
@@ -115,51 +173,11 @@ pub fn run(binary: &Path, arguments: impl IntoIterator<Item = OsString>) -> Resu
 /// [`Error::ProjectRules`] without git, when the cache folder cannot be trusted.
 pub fn target_folder(folder: &Path, root: &Path) -> Result<PathBuf, Error> {
     let path = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
-    let full = fingerprint(path.display().to_string().as_bytes());
-    let name = full.get(..FOLDER_NAME_LENGTH).unwrap_or(&full);
     let base = match common_folder(root) {
         Ok(git) => git.join("pleamar-lint"),
         Err(_) => user_cache_folder()?,
     };
-    Ok(base.join(name))
-}
-
-/// The folder of the user for what is kept without git, closed to the others.
-///
-/// # Errors
-///
-/// [`Error::ProjectRules`] when there is none, or when it cannot be trusted.
-pub fn user_cache_folder() -> Result<PathBuf, Error> {
-    cache_folder(var_os("XDG_CACHE_HOME"), var_os("HOME"))
-}
-
-/// `<cache>/pleamar-lint`, where `<cache>` is `cache_home` (`XDG_CACHE_HOME`), else `<home>/.cache`
-/// (a relative or empty value counts as absent). Created with mode 0700; an existing one must belong
-/// to the user and be closed to the others, since a binary found there is run.
-fn cache_folder(cache_home: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, Error> {
-    let absolute = |value: Option<OsString>| value.map(PathBuf::from).filter(|path| path.is_absolute());
-    let cache = absolute(cache_home)
-        .or_else(|| absolute(home).map(|path| path.join(".cache")))
-        .ok_or_else(|| Error::ProjectRules("no cache folder: set XDG_CACHE_HOME or HOME".to_owned()))?;
-    let folder = cache.join("pleamar-lint");
-    let failed = |error: std::io::Error| Error::ProjectRules(format!("cache folder `{}`: {error}", folder.display()));
-    DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(failed)?;
-    let found = fs::metadata(&folder).map_err(failed)?;
-    // `/proc/self` belongs to the user of this process.
-    let user = fs::metadata("/proc/self").map_err(failed)?.uid();
-    if !is_private(found.uid(), found.mode(), user) {
-        return Err(Error::ProjectRules(format!(
-            "cache folder `{}` must belong to you and be closed to others (chmod 700)",
-            folder.display()
-        )));
-    }
-    Ok(folder)
-}
-
-/// Whether a folder of `owner` with `mode` is reserved to `user`.
-#[expect(clippy::verbose_bit_mask, reason = "permission bits read better as a mask")]
-fn is_private(owner: u32, mode: u32, user: u32) -> bool {
-    owner == user && mode & 0o077 == 0
+    Ok(base.join(folder_name(&path.display().to_string())))
 }
 
 /// Fingerprint of every file of the crate in `folder` (its own build folder and `ignored` excluded)
@@ -177,13 +195,27 @@ fn crate_fingerprint(folder: &Path, program: &str, ignored: Option<&str>) -> Res
     Ok(fingerprint(parts.join("\n").as_bytes()))
 }
 
-/// `nice -n 19 cargo build --release -j 2` of the crate `manifest`, into `target`.
-fn build(manifest: &Path, target: &Path) -> Result<(), Error> {
+/// `nice -n 19 cargo build --release -j 2` of the crate `folder`, into `target`. It runs in the crate: from another
+/// folder, `cargo` would follow the `.cargo/config.toml` found there, which can name programs to run.
+fn build(folder: &Path, target: &Path) -> Result<(), Error> {
     let output = Command::new("nice")
-        .args(["-n", "19", "cargo", "build", "--release", "--quiet", "-j", "2", "--bin", BINARY, "--manifest-path"])
-        .arg(manifest)
+        .args([
+            "-n",
+            "19",
+            "cargo",
+            "build",
+            "--release",
+            "--quiet",
+            "-j",
+            "2",
+            "--bin",
+            BINARY,
+            "--manifest-path",
+            "Cargo.toml",
+        ])
         .arg("--target-dir")
         .arg(target)
+        .current_dir(folder)
         .output()
         .map_err(|error| Error::ProjectRules(format!("cannot run cargo: {error}")))?;
     if output.status.success() {
@@ -201,7 +233,6 @@ fn build(manifest: &Path, target: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// An empty folder of its own for one test.
     fn scratch(name: &str) -> PathBuf {
@@ -212,26 +243,48 @@ mod tests {
     }
 
     #[test]
-    fn cache_folder_is_that_of_the_user_and_closed_to_others() {
-        let root = scratch("cache");
-        let home = root.join("home");
-        let chosen = cache_folder(Some(root.join("xdg").into()), Some(home.clone().into())).unwrap();
-        assert_eq!(chosen, root.join("xdg/pleamar-lint"));
-        let fallback = cache_folder(Some("relative".into()), Some(home.clone().into())).unwrap();
-        assert_eq!(fallback, home.join(".cache/pleamar-lint"));
-        assert_eq!(fs::metadata(&fallback).unwrap().mode() & 0o777, 0o700);
-        fs::set_permissions(&fallback, fs::Permissions::from_mode(0o750)).unwrap();
-        let refused = cache_folder(None, Some(home.clone().into())).unwrap_err().to_string();
-        assert!(refused.contains("must belong to you"), "{refused}");
-        assert!(cache_folder(None, None).is_err());
-        fs::remove_dir_all(&root).unwrap();
-    }
+    fn only_the_builds_of_a_crate_that_is_gone_are_removed() {
+        let root = fs::canonicalize(scratch("lost")).unwrap();
+        let builds = root.join("builds");
+        let crate_folder = |name: &str| {
+            let folder = root.join(name).join("rules");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Cargo.toml"), "").unwrap();
+            folder
+        };
+        // The build folder of `folder`, whose note is written by the use of `noted`.
+        let build_of = |folder: &Path, noted: Option<&Path>| {
+            let target = builds.join(folder_name(folder.to_str().unwrap()));
+            fs::create_dir_all(&target).unwrap();
+            if let Some(noted) = noted {
+                note_crate(&target, noted);
+            }
+            target
+        };
+        let (here, gone, copied, silent) =
+            (crate_folder("here"), crate_folder("gone"), crate_folder("copied"), crate_folder("silent"));
+        // Copied from another one with its note, and not used since.
+        let kept = [build_of(&here, Some(&here)), build_of(&copied, Some(&gone)), build_of(&silent, None)];
+        let lost = build_of(&gone, Some(&gone));
+        let outside = root.join("outside");
+        fs::rename(&lost, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &lost).unwrap();
+        for name in ["gone", "copied", "silent"] {
+            fs::remove_dir_all(root.join(name)).unwrap();
+        }
+        forget_lost_builds(&builds);
+        assert!(outside.join(NOTE_FILE).is_file(), "a link is not followed");
+        fs::remove_file(&lost).unwrap();
+        fs::rename(&outside, &lost).unwrap();
+        forget_lost_builds(&builds);
+        assert!(!lost.exists());
+        assert!(kept.iter().all(|folder| folder.is_dir()));
 
-    #[test]
-    fn folder_of_another_user_is_not_private() {
-        assert!(is_private(1000, 0o40700, 1000));
-        assert!(!is_private(0, 0o40700, 1000));
-        assert!(!is_private(1000, 0o40701, 1000));
+        // Used by its own crate, the copy says so.
+        let copied = crate_folder("copied");
+        note_crate(&kept[1], &copied);
+        assert_eq!(fs::read_to_string(kept[1].join(NOTE_FILE)).unwrap(), copied.to_str().unwrap());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

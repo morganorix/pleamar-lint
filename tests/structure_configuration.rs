@@ -490,3 +490,19 @@ fn hidden_ignored_files_that_exclude_takes_away_are_told_as_excluded() {
     );
     assert!(!found.contains("matches no file"), "{found}");
 }
+
+#[test]
+fn the_kinds_that_no_rule_has_are_told_apart_from_the_remarks() {
+    let configuration = "[rules.own]\nkind = \"nesting-depth\"\nfiles = [\"*.plm\"]\n\
+        [rules.whitespace]\nenabled = false\nfiles = [\"*.plm\"]\n";
+    let project = Project::new("unnamed-kinds", configuration, &[("app.plm", PLAIN)]);
+    let map = project.map();
+    let said = line_with(&map, "kinds of rules that .pleamar-lint/config.toml does not name");
+    assert!(said.contains("`missing-permission`, ") && said.contains("`accessible-control`, "), "{said}");
+    // Named by `kind`, or turned off on purpose.
+    assert!(!said.contains("nesting-depth") && !said.contains("whitespace"), "{said}");
+    let json = project.run(&["--structure", "--format", "json"]);
+    assert!(json.contains("\"unnamed_kinds\":[\"abbreviation\",\"accessible-control\","), "{json}");
+    let without = Project::new("unnamed-kinds-none", "", &[("app.plm", PLAIN)]).map();
+    assert!(!without.contains("kinds of rules that"), "{without}");
+}

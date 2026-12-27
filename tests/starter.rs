@@ -15,11 +15,18 @@ fn only_these_rules_of_the_starting_configuration_fail_a_run() {
     assert_eq!(
         blocking,
         [
+            "accessible-control",
             "body-shape-property",
+            "idle-property",
             "injected-command",
+            "missing-keyboard",
+            "missing-permission",
+            "refused-argument",
             "shell-check",
             "suspicious-code",
             "undeclared-write",
+            "unguarded-control",
+            "unknown-name",
             "unsafe-script",
             "unsent-event",
             "unused-name",

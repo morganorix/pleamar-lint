@@ -8,9 +8,11 @@
 //! size, or when only the numbers are equal. Never judged: the shapes of the one component of that
 //! size, a component with a measure that cannot be worked out, a generated file, an image, a ring
 //! against a filled shape, and a shape without a corner whose own measures are bare numbers.
+//! The option `ask_unsure = false` leaves out what rests on numbers alone: a component whose corner is
+//! unknown, unless it writes the shape itself, and the shapes equal to it without a common `let`. It takes
+//! questions away and makes no fault: a sure original beside one of an unknown corner is still a question.
 
 use crate::core::path::extension;
-use crate::model::configuration::NoOptions;
 use crate::model::drawings::{Candidate, Face, Shape, ShapeScene, Spot, shapes_by_scene};
 use crate::model::finding::LineFinding;
 use crate::model::maps::Maps;
@@ -18,20 +20,31 @@ use crate::model::rule::{Configurable, ReadingRule, Rule};
 use crate::model::rules::common::with_file_index;
 use crate::model::rules::redrawn::{Layers, named, one_by_place};
 use crate::model::source::Source;
-use std::collections::BTreeMap;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Name of the kind of rule.
 pub const NAME: &str = "redrawn-shape";
 
+/// Options of `redrawn-shape`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedrawnShapeOptions {
+    /// Whether to ask when only the numbers are equal; `true` when not given.
+    pub ask_unsure: Option<bool>,
+}
+
 /// See the module documentation.
 #[derive(Debug, Clone)]
-pub struct RedrawnShape;
+pub struct RedrawnShape {
+    ask_unsure: bool,
+}
 
 impl Configurable for RedrawnShape {
-    type Options = NoOptions;
+    type Options = RedrawnShapeOptions;
 
-    fn configured(_: NoOptions) -> Result<Self, String> {
-        Ok(Self)
+    fn configured(options: RedrawnShapeOptions) -> Result<Self, String> {
+        Ok(Self { ask_unsure: options.ask_unsure.unwrap_or(true) })
     }
 }
 
@@ -49,8 +62,27 @@ struct Known {
 #[derive(Default)]
 struct Place {
     originals: BTreeMap<Candidate, Known>,
+    /// Those of which more than the numbers are equal: their corner is known, or they write the shape themselves.
+    counted: BTreeSet<Candidate>,
     /// The place is in a component of the same size.
     is_in_one: bool,
+}
+
+impl Place {
+    /// The place without what rests on numbers alone, or nothing when only that was there. One sure original
+    /// keeps the others beside it: alone, it would turn the question into a fault.
+    fn without_unsure(mut self) -> Option<Self> {
+        let counted: Vec<&Known> = self.counted.iter().filter_map(|one| self.originals.get(one)).collect();
+        if let [known] = counted[..]
+            && !self.is_in_one
+            && known.has_corner
+            && known.is_sure
+        {
+            return known.is_shared.then_some(self);
+        }
+        self.originals.retain(|one, _| self.counted.contains(one));
+        (!self.originals.is_empty()).then_some(self)
+    }
 }
 
 /// Whether the shape is written in the component of `face`.
@@ -65,19 +97,34 @@ fn is_drawn_by(shape: &Shape<'_>, face: &Face<'_>) -> bool {
         && face.fill.is_none_or(|fill| fill.shares(shape.fill))
 }
 
-/// The places of one scene that draw the face of a component.
-fn gather(scene: &ShapeScene<'_>) -> BTreeMap<(Spot, String), Place> {
+/// Whether the component of `face` itself writes the same shape as `shape`.
+fn is_written_in(scene: &ShapeScene<'_>, shape: &Shape<'_>, face: &Face<'_>) -> bool {
+    scene.shapes.iter().any(|other| {
+        is_inside(other, face)
+            && other.size == shape.size
+            && other.corner == shape.corner
+            && other.fill.shares(shape.fill)
+    })
+}
+
+/// The places of one scene that draw the face of a component. What is `counted` is only looked for when it is of
+/// use, without `ask_unsure`.
+fn gather(scene: &ShapeScene<'_>, ask_unsure: bool) -> BTreeMap<(Spot, String), Place> {
     let mut places: BTreeMap<(Spot, String), Place> = BTreeMap::new();
     // A shape without a corner whose measures are bare numbers is too common to be compared.
     for shape in scene.shapes.iter().filter(|shape| shape.is_named || !shape.corner.is_empty()) {
         let is_in_one = scene.faces.iter().any(|face| face.size == shape.size && is_inside(shape, face));
-        for face in scene.faces.iter().filter(|face| !is_inside(shape, face) && is_drawn_by(shape, face)) {
+        let is_compared = |face: &&Face<'_>| !is_inside(shape, face) && is_drawn_by(shape, face);
+        for face in scene.faces.iter().filter(is_compared) {
             let place = places.entry((shape.spot.clone(), shape.what.clone())).or_default();
             place.is_in_one |= is_in_one;
             let known = place.originals.entry(face.component.clone()).or_default();
             known.is_sure |= !face.is_default;
             known.has_corner |= face.corner.is_some();
             known.is_shared |= !shape.lets.is_disjoint(&face.lets);
+            if !ask_unsure && (face.corner.is_some() || is_written_in(scene, shape, face)) {
+                place.counted.insert(face.component.clone());
+            }
         }
     }
     places
@@ -133,9 +180,11 @@ impl ReadingRule for RedrawnShape {
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
         let layers = Layers::new(maps, &scenes);
         let judged_by_scene = shapes_by_scene(maps, &scenes, |scene| {
-            let places = gather(scene).into_iter();
-            let judged = places.map(|(at, place)| {
-                (layers.with_ways_out(judged(at.0.line, &place), &at.0.path, place.originals.keys()), at)
+            let places = gather(scene, self.ask_unsure).into_iter();
+            let judged = places.filter_map(|(at, place)| {
+                let place = if self.ask_unsure { place } else { place.without_unsure()? };
+                let finding = judged(at.0.line, &place);
+                Some((layers.with_ways_out(finding, &at.0.path, place.originals.keys()), at))
             });
             judged.collect::<Vec<_>>()
         });

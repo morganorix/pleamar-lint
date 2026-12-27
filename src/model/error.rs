@@ -25,6 +25,13 @@ pub enum Error {
     },
     /// `--rename` or a proof could not do its work: nothing is proven.
     Command(String),
+    /// The user did not agree to run the rules of a project.
+    Untrusted {
+        /// The folder of their crate.
+        folder: String,
+        /// The project, as it was named.
+        root: String,
+    },
     /// The crate of the project rules could not be built or run.
     ProjectRules(String),
     /// A tool run by a rule is missing, failed or gave an output that cannot be read.
@@ -42,7 +49,7 @@ impl fmt::Display for Error {
             Self::Usage(message) => {
                 write!(
                     formatter,
-                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format text|json|github] [--fix [--dry-run] [FILE]...] [--init | --rename MAP [--dry-run] | --same-names|--same-logic|--same-code BASE[..AFTER]] [ROOT]",
+                    "{}; usage: pleamar-lint [--config FILE] [--all] [--scope] [--write-baseline] [--plan] [--format text|json|github] [--fix [--dry-run] [FILE]...] [--init | --trust | --rename MAP [--dry-run] | --same-names|--same-logic|--same-code BASE[..AFTER]] [ROOT]",
                     one_line(message)
                 )
             }
@@ -51,6 +58,13 @@ impl fmt::Display for Error {
             }
             Self::Tool { rule, message } => write!(formatter, "rule `{rule}`: {}", one_line(message)),
             Self::Command(message) => write!(formatter, "{}", one_line(message)),
+            Self::Untrusted { folder, root } => write!(
+                formatter,
+                "project rules: nothing was run: `{}` is a program, and you did not agree to run it yet: read it, then \
+                 type `pleamar-lint --trust {}` (with the same `--config`, if any)",
+                one_line(folder),
+                shell_word(root)
+            ),
             Self::ProjectRules(message) => write!(formatter, "project rules: {}", one_line(message)),
             Self::Configuration { path, line: None, message } | Self::Read { path, message } => {
                 write!(formatter, "{path}: {}", one_line(message))
@@ -66,9 +80,26 @@ fn one_line(message: &str) -> String {
     message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `text` as one word of a shell command, to copy as it is.
+fn shell_word(text: &str) -> String {
+    let is_plain = |character: char| character.is_alphanumeric() || "/._-~".contains(character);
+    if !text.is_empty() && !text.starts_with(['-', '~']) && text.chars().all(is_plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_one_word_of_the_command_to_type() {
+        assert_eq!(shell_word("/home/me/écran-1"), "/home/me/écran-1");
+        assert_eq!(shell_word("my menu; reboot"), "'my menu; reboot'");
+        assert_eq!(shell_word("it's"), r"'it'\''s'");
+        assert_eq!(shell_word("~me"), "'~me'");
+    }
 
     #[test]
     fn configuration_error_is_one_line() {

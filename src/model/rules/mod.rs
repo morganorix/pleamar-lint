@@ -1,6 +1,7 @@
 //! The rules of the program and how the configuration turns them on.
 
 pub mod abbreviation;
+pub mod accessible_control;
 pub mod body_shape_property;
 pub mod captured_name;
 pub mod comment_language;
@@ -10,20 +11,27 @@ pub mod file_dependency;
 pub mod forbidden_pattern;
 pub mod function_length;
 pub mod header_comment;
+pub mod idle_property;
 pub mod injected_command;
 pub mod layer_call;
 pub mod literal_outside_let;
 pub mod luau_global;
 pub mod luau_types;
+pub mod missing_keyboard;
+pub mod missing_permission;
 pub mod name_style;
 pub mod nesting_depth;
 pub mod redrawn_motion;
 pub mod redrawn_shape;
+pub mod refused_argument;
 pub mod same_value;
+pub mod scene_check;
 pub mod shell_check;
 pub mod similar_code;
 pub mod suspicious_code;
 pub mod undeclared_write;
+pub mod unguarded_control;
+pub mod unknown_name;
 pub mod unsafe_script;
 pub mod unsent_event;
 pub mod unused_name;
@@ -53,6 +61,7 @@ use std::sync::Arc;
 
 /// Every kind of rule of the program: its name (the `kind` setting) and how to build it.
 pub(crate) const TABLE: &[(&str, Load)] = &[
+    (accessible_control::NAME, ConfiguredRule::load_reading::<accessible_control::AccessibleControl>),
     (abbreviation::NAME, ConfiguredRule::load::<abbreviation::Abbreviation>),
     (body_shape_property::NAME, ConfiguredRule::load_reading::<body_shape_property::BodyShapeProperty>),
     (captured_name::NAME, ConfiguredRule::load_reading::<captured_name::CapturedName>),
@@ -63,20 +72,27 @@ pub(crate) const TABLE: &[(&str, Load)] = &[
     (forbidden_pattern::NAME, ConfiguredRule::load::<forbidden_pattern::ForbiddenPattern>),
     (function_length::NAME, ConfiguredRule::load_reading::<function_length::FunctionLength>),
     (header_comment::NAME, ConfiguredRule::load::<header_comment::HeaderComment>),
+    (idle_property::NAME, ConfiguredRule::load_reading::<idle_property::IdleProperty>),
     (injected_command::NAME, ConfiguredRule::load_reading::<injected_command::InjectedCommand>),
     (layer_call::NAME, ConfiguredRule::load_reading::<layer_call::LayerCall>),
     (literal_outside_let::NAME, ConfiguredRule::load_reading::<literal_outside_let::LiteralOutsideLet>),
     (luau_global::NAME, ConfiguredRule::load_reading::<luau_global::LuauGlobal>),
     (luau_types::NAME, ConfiguredRule::load::<luau_types::LuauTypes>),
+    (missing_keyboard::NAME, ConfiguredRule::load_reading::<missing_keyboard::MissingKeyboard>),
+    (missing_permission::NAME, ConfiguredRule::load_reading::<missing_permission::MissingPermission>),
+    (refused_argument::NAME, ConfiguredRule::load_reading::<refused_argument::RefusedArgument>),
     (name_style::NAME, ConfiguredRule::load::<name_style::NameStyle>),
     (nesting_depth::NAME, ConfiguredRule::load_reading::<nesting_depth::NestingDepth>),
     (redrawn_motion::NAME, ConfiguredRule::load_reading::<redrawn_motion::RedrawnMotion>),
     (redrawn_shape::NAME, ConfiguredRule::load_reading::<redrawn_shape::RedrawnShape>),
     (same_value::NAME, ConfiguredRule::load::<same_value::SameValue>),
+    (scene_check::NAME, ConfiguredRule::load::<scene_check::SceneCheck>),
     (shell_check::NAME, ConfiguredRule::load::<shell_check::ShellCheck>),
     (similar_code::NAME, ConfiguredRule::load::<similar_code::SimilarCode>),
     (suspicious_code::NAME, ConfiguredRule::load_reading::<suspicious_code::SuspiciousCode>),
     (undeclared_write::NAME, ConfiguredRule::load_reading::<undeclared_write::UndeclaredWrite>),
+    (unguarded_control::NAME, ConfiguredRule::load_reading::<unguarded_control::UnguardedControl>),
+    (unknown_name::NAME, ConfiguredRule::load_reading::<unknown_name::UnknownName>),
     (unsafe_script::NAME, ConfiguredRule::load_reading::<unsafe_script::UnsafeScript>),
     (unsent_event::NAME, ConfiguredRule::load_reading::<unsent_event::UnsentEvent>),
     (unused_name::NAME, ConfiguredRule::load_reading::<unused_name::UnusedName>),
@@ -150,6 +166,7 @@ pub struct ActiveRule {
     references: Vec<Pattern>,
     files: Vec<Pattern>,
     exclude: Vec<Pattern>,
+    settings: String,
 }
 
 impl ActiveRule {
@@ -163,6 +180,7 @@ impl ActiveRule {
             files: patterns(&configured.files),
             exclude: patterns(&configured.exclude),
             references: patterns(&configured.references),
+            settings: configured.settings.clone(),
         }
     }
 
@@ -182,6 +200,11 @@ impl ActiveRule {
     #[must_use]
     pub fn in_report(&self) -> bool {
         self.report
+    }
+
+    /// Fingerprint of the whole table of the rule in the configuration.
+    pub(crate) fn settings(&self) -> &str {
+        &self.settings
     }
 
     /// The rule itself.

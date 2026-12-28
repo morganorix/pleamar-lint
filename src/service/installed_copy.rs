@@ -169,9 +169,11 @@ fn guard(folder: &Path) -> io::Result<Child> {
         .spawn()
 }
 
-/// `text` where the path `from` is written `to`; a longer path that holds it stays.
+/// `text` where the path `from` is written `to`; a longer path that holds it stays. A name that may be a word (`read`)
+/// is a path only after `./` or before the number of a line.
 fn renamed(text: &str, from: &str, to: &str) -> String {
     let is_of_path = |one: char| one.is_alphanumeric() || matches!(one, '_' | '-' | '/');
+    let may_be_word = !from.contains(['/', '.']);
     let mut whole = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once(from) {
@@ -179,7 +181,10 @@ fn renamed(text: &str, from: &str, to: &str) -> String {
         // A point may end a sentence.
         let end = after.trim_start_matches('.');
         let is_whole = !start.ends_with(|one| is_of_path(one) || one == '.') && !end.starts_with(is_of_path);
-        whole.extend([before, if is_whole { to } else { from }]);
+        let is_line =
+            || after.strip_prefix(':').is_some_and(|number| number.starts_with(|one: char| one.is_ascii_digit()));
+        let is_path = is_whole && (!may_be_word || before.ends_with("./") || is_line());
+        whole.extend([before, if is_path { to } else { from }]);
         rest = after;
     }
     whole + rest
@@ -459,6 +464,18 @@ mod tests {
         );
         let told = "w/lib/x.plm:2: no\n./w/lib/x.plm. new/one/lib/x.plm a.plm w/lib/x.plm:4";
         assert_eq!(copy.told(&said), told);
+        drop(copy);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_word_that_is_also_the_name_of_a_script_stays() {
+        let root = project("copy-word", &["w/read"]);
+        let copy = copied(&root, &["w/read"], &[("w", ".")]);
+        assert_eq!(places(&copy, "w/read"), ["read"]);
+        let said = "./read:3:1: warning: read without -r: `read`\nread:4: In read, read: no";
+        let told = "./w/read:3:1: warning: read without -r: `read`\nw/read:4: In read, read: no";
+        assert_eq!(copy.told(said), told);
         drop(copy);
         fs::remove_dir_all(root).unwrap();
     }

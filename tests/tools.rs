@@ -641,6 +641,110 @@ fn a_file_is_judged_at_every_place_it_takes() {
     assert_eq!(project.run(&["--all"]).1, shown.replace("widgets", "gadgets"));
 }
 
+/// A scene installed at two places has the events of what is beside it at each: a file is checked with the scene nearest
+/// to it, and one that is near none with both.
+#[test]
+fn a_file_is_checked_with_the_scene_at_each_of_its_places() {
+    let folder = |to: &str| format!("[[project.installed]]\nfrom = \"widgets\"\nto = \"{to}\"\n\n");
+    let rule = "[rules.luau-types]\nfiles = [\"widgets/*.luau\", \"src/*.luau\"]\n\
+        [rules.luau-types.options]\nscene = \"widgets/w.plm\"\n";
+    let project = Project::new("two-scenes", &format!("{}{}{rule}", folder("one"), folder("two")));
+    project.script("tools/pleamar", &format!("{FAKE_PLEAMAR}cat \"$(dirname \"$2\")/kit.plm\"\n"));
+    project.write("widgets/w.plm", "known\n");
+    project.write("one/kit.plm", "first\n");
+    project.write("two/kit.plm", "second\n");
+    project.write("widgets/m.luau", "emit(\"known\")\nemit(\"first\")\nemit(\"second\")\nemit(\"none\")\n");
+    project.write("src/x.luau", "emit(\"first\")\nemit(\"second\")\nemit(\"none\")\n");
+    let (code, shown) = project.run(&["--all"]);
+    let faults: Vec<&str> = shown.lines().filter(|line| line.contains("TypeError")).collect();
+    let expected = [
+        "src/x.luau:1: luau-types: TypeError: unknown event first (with its scene once installed as `two/w.plm`)",
+        "src/x.luau:2: luau-types: TypeError: unknown event second",
+        "src/x.luau:3: luau-types: TypeError: unknown event none",
+        "widgets/m.luau:2: luau-types: TypeError: unknown event first (once installed as `two/m.luau`)",
+        "widgets/m.luau:3: luau-types: TypeError: unknown event second",
+        "widgets/m.luau:4: luau-types: TypeError: unknown event none",
+    ];
+    assert_eq!((code, faults), (1, expected.to_vec()), "{shown}");
+    assert_eq!((project.run(&["--all"]).1, project.tool_runs(), project.pleamar_runs()), (shown, 4, 2));
+    // The same events at both places: a file near none is checked once.
+    project.write("two/kit.plm", "first\n");
+    let (_, shown) = project.run(&["--all"]);
+    assert!(!shown.contains("event first") && !shown.contains("installed as"), "{shown}");
+    assert_eq!((shown.matches("event second").count(), project.tool_runs()), (2, 5), "{shown}");
+    // Definitions that cannot be made at one place only: the place is told.
+    project.script("tools/pleamar", "#!/bin/sh\ncase $2 in ./two/*) echo refused >&2; exit 1 ;; esac\ncat \"$2\"\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 2, "{shown}");
+    assert!(shown.contains("refused (once installed as `two/w.plm`)"), "{shown}");
+}
+
+/// The scene that is in the root of the installed project is nearer to a file of the root than one of a folder.
+#[test]
+fn the_scene_of_the_root_is_the_nearest_to_a_file_of_the_root() {
+    let folder = |to: &str| format!("[[project.installed]]\nfrom = \"widgets\"\nto = \"{to}\"\n\n");
+    let rule = "[rules.luau-types]\nfiles = [\"**/*.luau\"]\noptions = { scene = \"widgets/w.plm\" }\n";
+    let project = Project::new("root-scene", &format!("{}{}{rule}", folder("shell"), folder(".")));
+    project.script("tools/pleamar", &format!("{FAKE_PLEAMAR}cat \"$(dirname \"$2\")/kit.plm\"\n"));
+    project.write("widgets/w.plm", "known\n");
+    project.write("shell/kit.plm", "known\n");
+    project.write("kit.plm", "root\n");
+    project.write("src/x.luau", "emit(\"root\")\n");
+    project.write("shell/in/y.luau", "emit(\"root\")\n");
+    let (_, shown) = project.run(&["--all"]);
+    let faults: Vec<&str> = shown.lines().filter(|line| line.contains("TypeError")).collect();
+    assert_eq!(faults, ["shell/in/y.luau:1: luau-types: TypeError: unknown event root"], "{shown}");
+}
+
+/// luau-lsp lists the events of the scene in its message, and they are not the same at each place.
+#[test]
+fn a_fault_at_every_place_is_told_once_whatever_events_it_lists() {
+    let folder = |to: &str| format!("[[project.installed]]\nfrom = \"widgets\"\nto = \"{to}\"\n\n");
+    let rule = "[rules.luau-types]\nfiles = [\"widgets/*.luau\"]\noptions = { scene = \"widgets/w.plm\" }\n";
+    let project = Project::new("listed-events", &format!("{}{}{rule}", folder("one"), folder("two")));
+    project.script("tools/pleamar", "#!/bin/sh\ncat \"$(dirname \"$2\")/kit.plm\"\n");
+    let luau = r#"#!/bin/sh
+for argument; do case $argument in --definitions=*) definitions=${argument#--definitions=} ;; *) last=$argument ;; esac; done
+echo "$last(1,6): TypeError: Expected this to be '\"demo\" | \"$(head -n 1 "$definitions")\"', but got '\"none\"'" >&2
+exit 1
+"#;
+    project.script("tools/luau-lsp", luau);
+    project.write("widgets/w.plm", "");
+    project.write("one/kit.plm", "first\n");
+    project.write("two/kit.plm", "second\n");
+    project.write("widgets/m.luau", "--!strict\n");
+    let (code, shown) = project.run(&["--all"]);
+    let faults: Vec<&str> = shown.lines().filter(|line| line.contains("TypeError")).collect();
+    assert_eq!((code, faults.len()), (1, 1), "{shown}");
+    assert!(faults[0].contains("\"first\"") && !faults[0].contains("installed"), "{shown}");
+}
+
+/// What only another place shows: a fault in a file that is not the one given names both, and files that are strict at
+/// their first place only are asked about.
+#[test]
+fn what_only_another_place_shows_is_told_with_it() {
+    let folder = |to: &str| format!("[[project.installed]]\nfrom = \"widgets\"\nto = \"{to}\"\n\n");
+    let rules = "[rules.scene-check]\nfiles = [\"**/*.plm\"]\n\n[rules.luau-types]\nfiles = [\"widgets/*.luau\"]\n\
+        [rules.luau-types.options]\nscene = \"./widgets/w.plm\"\n";
+    let project = Project::new("other-place", &format!("{}{}{rules}", folder("one"), folder("two")));
+    let check = "case $1$2 in --check./two/*) printf 'part.plm:1:5: unknown word\\n   1 | x\\n       ^\\n' >&2; exit 1 ;; \
+        --check*) exit 0 ;; esac";
+    project.script("tools/pleamar", &format!("#!/bin/sh\n{check}\ncat \"$2\"\n"));
+    project.write("widgets/w.plm", "scene W {\n}\n");
+    project.write("part.plm", "let x = 1\n");
+    project.write("widgets/m.luau", "local a = 1\n");
+    project.write("one/.luaurc", "{ \"languageMode\": \"strict\" }\n");
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!(code, 1, "{shown}");
+    let line = shown.lines().find(|line| line.starts_with("part.plm:1:")).unwrap_or_default();
+    assert!(line.ends_with("(with `widgets/w.plm` once installed as `two/w.plm`)"), "{shown}");
+    let asked = |shown: &str| shown.lines().find(|line| line.contains("strict mode")).map(str::to_owned);
+    let doubt = asked(&shown).unwrap_or_default();
+    assert!(doubt.contains("1 of 1 files") && doubt.ends_with("(once installed as `two/m.luau`)"), "{shown}");
+    project.write("two/.luaurc", "{ \"languageMode\": \"strict\" }\n");
+    assert_eq!(asked(&project.run(&["--all"]).1), None);
+}
+
 /// Stopped while a program runs, by a signal that nothing can catch: the copy goes all the same.
 #[test]
 fn a_run_that_is_killed_leaves_no_copy() {
@@ -740,6 +844,33 @@ fn real_tools_judge_the_installed_place() {
     for missing in ["scene-check: cannot find 'lib/kit.plm'", "rule `luau-types`"] {
         assert!(shown.contains(missing), "{missing}: {shown}");
     }
+}
+
+/// With the real tools: a scene installed at two places, where the library beside it declares another event.
+#[test]
+#[ignore = "needs the real tools: vendor/install.sh, and pleamar (PLEAMAR)"]
+fn real_tools_know_the_events_of_a_scene_at_each_place() {
+    let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/linux-x86_64");
+    let pleamar = std::env::var_os("PLEAMAR").map(PathBuf::from).unwrap();
+    let folder = |to: &str| format!("[[project.installed]]\nfrom = \"widgets\"\nto = \"{to}\"\n\n");
+    let rule = "[rules.luau-types]\nfiles = [\"widgets/*.luau\"]\noptions = { scene = \"widgets/w.plm\" }\n";
+    let project = Project::new("real-scenes", &format!("{}{}{rule}", folder("one"), folder("two")));
+    for (place, event) in [("one", "first"), ("two", "second")] {
+        let library =
+            format!("library Kit {{\n    event {event}\n    component Dot() {{\n        group {{ }}\n    }}\n}}\n");
+        project.write(&format!("{place}/lib/kit.plm"), &library);
+    }
+    let scene = "import \"lib/kit.plm\"\nscene W {\n    surface { size: 300, 60; anchor: top }\n    Dot()\n}\n";
+    project.write("widgets/w.plm", scene);
+    project.write("widgets/m.luau", "--!strict\nemit(\"first\")\nemit(\"second\")\nemit(\"none\")\n");
+    let variables: [(&str, &Path); 2] = [("PLEAMAR_LINT_VENDOR", &vendor), ("PLEAMAR", &pleamar)];
+    let (code, shown) = project.run_with(&variables, &["--all", "--each"]);
+    let faults: Vec<&str> = shown.lines().filter(|line| line.starts_with("widgets/")).collect();
+    assert!(code == 1 && faults.len() == 3, "{shown}");
+    assert!(faults[0].starts_with("widgets/m.luau:2:") && faults[0].ends_with("(once installed as `two/m.luau`)"));
+    assert!(faults[1].starts_with("widgets/m.luau:3:") && !faults[1].contains("installed"), "{shown}");
+    // Wrong at both places, with another list of events in the message: one fault.
+    assert!(faults[2].starts_with("widgets/m.luau:4:") && !faults[2].contains("installed"), "{shown}");
 }
 
 /// A copy of `vendor/install.sh` in its own folder, run against a local mirror.

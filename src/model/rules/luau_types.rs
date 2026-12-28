@@ -41,10 +41,12 @@ const MODULE_ENDINGS: [&str; 5] = ["", ".luau", ".lua", "/init.luau", "/init.lua
 
 static REQUIRE: LazyLock<Regex> = LazyLock::new(|| compiled(r#"\brequire\s*\(?\s*(?:"([^"]+)"|'([^']+)')"#));
 static DIAGNOSTIC: LazyLock<Regex> =
-    LazyLock::new(|| compiled(r"^(.+)\((\d+),\d+(?:-\d+)?\): ([A-Za-z][A-Za-z0-9]*): (.*)$"));
+    LazyLock::new(|| compiled(r"^(.+)\((\d+),(\d+)(?:-\d+)?\): ([A-Za-z][A-Za-z0-9]*): (.*)$"));
 /// What luau-lsp says of a global that another file sets or uses (`UnknownGlobal`, `GlobalUsedAsLocal`, `FunctionUnused`).
 static FILE_ALONE: LazyLock<Regex> =
     LazyLock::new(|| compiled(r"^(?:Unknown global|Global|Function) '([^']+)'(?:;| is (?:only|never) used|$)"));
+/// The values a type error expected: for the name of an event, all those of the scene.
+static EXPECTED_VALUES: LazyLock<Regex> = LazyLock::new(|| compiled(r#"to be '"[^']*',? but got"#));
 static NAME_OF_DIAGNOSTIC: LazyLock<Regex> = LazyLock::new(|| compiled(r"^[A-Za-z][A-Za-z0-9]*$"));
 
 /// Options of `luau-types`.
@@ -76,10 +78,11 @@ impl Configurable for LuauTypes {
     type Options = LuauTypesOptions;
 
     fn configured(options: LuauTypesOptions) -> Result<Self, String> {
-        let scene = options.scene.filter(|scene| !scene.is_empty()).ok_or("option `scene` is missing")?;
-        if scene.starts_with('-') || resolve("", &scene).is_none() {
-            return Err("option `scene` is not a path inside the project".to_owned());
-        }
+        let written = options.scene.filter(|scene| !scene.is_empty()).ok_or("option `scene` is missing")?;
+        // As the project names it: without `./`.
+        let scene = resolve("", &written)
+            .filter(|scene| !written.starts_with('-') && !scene.is_empty())
+            .ok_or("option `scene` is not a path inside the project")?;
         if let Some(name) = options.ignore.iter().find(|name| !NAME_OF_DIAGNOSTIC.is_match(name)) {
             return Err(format!("option `ignore`: `{name}` is not the name of a diagnostic"));
         }
@@ -95,6 +98,39 @@ impl LuauTypes {
             .captures(message)
             .and_then(|captures| captures.get(1))
             .is_some_and(|found| self.globals.iter().any(|global| global == found.as_str()))
+    }
+
+    /// What luau-lsp says of the file `path` in `output`, without what the options leave out.
+    fn diagnosed(&self, path: &str, output: &ToolOutput) -> Result<Vec<Diagnostic>, String> {
+        // Lint warnings come on the standard output, type errors on the error output, with lines of information.
+        let mut diagnostics = Vec::new();
+        for stream in [&output.stdout, &output.stderr] {
+            diagnostics.extend(diagnostics_of(stream)?);
+        }
+        // 0: nothing worse than a warning; 1: a type error (or a failure, told apart by the lack of diagnostic).
+        if !(output.code == Some(0) || (output.code == Some(1) && !diagnostics.is_empty())) {
+            let reason = output.stderr.lines().find(|line| !line.starts_with('[')).unwrap_or("no message");
+            return Err(format!("luau-lsp failed (exit {:?}): {reason}", output.code));
+        }
+        diagnostics.retain(|one| {
+            one.file == path && !self.ignore.contains(&one.name) && !self.is_about_shared_global(&one.message)
+        });
+        Ok(diagnostics)
+    }
+}
+
+/// What luau-lsp says at one place of a file.
+struct Diagnostic {
+    file: String,
+    line: usize,
+    column: String,
+    name: String,
+    message: String,
+}
+
+impl Diagnostic {
+    fn finding(&self) -> LineFinding {
+        LineFinding::new(self.line, short(&format!("{}: {}", self.name, self.message), MESSAGE_LIMIT))
     }
 }
 
@@ -178,23 +214,24 @@ impl ToolRule for LuauTypes {
     }
 
     fn interpret(&self, path: &str, output: &ToolOutput) -> Result<Vec<LineFinding>, String> {
-        // Lint warnings come on the standard output, type errors on the error output, with lines of information.
-        let mut diagnostics = Vec::new();
-        for stream in [&output.stdout, &output.stderr] {
-            diagnostics.extend(diagnostics_of(stream)?);
-        }
-        // 0: nothing worse than a warning; 1: a type error (or a failure, told apart by the lack of diagnostic).
-        if !(output.code == Some(0) || (output.code == Some(1) && !diagnostics.is_empty())) {
-            let reason = output.stderr.lines().find(|line| !line.starts_with('[')).unwrap_or("no message");
-            return Err(format!("luau-lsp failed (exit {:?}): {reason}", output.code));
-        }
-        Ok(diagnostics
-            .into_iter()
-            .filter(|(file, _, name, message)| {
-                file == path && !self.ignore.contains(name) && !self.is_about_shared_global(message)
-            })
-            .map(|(_, line, name, message)| LineFinding::new(line, short(&format!("{name}: {message}"), MESSAGE_LIMIT)))
-            .collect())
+        Ok(self.diagnosed(path, output)?.iter().map(Diagnostic::finding).collect())
+    }
+
+    /// The events of a scene are listed in the message, and are not the same at each of its places: a fault is known by
+    /// its column and by the rest of its text.
+    fn interpret_among(
+        &self,
+        _: &Path,
+        index: usize,
+        files: &[Source<'_>],
+        output: &ToolOutput,
+    ) -> Result<Vec<(usize, LineFinding)>, String> {
+        let path = files.get(index).map_or("", |source| source.path);
+        let known = |one: Diagnostic| {
+            let text = format!("{}: {}: {}", one.column, one.name, EXPECTED_VALUES.replace(&one.message, ""));
+            (index, one.finding().known_by(text))
+        };
+        Ok(self.diagnosed(path, output)?.into_iter().map(known).collect())
     }
 
     fn doubts_of_files(&self, root: &Path, files: &[Source<'_>], read: ReadSettings<'_>) -> Vec<(usize, LineFinding)> {
@@ -255,9 +292,9 @@ fn said(file: SettingsFile, parse: impl Fn(&str) -> Option<Mode>) -> Option<Mode
     }
 }
 
-/// `(file, line, name, message)` of each diagnostic of `stream`; the lines after one continue its message.
-fn diagnostics_of(stream: &str) -> Result<Vec<(String, usize, String, String)>, String> {
-    let mut diagnostics: Vec<(String, usize, String, String)> = Vec::new();
+/// Each diagnostic of `stream`; the lines after one continue its message.
+fn diagnostics_of(stream: &str) -> Result<Vec<Diagnostic>, String> {
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
     for line in stream.lines().filter(|line| !line.trim().is_empty()) {
         if line.starts_with("[ERROR]") {
             return Err(format!("luau-lsp: {line}"));
@@ -266,10 +303,11 @@ fn diagnostics_of(stream: &str) -> Result<Vec<(String, usize, String, String)>, 
             continue;
         }
         if let Some(captures) = DIAGNOSTIC.captures(line) {
-            let found = |index: usize| captures.get(index).map_or("", |matched| matched.as_str());
+            let found = |index: usize| captures.get(index).map_or("", |matched| matched.as_str()).to_owned();
             let number = found(2).parse().map_err(|_| format!("unreadable luau-lsp output: `{line}`"))?;
-            diagnostics.push((plain(found(1)).to_owned(), number, found(3).to_owned(), found(4).to_owned()));
-        } else if let Some((_, _, _, message)) = diagnostics.last_mut() {
+            let file = plain(&found(1)).to_owned();
+            diagnostics.push(Diagnostic { file, line: number, column: found(3), name: found(4), message: found(5) });
+        } else if let Some(Diagnostic { message, .. }) = diagnostics.last_mut() {
             message.push(' ');
             message.push_str(line.trim());
         } else {
@@ -308,6 +346,29 @@ mod tests {
         let long = format!("a.luau(1,1): TypeError: {}\n", "word ".repeat(100));
         let found = rule("scene = \"m.plm\"").interpret("a.luau", &output(&long)).unwrap();
         assert_eq!(found.first().map(|one| one.message.chars().count()), Some(MESSAGE_LIMIT));
+    }
+
+    /// The events of the scene are in the message, which may be cut before what is wrong.
+    #[test]
+    fn a_fault_is_the_same_whatever_events_the_scene_has() {
+        let configured = rule("scene = \"m.plm\"");
+        let found = |column: usize, events: &str, given: &str| {
+            let text = format!("a.luau(2,{column}): TypeError: Expected this to be '{events}', but got '{given}'\n");
+            let files = [Source { path: "a.luau", text: "" }];
+            let mut found = configured.interpret_among(Path::new("/"), 0, &files, &output(&text)).unwrap();
+            found.remove(0).1
+        };
+        let many = "\"name\" | ".repeat(60) + "\"last\"";
+        let short_list = found(6, "\"a\" | \"b\"", "\"none\"");
+        assert!(short_list.is_again(&found(6, &many, "\"none\"")));
+        assert!(!short_list.is_again(&found(30, &many, "\"none\"")));
+        assert!(!found(6, &many, "\"none\"").is_again(&found(6, &many, "\"other\"")));
+        assert!(!found(6, "number", "string").is_again(&found(6, "boolean", "string")));
+    }
+
+    #[test]
+    fn the_scene_is_named_as_the_project_names_it() {
+        assert_eq!(rule("scene = \"./w/./m.plm\"").scene(), Some("w/m.plm"));
     }
 
     #[test]

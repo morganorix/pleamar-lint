@@ -4,7 +4,8 @@
 //! say that nothing is kept.
 
 use crate::core::fingerprint::{Fingerprints, fingerprint, joined};
-use crate::core::parallel::map_longest_first;
+use crate::core::parallel::{map_all, map_longest_first};
+use crate::core::path::parent_folder;
 use crate::model::error::Error;
 use crate::model::finding::LineFinding;
 use crate::model::imports::joined_files;
@@ -54,8 +55,19 @@ impl<'run> Environment<'run> {
     }
 }
 
-/// The Luau definitions of a scene: their file and the fingerprint of its content, or why there are none.
-pub type Definitions = Result<(PathBuf, String), String>;
+/// The Luau definitions of a scene at each place it takes, or why there are none.
+pub type Definitions = Result<Vec<SceneDefinitions>, String>;
+
+/// The Luau definitions of a scene at one place: what it imports from there may declare other events.
+#[derive(Debug, Clone)]
+pub struct SceneDefinitions {
+    /// The path of the scene at this place.
+    scene: String,
+    /// The file that holds them.
+    path: PathBuf,
+    /// The fingerprint of its content.
+    fingerprint: String,
+}
 
 /// The most files whose failure is told in full.
 const TOLD: usize = 3;
@@ -77,14 +89,15 @@ pub struct Judged {
 /// When the program that writes them is missing or fails, or when they cannot be kept.
 pub fn prepare(scene: &str, environment: &Environment<'_>) -> Definitions {
     let read_in = |environment, scene| definitions(scene, &mut Reader { environment, texts: BTreeMap::new() });
-    match environment.installed_copy()? {
-        None => read_in(*environment, scene),
-        Some((copy, inside)) => {
-            // The events and the facts of a scene are the same wherever it is.
-            let place = copy.places(scene).next().unwrap_or(scene);
-            read_in(inside, place).map_err(|message| copy.told(&message))
-        }
-    }
+    let Some((copy, inside)) = environment.installed_copy()? else {
+        return read_in(*environment, scene).map(|made| vec![made]);
+    };
+    let refused_at = |place| Elsewhere { place: Some(place).filter(|place| *place != scene), scene: None };
+    let places: Vec<&str> = copy.places(scene).collect();
+    let made = map_all(&places, |&place| {
+        read_in(inside, place).map_err(|message| copy.told(&message) + &refused_at(place).told(None))
+    });
+    made.into_iter().collect()
 }
 
 /// The findings of `tool` on `files`, each with the index of its file in `files`. `prepared`:
@@ -119,37 +132,36 @@ pub fn run(
     if let Some((copy, _)) = copy {
         above.extend(outside_configuration(copy.folder(), tool.configuration_names()));
     }
-    let runs = runs_of(files, copy.map(|(copy, _)| copy));
+    let definitions = prepared.cloned().transpose().map_err(&error)?.unwrap_or_default();
+    let runs = runs_of(files, copy.map(|(copy, _)| copy), &definitions);
     let mut reader = Reader { environment: inside, texts: BTreeMap::new() };
     // The configuration the program finds above the project, kept in the key of every file.
     let outside = states_of(above);
-    let definitions = prepared.cloned().transpose().map_err(&error)?;
-    let definitions_path = definitions.as_ref().map(|(path, _)| path.display().to_string());
-    let definitions_fingerprint = definitions.as_ref().map_or("", |(_, found)| found.as_str());
 
-    let mut answers: Vec<(usize, ToolOutput)> = Vec::new();
-    let mut pending: Vec<Pending> = Vec::new();
+    let mut answers: Vec<(&Run<'_>, Answer)> = Vec::new();
+    let mut pending: Vec<Pending<'_>> = Vec::new();
     // As a program gives it: without a symbolic link.
     let root = environment.root.canonicalize().unwrap_or_else(|_| environment.root.to_path_buf());
     let use_outputs = environment.use_outputs && tool.keeps_outputs();
     // What a program said in the copy, as the project names its files.
-    let interpreted = |run: usize, output: &ToolOutput| {
-        let index = runs.get(run).map_or(0, |run| run.file);
-        let Some((copy, _)) = copy else { return tool.interpret_among(&root, index, files, output) };
+    let interpreted = |run: &Run<'_>, output: &ToolOutput| {
+        let Some((copy, _)) = copy else { return tool.interpret_among(&root, run.file, files, output) };
         let named =
             ToolOutput { code: output.code, stdout: copy.told(&output.stdout), stderr: copy.told(&output.stderr) };
-        tool.interpret_among(&root, index, files, &named)
+        tool.interpret_among(&root, run.file, files, &named)
     };
-    for (index, source) in runs.iter().map(|run| &run.source).enumerate() {
+    for run in &runs {
+        let Run { source, definitions, .. } = run;
         if !tool.runs_on(source.path, source.text) {
             continue;
         }
+        let definitions_path = definitions.map(|made| made.path.display().to_string());
         let arguments = tool.arguments(source.path, source.text, definitions_path.as_deref());
         let mut parts = vec![
             "tool-output".to_owned(),
             program_fingerprint.clone(),
             tool.settings(),
-            definitions_fingerprint.to_owned(),
+            definitions.map_or_else(String::new, |made| made.fingerprint.clone()),
             source.path.to_owned(),
             environment.fingerprints.of(source.path, source.text),
             tool.arguments(source.path, source.text, None).join("\u{1}"),
@@ -162,50 +174,44 @@ pub fn run(
         }
         let key = fingerprint(joined(&parts).as_bytes());
         let kept = use_outputs.then(|| environment.storage.output(&key)).flatten();
-        match kept.filter(|output| interpreted(index, output).is_ok()) {
-            Some(output) => answers.push((index, output)),
-            None => pending.push((index, key, arguments)),
+        match kept.and_then(|output| interpreted(run, &output).ok()) {
+            Some(findings) => answers.push((run, Ok(findings))),
+            None => pending.push((run, key, arguments)),
         }
     }
 
     // The time of a program follows the length of what it reads.
-    let length = |(index, ..): &Pending| runs.get(*index).map_or(0, |run| run.source.text.len());
+    let length = |(run, ..): &Pending<'_>| run.source.text.len();
     let outputs = map_longest_first(&pending, length, |(_, _, arguments)| run_one(&program, inside.root, arguments));
-    let mut new_keys = BTreeMap::new();
-    for ((index, key, _), output) in pending.iter().zip(outputs) {
+    for (&(run, ref key, _), output) in pending.iter().zip(outputs) {
         let mut output = output.map_err(|message| broken(format!("`{name}`: {message}")))?;
         if let Some((copy, _)) = copy {
             // The copy has another name at each run: what is kept names the project.
             output.stdout = copy.at_the_root(&output.stdout);
             output.stderr = copy.at_the_root(&output.stderr);
         }
-        new_keys.insert(*index, key);
-        answers.push((*index, output));
+        let findings = interpreted(run, &output);
+        if use_outputs && findings.is_ok() {
+            environment.storage.remember_output(key, &output);
+        }
+        answers.push((run, findings));
     }
     // The first place of a file speaks before the others.
-    answers.sort_by_key(|(index, _)| (runs.get(*index).is_some_and(|run| run.is_repeated), *index));
-    let mut found: Vec<Found<'_>> = Vec::new();
+    answers.sort_by_key(|(run, _)| (!run.elsewhere.is_first(), run.rank));
+    let mut found: Vec<Found> = Vec::new();
     let mut failures = Vec::new();
-    for (index, output) in answers {
-        let place = runs.get(index).filter(|run| run.is_repeated).map(|run| run.source.path);
-        match interpreted(index, &output) {
-            Ok(findings) => {
-                if let Some(key) = new_keys.get(&index).filter(|_| use_outputs) {
-                    environment.storage.remember_output(key, &output);
-                }
-                add_new(&mut found, findings, place);
-            }
+    for (run, findings) in answers {
+        match findings {
+            Ok(findings) => add_new(&mut found, findings, run, files),
             // The engine was found and answered: another one would not judge this scene better.
             Err(message) => {
-                let message = message + &place.map_or(String::new(), at_place);
+                let message = message + &run.elsewhere.told(None);
                 failures.push(if name == ENGINE { error(message) } else { broken(message) });
             }
         }
     }
     let mut found: Vec<(usize, LineFinding)> = found.into_iter().map(Found::told).collect();
-    // Asked of each file once: the first run of a file has its rank among the first runs.
-    let first_runs: Vec<Source<'_>> = runs.iter().filter(|run| !run.is_repeated).map(|run| run.source).collect();
-    found.extend(doubts_of_files(tool, inside.root, &first_runs));
+    found.extend(doubts_at_places(tool, inside.root, &runs));
     if failures.len() > TOLD {
         let others = failures.split_off(TOLD).len();
         failures.push(error(format!("files that could not be judged either: {others}")));
@@ -227,53 +233,141 @@ struct Run<'run> {
     /// The index of the file among those of the rule.
     file: usize,
     source: Source<'run>,
-    /// Whether the file is given at another place too, before this one.
-    is_repeated: bool,
+    /// Its rank among the runs.
+    rank: usize,
+    /// The definitions it is checked with, when the program needs some.
+    definitions: Option<&'run SceneDefinitions>,
+    /// What differs from the first run of the file.
+    elsewhere: Elsewhere<'run>,
 }
 
-/// Each of `files` at its place, or at each place it takes in the `copy`.
-fn runs_of<'run>(files: &[Source<'run>], copy: Option<&'run InstalledCopy>) -> Vec<Run<'run>> {
+/// What a run has that the first one of its file has not: nothing for the first one itself.
+#[derive(Debug, Clone, Copy)]
+struct Elsewhere<'run> {
+    /// Another place of the file.
+    place: Option<&'run str>,
+    /// Another place of the scene whose definitions it is checked with.
+    scene: Option<&'run str>,
+}
+
+impl<'run> Elsewhere<'run> {
+    /// That of a file at its `place` of this `rank`, from 0.
+    fn new(rank: usize, place: &'run str, scene: Option<&'run str>) -> Self {
+        Self { place: (rank > 0).then_some(place), scene }
+    }
+
+    fn is_first(&self) -> bool {
+        self.place.is_none() && self.scene.is_none()
+    }
+
+    /// What to add to what only this run says; `given`: the file it was given, when it speaks of another one.
+    fn told(&self, given: Option<&str>) -> String {
+        let given = given.map_or_else(String::new, |path| format!("with `{path}` "));
+        let place = self.place.map(|place| format!("{given}once installed as `{place}`"));
+        let scene = self.scene.map(|scene| format!("with its scene once installed as `{scene}`"));
+        let told: Vec<String> = place.into_iter().chain(scene).collect();
+        if told.is_empty() { String::new() } else { format!(" ({})", told.join(", ")) }
+    }
+}
+
+/// Each of `files` at its place, or at each place it takes in the `copy`, with each of the `definitions` for this place.
+fn runs_of<'run>(
+    files: &[Source<'run>],
+    copy: Option<&'run InstalledCopy>,
+    definitions: &'run [SceneDefinitions],
+) -> Vec<Run<'run>> {
     let mut runs = Vec::new();
     for (file, &source) in files.iter().enumerate() {
-        let Some(copy) = copy else {
-            runs.push(Run { file, source, is_repeated: false });
-            continue;
-        };
-        let places = copy.places(source.path).enumerate();
-        runs.extend(places.map(|(rank, path)| Run { file, source: Source { path, ..source }, is_repeated: rank > 0 }));
+        let places = copy.map_or_else(|| vec![source.path], |copy| copy.places(source.path).collect());
+        for (rank, path) in places.into_iter().enumerate() {
+            let mut run = |definitions, scene| {
+                let source = Source { path, ..source };
+                let elsewhere = Elsewhere::new(rank, path, scene);
+                runs.push(Run { file, source, rank: runs.len(), definitions, elsewhere });
+            };
+            if definitions.is_empty() {
+                run(None, None);
+            }
+            for (nth, made) in nearest(definitions, path).into_iter().enumerate() {
+                run(Some(made), (nth > 0).then_some(made.scene.as_str()));
+            }
+        }
     }
     runs
 }
 
-/// Where a fault is, when the first place of its file does not have it.
-fn at_place(place: &str) -> String {
-    format!(" (once installed as `{place}`)")
+/// Those of the `definitions` whose scene is the nearest to the file `path`: they share the most folders, and one whose
+/// folder holds the file goes before one that is deeper elsewhere. Those that say the same are given once.
+fn nearest<'run>(definitions: &'run [SceneDefinitions], path: &str) -> Vec<&'run SceneDefinitions> {
+    let around = folders_of(path);
+    let nearness = |made: &SceneDefinitions| {
+        let own = folders_of(&made.scene);
+        let shared = own.iter().zip(&around).take_while(|(folder, other)| folder == other).count();
+        (shared, shared == own.len())
+    };
+    let most = definitions.iter().map(nearness).max();
+    let mut seen = BTreeSet::new();
+    definitions.iter().filter(|made| Some(nearness(made)) == most && seen.insert(&made.fingerprint)).collect()
+}
+
+/// The folders above the file `path`, from the root.
+fn folders_of(path: &str) -> Vec<&str> {
+    parent_folder(path).split('/').filter(|name| !name.is_empty()).collect()
 }
 
 /// A finding, with the index of its file.
-struct Found<'run> {
+struct Found {
     file: usize,
     finding: LineFinding,
-    /// Where the file was given, when it was given at another place before and the finding was not there.
-    place: Option<&'run str>,
+    /// What to add when the file was given before in another way, and the finding was not there; else empty.
+    elsewhere: String,
 }
 
-impl Found<'_> {
+impl Found {
     fn told(self) -> (usize, LineFinding) {
         let mut finding = self.finding;
-        finding.message.push_str(&self.place.map_or(String::new(), at_place));
+        finding.message.push_str(&self.elsewhere);
         (self.file, finding)
     }
 }
 
-/// Adds `findings` to those `found` by the runs on other files, or at other places, without what they already say.
-fn add_new<'run>(found: &mut Vec<Found<'run>>, findings: Vec<(usize, LineFinding)>, place: Option<&'run str>) {
+/// Adds the `findings` of `run` to those `found` by the runs on other `files`, or at other places, without what they
+/// already say.
+fn add_new(found: &mut Vec<Found>, findings: Vec<(usize, LineFinding)>, run: &Run<'_>, files: &[Source<'_>]) {
     let known = found.len();
     for (file, finding) in findings {
-        if !found.iter().take(known).any(|one| one.file == file && one.finding == finding) {
-            found.push(Found { file, finding, place });
+        if !found.iter().take(known).any(|one| one.file == file && one.finding.is_again(&finding)) {
+            let given = files.get(run.file).filter(|_| file != run.file).map(|given| given.path);
+            found.push(Found { file, finding, elsewhere: run.elsewhere.told(given) });
         }
     }
+}
+
+/// What `tool` asks of all its files where they are first; when that is nothing, of the files at their other places,
+/// which may have other settings.
+fn doubts_at_places(tool: &dyn ToolRule, root: &Path, runs: &[Run<'_>]) -> Vec<(usize, LineFinding)> {
+    let mut places: BTreeMap<usize, Vec<&Run<'_>>> = BTreeMap::new();
+    for run in runs.iter().filter(|run| run.elsewhere.scene.is_none()) {
+        places.entry(run.file).or_default().push(run);
+    }
+    let most = places.values().map(Vec::len).max().unwrap_or_default();
+    for rank in 0..most {
+        // A file with fewer places stays at its last one.
+        let taken: Vec<&Run<'_>> =
+            places.values().filter_map(|of_file| of_file.get(rank).or(of_file.last()).copied()).collect();
+        let sources: Vec<Source<'_>> = taken.iter().map(|run| run.source).collect();
+        let mut doubts = doubts_of_files(tool, root, &sources);
+        if doubts.is_empty() {
+            continue;
+        }
+        for (file, doubt) in &mut doubts {
+            if let Some(run) = taken.get(*file) {
+                doubt.message.push_str(&run.elsewhere.told(None));
+            }
+        }
+        return doubts;
+    }
+    Vec::new()
 }
 
 /// What `tool` asks of all its `files`, each settings file read once.
@@ -372,13 +466,17 @@ declare html: {
 const EMIT_END: &str = "payload: any?): ()";
 const EMIT_END_WITH_ROW: &str = "payload: any?, row: string?): ()";
 
-/// `(file index, key, arguments)` of a file whose output is not already known.
-type Pending = (usize, String, Vec<String>);
+/// What one run says: findings, each with the index of its file, or why its output cannot be trusted.
+type Answer = Result<Vec<(usize, LineFinding)>, String>;
+
+/// `(run, key, arguments)` of a run whose output is not already known.
+type Pending<'run> = (&'run Run<'run>, String, Vec<String>);
 
 /// The definitions of `scene`: the file and the fingerprint of its content. Made again only when a
 /// `.plm` file, the logic next to the scene or the program that writes them changed; at each run when the scene joins
 /// a file that is not followed ([`add_joined`]).
-fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
+fn definitions(scene: &str, reader: &mut Reader<'_>) -> Result<SceneDefinitions, String> {
+    let made = |path, text: &[u8]| SceneDefinitions { scene: scene.to_owned(), path, fingerprint: fingerprint(text) };
     let program = find_pleamar().ok_or_else(|| {
         format!(
             "`pleamar` not found, needed for the definitions of `{scene}`: set {PLEAMAR_VARIABLE} or add it to PATH"
@@ -404,7 +502,7 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
         && let Some(path) = storage.definitions(&key)
         && let Ok(text) = std::fs::read(&path)
     {
-        return Ok((path, fingerprint(&text)));
+        return Ok(made(path, &text));
     }
     let output = Command::new(&program)
         .arg("--luau-types")
@@ -420,7 +518,7 @@ fn definitions(scene: &str, reader: &mut Reader<'_>) -> Definitions {
     let path = storage
         .remember_definitions(&key, &text)
         .ok_or_else(|| "cannot keep the definitions in the cache folder".to_owned())?;
-    Ok((path, fingerprint(text.as_bytes())))
+    Ok(made(path, text.as_bytes()))
 }
 
 /// Adds to `inputs` the files that `scene` joins and that are not listed: git may ignore them. Whether all are known: an

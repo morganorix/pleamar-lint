@@ -43,8 +43,9 @@ also = ["menu.plm"]
   not look at it. The programs of `scene-check`, `luau-types` and `shell-check` are run on a temporary copy of the
   project where these folders are installed, removed at the end. They judge a file at each
   place it takes, or at its own when other files are already there. What they find is told on the file of the project,
-  with the place when the first one does not have the fault. The definitions of `luau-types` are those of the scene at its
-  first place.
+  with the place when the first one does not have the fault. `luau-types` checks a file with the events of its scene at
+  the nearest place, or at each place when none is nearer; a scene that `pleamar` refuses at one place stops the rule,
+  and the place is told.
 - **Name and kind.** Without `kind`, the name of the table is the kind (`[rules.whitespace]`). With `kind`, the
   name is free (lower-case letters, digits and `-`, not `exception`, `baseline` or `syntax`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown

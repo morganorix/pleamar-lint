@@ -17,6 +17,8 @@ pub struct LineFinding {
     stages: Option<(String, String)>,
     /// The stage that the settings of the rule should name: the finding is about them, not about its file.
     setting: Option<String>,
+    /// What two runs of a program on the same file know the fault by, when its message is not the same at each.
+    known_by: Option<String>,
 }
 
 impl LineFinding {
@@ -32,6 +34,7 @@ impl LineFinding {
             is_allowable: false,
             stages: None,
             setting: None,
+            known_by: None,
         }
     }
 
@@ -45,6 +48,20 @@ impl LineFinding {
     #[must_use]
     pub(crate) fn with_source(self, source: String) -> Self {
         Self { source: Some(source), ..self }
+    }
+
+    /// The same finding, known by `text` and not by its message when a program checks the file again.
+    #[must_use]
+    pub(crate) fn known_by(self, text: String) -> Self {
+        Self { known_by: Some(text), ..self }
+    }
+
+    /// Whether `other`, of another run on the same file, is the same fault.
+    pub(crate) fn is_again(&self, other: &Self) -> bool {
+        match (&self.known_by, &other.known_by) {
+            (Some(one), Some(another)) => self.line == other.line && one == another,
+            _ => self == other,
+        }
     }
 
     /// What the baseline recognises it by, when it is not the text of its line.

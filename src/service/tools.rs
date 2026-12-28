@@ -11,8 +11,9 @@ use crate::model::imports::joined_files;
 use crate::model::source::Source;
 use crate::model::tool::{SettingsFile, ToolOutput, ToolRule, resolve};
 use crate::service::cache::Cache;
+use crate::service::files::private_folder;
+use crate::service::installed_copy::{InstalledCopy, InstalledProject};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -41,6 +42,16 @@ pub struct Environment<'run> {
     pub use_definitions: bool,
     /// The fingerprints of the texts this run read.
     pub fingerprints: &'run Fingerprints<'run>,
+    /// The folders that take another place once installed: the programs are then run on a copy where they have it.
+    pub installed: &'run InstalledProject,
+}
+
+impl<'run> Environment<'run> {
+    /// The copy of the project as it is once installed, if some folders take another place, and what a run in it needs.
+    fn installed_copy(&self) -> Result<Option<(&'run InstalledCopy, Self)>, String> {
+        let copy = self.installed.copy(self.root, self.project)?;
+        Ok(copy.map(|copy| (copy, Self { root: &copy.root, project: &copy.project, ..*self })))
+    }
 }
 
 /// The Luau definitions of a scene: their file and the fingerprint of its content, or why there are none.
@@ -65,7 +76,15 @@ pub struct Judged {
 ///
 /// When the program that writes them is missing or fails, or when they cannot be kept.
 pub fn prepare(scene: &str, environment: &Environment<'_>) -> Definitions {
-    definitions(scene, &mut Reader { environment: *environment, texts: BTreeMap::new() })
+    let read_in = |environment, scene| definitions(scene, &mut Reader { environment, texts: BTreeMap::new() });
+    match environment.installed_copy()? {
+        None => read_in(*environment, scene),
+        Some((copy, inside)) => {
+            // The events and the facts of a scene are the same wherever it is.
+            let place = copy.places(scene).next().unwrap_or(scene);
+            read_in(inside, place).map_err(|message| copy.told(&message))
+        }
+    }
 }
 
 /// The findings of `tool` on `files`, each with the index of its file in `files`. `prepared`:
@@ -94,25 +113,37 @@ pub fn run(
         .storage
         .fingerprint_of_program(&program)
         .map_err(|read| broken(format!("`{}`: {read}", program.display())))?;
-    let mut reader = Reader { environment: *environment, texts: BTreeMap::new() };
+    let mut above = outside_configuration(environment.root, tool.configuration_names());
+    let copy = environment.installed_copy().map_err(&error)?;
+    let inside = copy.map_or(*environment, |(_, inside)| inside);
+    if let Some((copy, _)) = copy {
+        above.extend(outside_configuration(copy.folder(), tool.configuration_names()));
+    }
+    let runs = runs_of(files, copy.map(|(copy, _)| copy));
+    let mut reader = Reader { environment: inside, texts: BTreeMap::new() };
     // The configuration the program finds above the project, kept in the key of every file.
-    let outside: Vec<String> = outside_configuration(environment.root, tool.configuration_names())
-        .into_iter()
-        .flat_map(|path| {
-            let state = std::fs::read(&path).map_or_else(|_| "absent".to_owned(), |bytes| fingerprint(&bytes));
-            [path.display().to_string(), state]
-        })
-        .collect();
+    let outside = states_of(above);
     let definitions = prepared.cloned().transpose().map_err(&error)?;
     let definitions_path = definitions.as_ref().map(|(path, _)| path.display().to_string());
     let definitions_fingerprint = definitions.as_ref().map_or("", |(_, found)| found.as_str());
 
-    let mut found: Vec<(usize, LineFinding)> = Vec::new();
+    let mut answers: Vec<(usize, ToolOutput)> = Vec::new();
     let mut pending: Vec<Pending> = Vec::new();
     // As a program gives it: without a symbolic link.
     let root = environment.root.canonicalize().unwrap_or_else(|_| environment.root.to_path_buf());
     let use_outputs = environment.use_outputs && tool.keeps_outputs();
-    for (index, source) in files.iter().enumerate().filter(|(_, source)| tool.runs_on(source.path, source.text)) {
+    // What a program said in the copy, as the project names its files.
+    let interpreted = |run: usize, output: &ToolOutput| {
+        let index = runs.get(run).map_or(0, |run| run.file);
+        let Some((copy, _)) = copy else { return tool.interpret_among(&root, index, files, output) };
+        let named =
+            ToolOutput { code: output.code, stdout: copy.told(&output.stdout), stderr: copy.told(&output.stderr) };
+        tool.interpret_among(&root, index, files, &named)
+    };
+    for (index, source) in runs.iter().map(|run| &run.source).enumerate() {
+        if !tool.runs_on(source.path, source.text) {
+            continue;
+        }
         let arguments = tool.arguments(source.path, source.text, definitions_path.as_deref());
         let mut parts = vec![
             "tool-output".to_owned(),
@@ -131,31 +162,50 @@ pub fn run(
         }
         let key = fingerprint(joined(&parts).as_bytes());
         let kept = use_outputs.then(|| environment.storage.output(&key)).flatten();
-        match kept.and_then(|output| tool.interpret_among(&root, index, files, &output).ok()) {
-            Some(findings) => add_new(&mut found, findings),
+        match kept.filter(|output| interpreted(index, output).is_ok()) {
+            Some(output) => answers.push((index, output)),
             None => pending.push((index, key, arguments)),
         }
     }
 
     // The time of a program follows the length of what it reads.
-    let length = |(index, ..): &Pending| files.get(*index).map_or(0, |source| source.text.len());
-    let outputs =
-        map_longest_first(&pending, length, |(_, _, arguments)| run_one(&program, environment.root, arguments));
-    let mut failures = Vec::new();
+    let length = |(index, ..): &Pending| runs.get(*index).map_or(0, |run| run.source.text.len());
+    let outputs = map_longest_first(&pending, length, |(_, _, arguments)| run_one(&program, inside.root, arguments));
+    let mut new_keys = BTreeMap::new();
     for ((index, key, _), output) in pending.iter().zip(outputs) {
-        let output = output.map_err(|message| broken(format!("`{name}`: {message}")))?;
-        match tool.interpret_among(&root, *index, files, &output) {
+        let mut output = output.map_err(|message| broken(format!("`{name}`: {message}")))?;
+        if let Some((copy, _)) = copy {
+            // The copy has another name at each run: what is kept names the project.
+            output.stdout = copy.at_the_root(&output.stdout);
+            output.stderr = copy.at_the_root(&output.stderr);
+        }
+        new_keys.insert(*index, key);
+        answers.push((*index, output));
+    }
+    // The first place of a file speaks before the others.
+    answers.sort_by_key(|(index, _)| (runs.get(*index).is_some_and(|run| run.is_repeated), *index));
+    let mut found: Vec<Found<'_>> = Vec::new();
+    let mut failures = Vec::new();
+    for (index, output) in answers {
+        let place = runs.get(index).filter(|run| run.is_repeated).map(|run| run.source.path);
+        match interpreted(index, &output) {
             Ok(findings) => {
-                if use_outputs {
+                if let Some(key) = new_keys.get(&index).filter(|_| use_outputs) {
                     environment.storage.remember_output(key, &output);
                 }
-                add_new(&mut found, findings);
+                add_new(&mut found, findings, place);
             }
             // The engine was found and answered: another one would not judge this scene better.
-            Err(message) => failures.push(if name == ENGINE { error(message) } else { broken(message) }),
+            Err(message) => {
+                let message = message + &place.map_or(String::new(), at_place);
+                failures.push(if name == ENGINE { error(message) } else { broken(message) });
+            }
         }
     }
-    found.extend(doubts_of_files(tool, environment.root, files));
+    let mut found: Vec<(usize, LineFinding)> = found.into_iter().map(Found::told).collect();
+    // Asked of each file once: the first run of a file has its rank among the first runs.
+    let first_runs: Vec<Source<'_>> = runs.iter().filter(|run| !run.is_repeated).map(|run| run.source).collect();
+    found.extend(doubts_of_files(tool, inside.root, &first_runs));
     if failures.len() > TOLD {
         let others = failures.split_off(TOLD).len();
         failures.push(error(format!("files that could not be judged either: {others}")));
@@ -163,12 +213,65 @@ pub fn run(
     Ok(Judged { findings: found, errors: failures })
 }
 
-/// Adds `findings` to those `found` by the runs on other files, without what they already say.
-fn add_new(found: &mut Vec<(usize, LineFinding)>, findings: Vec<(usize, LineFinding)>) {
+/// Each of the configuration files `paths`, then what it holds, for a key.
+fn states_of(paths: Vec<PathBuf>) -> Vec<String> {
+    let state_of = |path: PathBuf| {
+        let state = std::fs::read(&path).map_or_else(|_| "absent".to_owned(), |bytes| fingerprint(&bytes));
+        [path.display().to_string(), state]
+    };
+    paths.into_iter().flat_map(state_of).collect()
+}
+
+/// One file to give to a program, at one place.
+struct Run<'run> {
+    /// The index of the file among those of the rule.
+    file: usize,
+    source: Source<'run>,
+    /// Whether the file is given at another place too, before this one.
+    is_repeated: bool,
+}
+
+/// Each of `files` at its place, or at each place it takes in the `copy`.
+fn runs_of<'run>(files: &[Source<'run>], copy: Option<&'run InstalledCopy>) -> Vec<Run<'run>> {
+    let mut runs = Vec::new();
+    for (file, &source) in files.iter().enumerate() {
+        let Some(copy) = copy else {
+            runs.push(Run { file, source, is_repeated: false });
+            continue;
+        };
+        let places = copy.places(source.path).enumerate();
+        runs.extend(places.map(|(rank, path)| Run { file, source: Source { path, ..source }, is_repeated: rank > 0 }));
+    }
+    runs
+}
+
+/// Where a fault is, when the first place of its file does not have it.
+fn at_place(place: &str) -> String {
+    format!(" (once installed as `{place}`)")
+}
+
+/// A finding, with the index of its file.
+struct Found<'run> {
+    file: usize,
+    finding: LineFinding,
+    /// Where the file was given, when it was given at another place before and the finding was not there.
+    place: Option<&'run str>,
+}
+
+impl Found<'_> {
+    fn told(self) -> (usize, LineFinding) {
+        let mut finding = self.finding;
+        finding.message.push_str(&self.place.map_or(String::new(), at_place));
+        (self.file, finding)
+    }
+}
+
+/// Adds `findings` to those `found` by the runs on other files, or at other places, without what they already say.
+fn add_new<'run>(found: &mut Vec<Found<'run>>, findings: Vec<(usize, LineFinding)>, place: Option<&'run str>) {
     let known = found.len();
-    for finding in findings {
-        if !found.iter().take(known).any(|one| *one == finding) {
-            found.push(finding);
+    for (file, finding) in findings {
+        if !found.iter().take(known).any(|one| one.file == file && one.finding == finding) {
+            found.push(Found { file, finding, place });
         }
     }
 }
@@ -405,13 +508,7 @@ impl Compiler {
     /// The program or the folder missing.
     pub fn find() -> Result<Self, String> {
         let program = find_tool("luau-compile").ok_or_else(|| format!("`luau-compile` not found; {FIX}"))?;
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        let folder =
-            std::env::temp_dir().join(format!("pleamar-lint-compile-{}-{}", std::process::id(), stamp.as_nanos()));
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&folder)
-            .map_err(|error| format!("`{}`: {error}", folder.display()))?;
+        let folder = private_folder("compile").map_err(|error| format!("cannot make a temporary folder: {error}"))?;
         Ok(Self { program, folder })
     }
 

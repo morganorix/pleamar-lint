@@ -10,13 +10,15 @@ All notable changes to this project are written here. The format follows
 
 - `[[project.installed]]` in `config.toml` says where a folder lives once installed (`from = "widgets"`, `to = "shell"`).
   The imports, includes, mounts, modules and images of its files are then found from that place too, by the check and by
-  `--structure`. The tools behind `scene-check`, `luau-types` and `shell-check` do not know it.
+  `--structure`. The programs behind `scene-check`, `luau-types` and `shell-check` find them too: they are run on a
+  temporary copy of the project where these folders are installed.
 
 ### Changed
 
 - A template (`size: {{W}}, {{H}}`) was told "this `}` closes nothing", often far from the cause. The message now names
   the blank, where it is, and says to leave the file out with `[project] ignore`. It is still an error: the engine refuses
-  such a file.
+  such a file. A blank elsewhere than in a value (`when {{ON}} {`, `scene {{NAME}} {`), about which nothing was said, is
+  told too.
 - `--structure`, when a file is not found, also proposes to say where it is installed.
 
 ## [0.4.0] - 2026-12-27

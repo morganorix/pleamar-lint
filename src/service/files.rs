@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fs::{self, File, FileType};
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 
 /// Folder never entered: git internals hold no project file.
@@ -307,6 +308,18 @@ pub fn is_folder(path: &Path) -> bool {
 
 fn read_error(path: &Path, error: &std::io::Error) -> Error {
     Error::Read { path: path.display().to_string(), message: error.to_string() }
+}
+
+/// A new folder of the temporary folder, that only this user can read; `name` says what it is for.
+///
+/// # Errors
+///
+/// The folder cannot be made.
+pub fn private_folder(name: &str) -> std::io::Result<PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let folder = std::env::temp_dir().join(format!("pleamar-lint-{name}-{}-{}", std::process::id(), stamp.as_nanos()));
+    fs::DirBuilder::new().mode(0o700).create(&folder)?;
+    Ok(folder)
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ use pleamar_lint::model::source::Source;
 use pleamar_lint::model::tool::ToolRule;
 use pleamar_lint::service::cache::Cache;
 use pleamar_lint::service::files::project_files;
+use pleamar_lint::service::installed_copy::InstalledProject;
 use pleamar_lint::service::tools::{Environment, declared_reads, definitions_inputs};
 use regex::Regex;
 use std::collections::BTreeSet;
@@ -187,6 +188,7 @@ fn every_file_the_tools_read_is_declared_by_the_cache() {
         use_outputs: false,
         use_definitions: false,
         fingerprints: &Fingerprints::default(),
+        installed: &InstalledProject::default(),
     };
     let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
 

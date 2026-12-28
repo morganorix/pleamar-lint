@@ -113,6 +113,30 @@ fn a_template_is_told_as_one_where_its_first_blank_is() {
     assert_eq!(project.run(&["--all"]).0, 0);
 }
 
+/// Outside a value its brackets are balanced: nothing else would be told, and the engine stops on it.
+#[test]
+fn a_blank_is_told_wherever_it_is() {
+    for text in [
+        "scene {{NAME}} {\n}\n",
+        "scene A {\n    when {{ON}} {\n    }\n}\n",
+        "scene A {\n    let W = {{W}}\n}\n",
+        "scene A {\n    Box({{W}}, 3)\n}\n",
+        "scene A {\n    {{BODY}}\n}\n",
+        "scene A {\n    on press z {{ACTION}}\n}\n",
+    ] {
+        let project = Project::new("syntax-blank", &[(CONFIG, SPACES), ("a.plm", text)]);
+        let (code, shown) = project.run(&["--all"]);
+        assert!(code == 1 && shown.matches("syntax").count() == 1 && shown.contains("is a blank"), "{text}{shown}");
+    }
+    let real = "scene A {\n    text \"some {{braces}}\" { }\n    // {{NAME}}\n    group { group { } }\n}\n";
+    let project = Project::new("syntax-braces", &[(CONFIG, SPACES), ("a.plm", real)]);
+    assert_eq!(project.run(&["--all"]).0, 0);
+    // A brace typed twice holds no name.
+    let doubled = "scene A {\n    group {{ x: 1 }}\n}\n";
+    let project = Project::new("syntax-doubled", &[(CONFIG, SPACES), ("a.plm", doubled)]);
+    assert!(!project.run(&["--all"]).1.contains("is a blank"));
+}
+
 #[test]
 fn a_brace_in_excess_is_not_taken_for_a_template() {
     for text in [

@@ -28,6 +28,7 @@ use crate::service::cache::{Cache, KeptResult, LastRun};
 use crate::service::cores::spare_a_core;
 use crate::service::files::{is_folder, listed_files, read_text, read_text_if_present, write_text_atomically};
 use crate::service::git::Repository;
+use crate::service::installed_copy::InstalledProject;
 use crate::service::tools::{self, Definitions, Environment};
 use crate::service::user_folders;
 use std::collections::{BTreeMap, BTreeSet};
@@ -490,6 +491,7 @@ fn check(
         report.findings.extend(found);
         together.extend(kept);
     }
+    let installed = InstalledProject::new(configuration.installed().clone());
     let comparison = Comparison {
         project,
         scope,
@@ -500,6 +502,7 @@ fn check(
             use_outputs: remembered.outputs,
             use_definitions: remembered.definitions,
             fingerprints,
+            installed: &installed,
         },
         texts: &together,
         maps: Maps::beside(|path| request.root.join(path).is_file()).with_installed(configuration.installed().clone()),

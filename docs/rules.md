@@ -45,7 +45,7 @@ follows is often its consequence: the first one (in a `.plm`, the first one that
 
 - `.plm`: a **fault**. Told: a `{`, `(` or `[` that is not closed, a `}`, `)` or `]` that closes nothing, a text without its
   closing quote, a property without a value, a character unknown to the language, a colour that has not 3, 4, 6 or 8
-  digits. The engine checks more: `pleamar --check` stays the last word. When a value is a blank such as `{{W}}`, that is
+  digits. The engine checks more: `pleamar --check` stays the last word. When a blank such as `{{W}}` is written, that is
   what is told: a template that a program fills is left out with [`[project] ignore`](config.md).
 - `.luau`: a **doubt**. The rules judged the file in part only: it has a syntax error, or it is more than the reader
   of Luau knows (about 60 blocks or chained operators inside one another, or a newer way of writing).
@@ -276,7 +276,7 @@ and a change of that file alone does not run the rule.
 
 **Limits:** nothing is kept between two runs, since the engine also reads libraries outside the project; it has a cache of
 its own. A scene that needs a file made at installation is refused where that file is missing: leave it out with
-`exclude`; so is one that writes its paths for another place, since the engine does not know
+`exclude`. One that writes its paths for another place is judged there with
 [`[[project.installed]]`](config.md). A scene on which the engine stops is told in one line, the others are judged all the same, and
 the run ends with exit code 2. The texts without a translation are not said, nor what only `--check-html` finds.
 **Options:** none.

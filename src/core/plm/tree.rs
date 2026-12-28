@@ -338,19 +338,12 @@ impl<'text> Tree<'text> {
         }
     }
 
-    /// Tells the first `{{NAME}}` given as a value in place of the braces after it that close nothing: a program
-    /// fills such a blank, and the file is no scene yet. The faults before `told` are not of the brackets.
+    /// Tells the first `{{NAME}}` in place of the faults of the brackets after it: a program fills such a blank, and
+    /// the file is no scene yet. The engine takes two `{` in a row nowhere but in a text, which is one word here. The
+    /// faults before `told` are not of the brackets.
     fn tell_the_blank(&mut self, told: usize) {
-        if !self.faults.iter().skip(told).any(|fault| fault.what == CLOSES_NOTHING) {
-            return;
-        }
-        let values = self.entries.iter().filter_map(|entry| match &entry.shape {
-            Shape::Property { value, .. } => Some(value.clone()),
-            Shape::Element { .. } => None,
-        });
-        let Some((start, blank)) = values.flatten().find_map(|at| Some((self.start_of(at), self.blank_at(at)?))) else {
-            return;
-        };
+        let mut words = 0..self.words.len();
+        let Some((start, blank)) = words.find_map(|at| Some((self.start_of(at), self.blank_at(at)?))) else { return };
         let place = self.place(start);
         let mut rank = 0;
         self.faults.retain(|fault| {
@@ -372,7 +365,7 @@ impl<'text> Tree<'text> {
         let inside = line.strip_prefix("{{")?;
         let end = inside.find("}}")?;
         let name = inside.get(..end)?;
-        let is_name = !name.trim().is_empty() && !name.contains(['{', '}', '"']);
+        let is_name = !name.trim().is_empty() && !name.contains(['{', '}', '"', ':', ';']);
         if is_name { line.get(..end + 4) } else { None }
     }
 

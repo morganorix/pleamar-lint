@@ -40,8 +40,11 @@ also = ["menu.plm"]
   `include`, `mount`, `require` and the images, and the other way too: a scene of `shell` finds `clock.plm`. Write one
   table per folder; two folders installed in the same place see each other. A `from` that holds no file, those of
   `ignore` left out, stops a check of the project with exit code 2; a check of some files only and `--structure` do
-  not look at it. The tools that the lint runs do not know this table: `scene-check`, `luau-types` and `shell-check`
-  still look from where the file is kept, so give them the installed copy or leave these files out with `exclude`.
+  not look at it. The programs of `scene-check`, `luau-types` and `shell-check` are run on a temporary copy of the
+  project where these folders are installed, removed at the end. They judge a file at each
+  place it takes, or at its own when other files are already there. What they find is told on the file of the project,
+  with the place when the first one does not have the fault. The definitions of `luau-types` are those of the scene at its
+  first place.
 - **Name and kind.** Without `kind`, the name of the table is the kind (`[rules.whitespace]`). With `kind`, the
   name is free (lower-case letters, digits and `-`, not `exception`, `baseline` or `syntax`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown

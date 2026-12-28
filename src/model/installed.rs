@@ -66,8 +66,13 @@ impl Installed {
         self.0.iter().flat_map(|one| [one.from.clone(), one.to.clone()]).collect()
     }
 
+    /// Each folder and the place it takes, from the root of the project; that place is empty for the root.
+    pub fn folders(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|one| (one.from.as_str(), one.to.as_str()))
+    }
+
     /// The places that the file `path` takes once installed.
-    pub(in crate::model) fn places<'run>(&'run self, path: &'run str) -> impl Iterator<Item = String> + 'run {
+    pub fn places<'run>(&'run self, path: &'run str) -> impl Iterator<Item = String> + 'run {
         self.0.iter().filter_map(move |one| moved(path, &one.from, &one.to))
     }
 

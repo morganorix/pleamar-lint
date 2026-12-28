@@ -200,6 +200,8 @@ impl Told<'_> {
             if self.kind == Kind::Error { LineFinding::new(line, text) } else { LineFinding::doubt(line, text) }
         };
         let Some((path, line)) = self.place else { return (index, finding(1, self.text)) };
+        // A name without a folder may have been taken for a file of the root: only the name is sure.
+        let path = if self.kind == Kind::Note { path.rsplit('/').next().unwrap_or(path) } else { path };
         match self.file_named(path, line, files) {
             Some(file) => (file, finding(line.max(1), self.text)),
             None => (index, finding(1, format!("in `{path}:{line}`: {}", self.text))),
@@ -230,6 +232,13 @@ mod tests {
     fn among(files: &[Source<'_>], code: i32, stderr: &str) -> Result<Vec<(usize, LineFinding)>, String> {
         let output = ToolOutput { code: Some(code), stdout: String::new(), stderr: stderr.to_owned() };
         SceneCheck.interpret_among(Path::new("/home/a"), 0, files, &output)
+    }
+
+    #[test]
+    fn a_note_is_known_by_the_name_of_its_file_alone() {
+        let said = "note · other/p.plm:4: heavy\n";
+        let found = among(&[SCENE, PART], 0, said).unwrap();
+        assert_eq!(found, [(1, LineFinding::doubt(4, "heavy"))]);
     }
 
     #[test]

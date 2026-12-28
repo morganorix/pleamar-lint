@@ -578,6 +578,170 @@ fn real_tools_know_the_row_of_an_event_and_the_functions_of_the_documents() {
     assert_eq!(lines, ["8", "9", "10", "11", "12"], "{shown}");
 }
 
+const INSTALLED: &str = "[[project.installed]]\nfrom = \"widgets\"\nto = \"shell\"\n\n";
+
+/// A program run on the installed copy: what it says is told on the file of the project and kept, and nothing is left.
+#[test]
+fn a_tool_reads_the_installed_copy_and_its_output_is_kept() {
+    let rule = "[rules.shell-check]\nfiles = [\"widgets/*.sh\"]\n";
+    let project = Project::new("installed", &format!("{INSTALLED}{rule}"));
+    // Finds a fault only when the script is beside what is in `shell`.
+    project.script(
+        "tools/shellcheck",
+        "#!/bin/sh\nfor argument; do last=$argument; done\necho \"$last\" >> \"$FAKE_LOG\"\n\
+         grep -q STOP \"$last\" && { echo \"stopped\" >&2; exit 4; }\n\
+         [ -f \"$(dirname \"$last\")/lib/common.sh\" ] || exit 0\n\
+         echo \"$last:1:1: warning: found from $PWD/shell [SC1000]\"\nexit 1\n",
+    );
+    project.write("widgets/a.sh", "echo a\n");
+    project.write("shell/lib/common.sh", "A=1\n");
+    let temporary = project.0.join("temporary");
+    fs::create_dir(&temporary).unwrap();
+    let run = |arguments: &[&str]| project.run_with(&[("TMPDIR", &temporary)], arguments);
+    let first = run(&["--all"]);
+    assert!(first.0 == 1 && first.1.contains("widgets/a.sh:1: shell-check: SC1000 found from"), "{}", first.1);
+    assert!(!first.1.contains("temporary"), "{}", first.1);
+    assert_eq!((run(&["--all"]), project.tool_runs()), (first, 1), "the output is not kept");
+    project.write("widgets/a.sh", "echo b\n");
+    let (code, shown) = run(&["--all"]);
+    assert!(code == 1 && shown.contains("widgets/a.sh:1: shell-check"), "{shown}");
+    project.write("widgets/a.sh", "STOP\n");
+    assert_eq!(run(&["--all"]).0, 2);
+    assert_eq!(fs::read_dir(&temporary).unwrap().count(), 0, "a copy is left");
+    assert!(!project.0.join("shell/a.sh").exists());
+    assert_eq!(fs::read_to_string(project.0.join("tool.log")).unwrap().lines().last(), Some("./shell/a.sh"));
+}
+
+/// A file installed at several places is judged at each: a fault that the first does not have says where, once.
+#[test]
+fn a_file_is_judged_at_every_place_it_takes() {
+    let table = |from: &str| {
+        let folder = |to: &str| format!("[[project.installed]]\nfrom = \"{from}\"\nto = \"{to}\"\n\n");
+        let folders = ["one", "two", "three"].map(folder).concat();
+        format!("{folders}[rules.shell-check]\nfiles = [\"{from}/*.sh\"]\n")
+    };
+    let project = Project::new("two-places", &table("widgets"));
+    project.script(
+        "tools/shellcheck",
+        "#!/bin/sh\nfor argument; do last=$argument; done\necho \"$last\" >> \"$FAKE_LOG\"\n\
+         echo \"$last:1:1: warning: everywhere [SC1000]\"\n\
+         [ -f \"$(dirname \"$last\")/bad\" ] && echo \"$last:1:1: warning: only here [SC2000]\"\nexit 1\n",
+    );
+    project.write("widgets/a.sh", "echo a\n");
+    project.write("two/bad", "");
+    project.write("three/bad", "");
+    let (_, shown) = project.run(&["--all"]);
+    assert_eq!((shown.matches("SC1000").count(), shown.matches("SC2000").count()), (1, 1), "{shown}");
+    let line = shown.lines().find(|line| line.contains("SC2000")).unwrap();
+    assert!(line.starts_with("widgets/a.sh:1:") && line.ends_with("(once installed as `two/a.sh`)"), "{shown}");
+    assert_eq!((project.run(&["--all"]).1, project.tool_runs()), (shown.clone(), 3), "the output is not kept");
+    // The same places taken from another folder: what was kept names the new one.
+    fs::rename(project.0.join("widgets"), project.0.join("gadgets")).unwrap();
+    project.write(".pleamar-lint/config.toml", &table("gadgets"));
+    assert_eq!(project.run(&["--all"]).1, shown.replace("widgets", "gadgets"));
+}
+
+/// Stopped while a program runs, by a signal that nothing can catch: the copy goes all the same.
+#[test]
+fn a_run_that_is_killed_leaves_no_copy() {
+    let project = Project::new("killed", &format!("{INSTALLED}[rules.shell-check]\nfiles = [\"widgets/*.sh\"]\n"));
+    project.script("tools/shellcheck", "#!/bin/sh\n: > \"$FAKE_LOG\"\nexec sleep 3\n");
+    project.write("widgets/a.sh", "echo a\n");
+    let temporary = project.0.join("temporary");
+    fs::create_dir(&temporary).unwrap();
+    let copies = || fs::read_dir(&temporary).unwrap().count();
+    let wait_for = |is_done: &dyn Fn() -> bool| {
+        (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            is_done()
+        })
+    };
+    let mut lint = std::process::Command::new(env!("CARGO_BIN_EXE_pleamar-lint"))
+        .arg("--all")
+        .arg(&project.0)
+        .env("PLEAMAR_LINT_VENDOR", project.0.join("tools"))
+        .env("FAKE_LOG", project.0.join("tool.log"))
+        .env("TMPDIR", &temporary)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let is_started = wait_for(&|| project.0.join("tool.log").exists());
+    let before = copies();
+    lint.kill().unwrap();
+    lint.wait().unwrap();
+    assert!(is_started && before == 1, "{is_started} {before}");
+    assert!(wait_for(&|| copies() == 0), "a copy is left");
+}
+
+/// With the real tools: a scene, the definitions of its events and a script find what they name from the place where they
+/// are installed, and their faults are told where they are kept. A settings file above the project still counts.
+#[test]
+#[ignore = "needs the real tools: vendor/install.sh, and pleamar (PLEAMAR)"]
+fn real_tools_judge_the_installed_place() {
+    let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/linux-x86_64");
+    let pleamar = std::env::var_os("PLEAMAR").map(PathBuf::from).unwrap();
+    let rules = "[rules.scene-check]\nfiles = [\"**/*.plm\", \"**/*.luau\"]\n[rules.shell-check]\nfiles = [\"widgets/*.sh\"]\n\
+        [rules.luau-types]\nfiles = [\"widgets/*.luau\"]\n[rules.luau-types.options]\nscene = \"widgets/w.plm\"\n";
+    let (project, outer) = Project::nested("real-installed", &format!("{INSTALLED}{rules}"));
+    fs::create_dir(outer.join("common")).unwrap();
+    fs::write(outer.join("common/out.plm"), "library Out {\n    component Far() {\n        group { }\n    }\n}\n")
+        .unwrap();
+    fs::write(outer.join(".luaurc"), "{ \"languageMode\": \"strict\" }\n").unwrap();
+    project.write("menu.plm", "scene Menu {\n    surface { size: 300, 60; anchor: top }\n}\n");
+    project.write("shell/lib/kit.plm", "library Kit {\n    component Dot() {\n        group { }\n    }\n}\n");
+    project.write("shell/lib/common.sh", "#!/bin/sh\nCOMMON=1\n");
+    let scene = "import \"lib/kit.plm\"\nimport \"../../common/out.plm\"\nscene W {\n    surface { size: 300, 60; anchor: top }\n    event go\n    Dot()\n    Far()\n}\n";
+    project.write("widgets/w.plm", scene);
+    // Only strict mode sees that `f` adds a number to a string.
+    let logic = "emit(\"go\")\nemit(\"gone\")\nlocal function f(a)\n    return a + 1\nend\nf(\"x\")\n";
+    project.write("widgets/m.luau", logic);
+    project.write("widgets/s.sh", "#!/bin/sh\n. ./lib/common.sh\necho \"$COMMON\" \"$unknown\"\n");
+    let run = || project.run_with(&[("PLEAMAR_LINT_VENDOR", &vendor), ("PLEAMAR", &pleamar)], &["--all", "--each"]);
+    let (code, shown) = run();
+    assert_eq!(code, 1, "{shown}");
+    let faults: Vec<&str> =
+        shown.lines().filter(|line| line.starts_with("widgets/") || line.starts_with("shell/")).collect();
+    assert_eq!(faults.len(), 4, "{shown}");
+    assert!(shown.contains("widgets/m.luau:2: luau-types: TypeError:"), "{shown}");
+    assert!(shown.contains("widgets/m.luau:3: luau-types: TypeError: Consider placing"), "{shown}");
+    assert!(shown.contains("widgets/m.luau:6: luau-types: TypeError:"), "{shown}");
+    assert!(shown.contains("widgets/s.sh:3: shell-check: SC2154"), "{shown}");
+    project.write("widgets/w.plm", &scene.replace("Dot()", "Dat()"));
+    let (_, shown) = run();
+    assert!(shown.contains("widgets/w.plm:6: scene-check: I don't know what 'Dat' is"), "{shown}");
+    // A file named by its own place, though it is judged at the one it takes.
+    project.write("widgets/w.plm", scene);
+    project.write("widgets/own.plm", "library Own {\n    component Bad() {\n        nothing { }\n    }\n}\n");
+    let menu = "import \"widgets/own.plm\"\nscene Menu {\n    surface { size: 300, 60; anchor: top }\n    Bad()\n}\n";
+    project.write("menu.plm", menu);
+    let (_, shown) = run();
+    assert!(shown.contains("widgets/own.plm:3: scene-check:"), "{shown}");
+    fs::remove_file(project.0.join("widgets/own.plm")).unwrap();
+    project.write("menu.plm", "scene Menu {\n    surface { size: 300, 60; anchor: top }\n}\n");
+    // A scene that git ignores, and a link to a scene: each finds what is installed beside its place in the copy.
+    let part = "import \"lib/kit.plm\"\nlibrary Part {\n    component Two() {\n        Dot()\n    }\n}\n";
+    project.write("widgets/part.plm", part);
+    project.write(".gitignore", "made/\n");
+    let made = "import \"../shell/part.plm\"\nlibrary Made {\n    component Three() {\n        Two()\n    }\n}\n";
+    project.write("made/deep.plm", made);
+    let menu = "import \"made/deep.plm\"\nscene Menu {\n    surface { size: 300, 60; anchor: top }\n    Three()\n}\n";
+    project.write("menu.plm", menu);
+    std::os::unix::fs::symlink("widgets/w.plm", project.0.join("linked.plm")).unwrap();
+    let (_, shown) = run();
+    assert!(!shown.contains("scene-check"), "{shown}");
+    fs::remove_file(project.0.join("linked.plm")).unwrap();
+    fs::remove_file(project.0.join("widgets/part.plm")).unwrap();
+    project.write("menu.plm", "scene Menu {\n    surface { size: 300, 60; anchor: top }\n}\n");
+    // Without the table, neither the library nor the definitions of the scene are found.
+    project.write("widgets/w.plm", scene);
+    project.write(".pleamar-lint/config.toml", rules);
+    let (_, shown) = run();
+    for missing in ["scene-check: cannot find 'lib/kit.plm'", "rule `luau-types`"] {
+        assert!(shown.contains(missing), "{missing}: {shown}");
+    }
+}
+
 /// A copy of `vendor/install.sh` in its own folder, run against a local mirror.
 fn install(folder: &Path, mirror: &Path) -> (Option<i32>, String) {
     let script = folder.join("install.sh");

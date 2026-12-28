@@ -1,6 +1,6 @@
 //! What both steps need to know of the project: folders, who sees what and who has to import it.
 
-use crate::core::path::{folder_of, parent_folder, path_from};
+use crate::core::path::{folder_of, parent_folder};
 use crate::model::files::Files;
 use crate::model::structure::Construction;
 use crate::model::values::{Judgement, Value};
@@ -155,7 +155,7 @@ impl Placement<'_> {
         needing.remove(target);
         // A file that already sees it has nothing to add.
         needing.retain(|file| !self.sees(file, target));
-        needing.into_iter().map(|file| (file.to_owned(), path_from(file, target))).collect()
+        needing.into_iter().map(|file| (file.to_owned(), self.map.installed.path_from(file, target))).collect()
     }
 
     /// The files of `touched` that a scene of `open`, which is to check, reaches too.

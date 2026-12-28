@@ -257,7 +257,7 @@ impl ReadingRule for UnusedName {
             .collect();
         let declared = Declared::read(&scenes);
         let cited = declared.cited(&scenes);
-        let names = SceneNames::read(&reads);
+        let names = SceneNames::read(&reads, maps.installed());
         let logic = logic(&reads);
         let codes = || logic.iter().map(|(_, file)| file.code());
         let words: String = codes().map(LuauCode::cited_text).collect();

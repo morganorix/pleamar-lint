@@ -360,7 +360,7 @@ pub fn step_lines(step: &Instruction) -> Vec<String> {
 }
 
 /// What to do when a file that is not read may change an answer.
-const GIVE_FILES: &str = "give the files that are not found, or read what generates the generated ones";
+const GIVE_FILES: &str = "give the files that are not found, or say where they are installed (`[[project.installed]]`), or read what generates the generated ones";
 
 /// The line that says what to do before a stage which is `to check` can be judged.
 fn to_check_line(is_skewed: bool) -> String {

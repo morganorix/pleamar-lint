@@ -6,12 +6,13 @@ use crate::core::fingerprint::{fingerprint, joined};
 use crate::core::parallel::map_all;
 use crate::core::path::extension;
 use crate::model::baseline::{self, Baseline};
-use crate::model::configuration::{Ignored, Written};
+use crate::model::configuration::{Ignored, ProjectTable, Written};
 use crate::model::error::Error;
 use crate::model::exception;
 use crate::model::finding::Finding;
 use crate::model::folders::folder_review;
 use crate::model::format::Format;
+use crate::model::installed::Installed;
 use crate::model::instruction::{Advice, Given, advice};
 use crate::model::maps::Maps;
 use crate::model::orders::{Layering, Order, placed, written_orders};
@@ -85,6 +86,8 @@ struct Inputs {
     /// The text of the configuration, when the file exists.
     configuration: Option<String>,
     written: Option<Written>,
+    /// The folders that take another place once installed.
+    installed: Installed,
     /// The files of the project, without the ignored ones.
     files: Vec<String>,
     /// The text of each scene among `files`.
@@ -109,8 +112,8 @@ struct Inputs {
 fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
     let text = read_text_if_present(configuration)?;
     let read = text.as_deref().map(|text| written_in(configuration, text)).transpose()?;
-    let (ignored, written) =
-        read.map_or_else(|| (Ignored::default(), None), |(ignored, written)| (ignored, Some(written)));
+    let (ProjectTable { ignored, installed }, written) =
+        read.map_or_else(|| (ProjectTable::default(), None), |(project, written)| (project, Some(written)));
     let files = listed_files(root, &ignored)?;
     let mut texts = BTreeMap::new();
     let scenes = files.iter().map(String::as_str).filter(|path| extension(path) == Some("plm"));
@@ -148,6 +151,7 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
         shown: shown(root, configuration),
         configuration: text,
         written,
+        installed,
         files,
         texts,
         ordering,
@@ -165,7 +169,7 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
 /// - the program (the fingerprint of the binary);
 /// - the form of the output, text or JSON;
 /// - the path of the configuration as told;
-/// - the text of the configuration, or that there is none: it holds `[project] ignore`;
+/// - the text of the configuration, or that there is none: it holds the `[project]` table;
 /// - each listed path, without the ignored ones and with them: what git ignores, a file added, removed
 ///   or renamed, and the manifests that make a folder a library all change these lists;
 /// - the content of each scene read, the ignored ones included;
@@ -175,11 +179,12 @@ fn gather(root: &Path, configuration: &Path) -> Result<Inputs, Error> {
 ///
 /// The dates of the files are not part of it: only what is read is.
 fn key(program: String, format: Format, inputs: &Inputs) -> String {
-    // `written`, `ordering` and `left_out` follow from the others.
+    // `written`, `installed`, `ordering` and `left_out` follow from the others.
     let Inputs {
         shown,
         configuration,
         written: _,
+        installed: _,
         files,
         texts,
         ordering: _,
@@ -244,15 +249,21 @@ fn ordering_rules(configuration: &str) -> Vec<ActiveRule> {
 }
 
 /// What `rules` ask about the written orders of the `configuration` told as `path`, after the exceptions
-/// that `texts` hold: the questions of a run that checks everything.
-fn questions(rules: &[ActiveRule], texts: &BTreeMap<&str, &str>, path: &str, configuration: &str) -> Vec<Finding> {
+/// that `texts` hold: the questions of a run that checks everything. Some folders take another place once `installed`.
+fn questions(
+    rules: &[ActiveRule],
+    texts: &BTreeMap<&str, &str>,
+    installed: &Installed,
+    path: &str,
+    configuration: &str,
+) -> Vec<Finding> {
     let written = written_orders(configuration, layer_call::NAME);
     let asked = rules.iter().flat_map(|rule| {
         let files = texts.iter().filter(|(path, _)| rule.reads(path));
         let files: Vec<Source<'_>> = files.map(|(&path, &text)| Source { path, text }).collect();
         // The calls are looked at only where an exception may allow one.
         if files.iter().any(|source| source.text.contains(exception::MARKER)) {
-            check_read_together(rule, &files, &[rule.name()], &Maps::default())
+            check_read_together(rule, &files, &[rule.name()], &Maps::default().with_installed(installed.clone()))
         } else {
             Vec::new()
         }
@@ -271,6 +282,7 @@ fn answer(inputs: Inputs, render: impl FnOnce(&Report) -> Vec<String>) -> Vec<St
         shown,
         configuration,
         written,
+        installed,
         files,
         texts,
         ordering,
@@ -289,7 +301,7 @@ fn answer(inputs: Inputs, render: impl FnOnce(&Report) -> Vec<String>) -> Vec<St
     let orders = layering.orders.clone();
     let every: BTreeMap<&str, &str> =
         texts.iter().copied().chain(luau_texts.iter().map(|(path, text)| (path.as_str(), text.as_str()))).collect();
-    let asked = questions(&ordering, &every, &shown, configuration.as_deref().unwrap_or_default());
+    let asked = questions(&ordering, &every, &installed, &shown, configuration.as_deref().unwrap_or_default());
     let mut review_start = Review { path: shown, ignored: left_out.len(), layering, ..Review::default() };
     let notes = unread.iter().map(|path| format!("`{path}` cannot be read: the answers do not take it into account"));
     review_start.notes.extend(notes);
@@ -306,7 +318,7 @@ fn answer(inputs: Inputs, render: impl FnOnce(&Report) -> Vec<String>) -> Vec<St
         every.sort_by_key(|read| read.source().path);
         wanted.push((every, libraries_of(&all_files)));
     }
-    let mut built = map_all(&wanted, |(reads, libraries)| construction(reads, libraries)).into_iter();
+    let mut built = map_all(&wanted, |(reads, libraries)| construction(reads, libraries, &installed)).into_iter();
     let mut map = built.next().unwrap_or_default();
     if let Some(full) = built.next() {
         leave_out(&mut review_start, &mut map, &full, &left_out);

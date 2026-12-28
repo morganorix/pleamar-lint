@@ -55,7 +55,10 @@ Steps and details: `docs/rename.md`.
 - `--same-names BASE[..AFTER]`: prove that only names changed.
 - `--same-logic BASE[..AFTER]`: prove that the Luau compiles to the same instructions.
 - `--same-code BASE[..AFTER]`: prove that only comments changed.
-- `[project] ignore = [".notes"]` in `config.toml`: never read by the check, `--rename` or the proofs.
+- `[project] ignore = [".notes"]` in `config.toml`: never read by the check, `--rename` or the proofs. For a template too
+  (`size: {{W}}`).
+- `[[project.installed]]` with `from = "widgets"` and `to = "shell"`: these files write their paths for the place they are
+  copied to at installation.
 
 ## Scope
 

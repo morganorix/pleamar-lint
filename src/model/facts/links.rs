@@ -1,6 +1,7 @@
 //! How the files of a rule are joined: which one a path written in another means.
 
 use crate::core::path::parent_folder;
+use crate::model::installed::Installed;
 use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::model) struct Links<'files> {
     pub(in crate::model) files: Vec<Source<'files>>,
     numbers: BTreeMap<&'files str, usize>,
+    installed: Installed,
 }
 
 /// How a path names what the engine carries, which is no file of the project.
@@ -44,9 +46,10 @@ fn joined(from: &str, path: &str) -> Option<String> {
 }
 
 impl<'files> Links<'files> {
-    pub(in crate::model) fn new(files: &[Source<'files>]) -> Self {
+    /// Those of `files`, some of which take another place once `installed`.
+    pub(in crate::model) fn new(files: &[Source<'files>], installed: &Installed) -> Self {
         let numbers = files.iter().enumerate().map(|(number, source)| (source.path, number)).collect();
-        Self { files: files.to_vec(), numbers }
+        Self { files: files.to_vec(), numbers, installed: installed.clone() }
     }
 
     /// `start` and the files reached from it by the paths that `paths` gives for each file, the
@@ -91,9 +94,10 @@ impl<'files> Links<'files> {
         self.walk(start, paths).into_iter().collect()
     }
 
-    /// The number of the file `path`.
+    /// The number of the file `path`, or else of the one that is there once installed.
     pub(in crate::model) fn number(&self, path: &str) -> Option<usize> {
-        self.numbers.get(path).copied()
+        let kept = |path: &str| self.numbers.get(path).copied();
+        kept(path).or_else(|| self.installed.others(path).iter().find_map(|other| kept(other)))
     }
 
     /// How to name the file that `path`, written in the file `from`, means when it is not given to
@@ -103,10 +107,18 @@ impl<'files> Links<'files> {
         if path.starts_with("lib:") { written() } else { self.path_from(from, path).unwrap_or_else(written) }
     }
 
-    /// The path from the root of the project that `path`, written in the file `from`, means;
-    /// nothing when it leaves the project.
+    /// The path from the root of the project that `path`, written in the file `from`, means, from the place that
+    /// file takes once installed when it takes one; nothing when it leaves the project.
     pub(in crate::model) fn path_from(&self, from: usize, path: &str) -> Option<String> {
-        joined(self.files.get(from)?.path, path)
+        self.paths_from(from, path).pop()
+    }
+
+    /// Each path from the root of the project that `path`, written in the file `from`, may mean: from where that
+    /// file is kept, then from each place it takes once installed: the last one is the one to name.
+    pub(in crate::model) fn paths_from(&self, from: usize, path: &str) -> Vec<String> {
+        let Some(from) = self.files.get(from).map(|source| source.path) else { return Vec::new() };
+        let places = self.installed.places(from).filter_map(|place| joined(&place, path));
+        joined(from, path).into_iter().chain(places).collect()
     }
 
     /// The files that `path`, written in the file `from`, means: none when they are not given to
@@ -119,7 +131,8 @@ impl<'files> Links<'files> {
             };
             return self.numbers.iter().filter(|(path, _)| is_it(path)).map(|(_, number)| *number).collect();
         }
-        let from = self.files.get(from).map_or("", |source| source.path);
-        joined(from, path).and_then(|path| self.numbers.get(path.as_str())).copied().into_iter().collect()
+        let paths = self.paths_from(from, path);
+        let exact = paths.iter().find_map(|path| self.numbers.get(path.as_str()).copied());
+        exact.or_else(|| paths.iter().find_map(|path| self.number(path))).into_iter().collect()
     }
 }

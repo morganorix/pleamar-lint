@@ -8,6 +8,10 @@ Nothing specific to a project is written in the program.
 [project]
 ignore = ["build", "**/notes"]  # optional: folders and files never read
 
+[[project.installed]]          # optional: a folder that is copied elsewhere at installation
+from = "widgets"
+to = "shell"
+
 [rules.<rule>]
 kind = "forbidden-pattern"     # optional, default: the name of the rule (rules.md)
 enabled = true                 # optional, default true
@@ -28,6 +32,16 @@ also = ["menu.plm"]
   not by `--rename`, not by the proofs. The patterns are those of `files`, relative to the project root: `notes`
   is the folder at the root, `**/notes` any folder of that name. A folder takes all it holds with it. The check
   also leaves out what git ignores (`.gitignore`); without git, only `ignore` does.
+  A template (`size: {{W}}, {{H}}`, filled by a program) is no scene yet: leave it out here.
+- **Installed.** The files of `from` are copied into `to` when the project is installed, and write their paths for
+  that place: with the table above, `import "lib/kit.plm"` in `widgets/clock.plm` finds `shell/lib/kit.plm`. Both are
+  folders from the root of the project (`.` is the root, for `to` only; no pattern, no `..`); `to` need not exist. A
+  path is first looked for from where the file is kept, then from where it is installed. It counts for `import`,
+  `include`, `mount`, `require` and the images, and the other way too: a scene of `shell` finds `clock.plm`. Write one
+  table per folder; two folders installed in the same place see each other. A `from` that holds no file, those of
+  `ignore` left out, stops a check of the project with exit code 2; a check of some files only and `--structure` do
+  not look at it. The tools that the lint runs do not know this table: `scene-check`, `luau-types` and `shell-check`
+  still look from where the file is kept, so give them the installed copy or leave these files out with `exclude`.
 - **Name and kind.** Without `kind`, the name of the table is the kind (`[rules.whitespace]`). With `kind`, the
   name is free (lower-case letters, digits and `-`, not `exception`, `baseline` or `syntax`): it is the name written in findings and in
   exceptions, so a project may declare several rules of one kind (`[rules.colors]`, `[rules.glyphs]`). An unknown

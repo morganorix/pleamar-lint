@@ -127,6 +127,19 @@ fn an_order_of_the_layers_is_seen() {
     each_change_is_seen(&project, settings, &[("\"high\", \"low\"", "\"low\", \"high\"")]);
 }
 
+#[test]
+fn the_place_of_an_installed_folder_is_seen() {
+    let settings = "[rules.file-dependency]\nfiles = [\"**/*.plm\"]\n";
+    let scene = "scene S {\n  image i = file \"img/a.png\"\n}\n";
+    let files = [(CONFIG, settings), ("widgets/s.plm", scene), ("shell/img/a.png", ""), ("other/b", "")];
+    let project = Project::new("settings-installed", &files);
+    let installed = |to: &str| format!("[[project.installed]]\nfrom = \"widgets\"\nto = \"{to}\"\n\n[rules");
+    each_change_is_seen(&project, settings, &[("[rules", &installed("shell"))]);
+    let elsewhere = settings.replace("[rules", &installed("other"));
+    project.write(CONFIG, &elsewhere);
+    each_change_is_seen(&project, &elsewhere, &[("\"other\"", "\"shell\"")]);
+}
+
 /// Writes `kept` in place of the message in each kept result: shown, it proves that no rule ran.
 fn mark(project: &Project) {
     for entry in fs::read_dir(project.0.join(".git/pleamar-lint/clean")).unwrap() {

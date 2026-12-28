@@ -1,7 +1,7 @@
 //! The third, fourth and fifth steps: what to do, in which file, data only.
 
 use super::project::{Placement, common_folder, first_free};
-use crate::core::path::{folder_of, path_from};
+use crate::core::path::folder_of;
 use crate::model::answer::Answer;
 use crate::model::drawings::Spot;
 use crate::model::folders::{default_name, is_folder_named};
@@ -303,7 +303,7 @@ impl Placement<'_> {
             format!(
                 "in {}, where the block was, write: include \"{}\"",
                 file.path,
-                path_from(&file.path, &destination)
+                self.map.installed.path_from(&file.path, &destination)
             ),
             "the new file needs no `import`: a part reads what the scene and its other parts import".to_owned(),
         ];

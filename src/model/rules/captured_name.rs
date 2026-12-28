@@ -85,7 +85,7 @@ impl ReadingRule for CapturedName {
         let scenes = read_scenes(&maps.read(files));
         let mut seen = BTreeSet::new();
         let mut findings = Vec::new();
-        let worlds = Links::new(files).worlds(&scenes);
+        let worlds = Links::new(files, maps.installed()).worlds(&scenes);
         for captures in map_all(&worlds, |world| world.captures(self.caller_first)) {
             for (read, binder) in captures {
                 if !seen.insert((read.body.file, read.line, &read.name)) {

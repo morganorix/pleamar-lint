@@ -265,9 +265,9 @@ impl<'files> Dependencies<'_, 'files> {
             let pictures = read.said().pictures.iter().map(|(path, line)| (path.as_str(), *line));
             let words = &read.scene().words;
             let absent = pictures.chain(lenses(words)).chain(documents(words)).filter_map(|(path, line)| {
-                let looked = self.links.path_from(file, path).filter(|_| is_beside(path))?;
-                let is_there = self.links.number(&looked).is_some() || self.maps.is_unread_file(&looked);
-                (!is_there).then_some((looked, line))
+                let mut looked = if is_beside(path) { self.links.paths_from(file, path) } else { Vec::new() };
+                let is_there = |path: &String| self.links.number(path).is_some() || self.maps.is_unread_file(path);
+                if looked.iter().any(is_there) { None } else { Some((looked.pop()?, line)) }
             });
             found.extend(absent.map(|(looked, line)| {
                 let message = format!(
@@ -327,7 +327,8 @@ impl ReadingRule for FileDependency {
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
         let reads = maps.cut(files);
         let mapped = maps.of(&scenes, &BTreeSet::new());
-        let dependencies = Dependencies { links: &Links::new(files), reads: &reads, map: mapped.map(), maps };
+        let dependencies =
+            Dependencies { links: &Links::new(files, maps.installed()), reads: &reads, map: mapped.map(), maps };
         let mut found = dependencies.of_logic();
         found.extend(dependencies.of_scenes());
         found.extend(dependencies.of_pictures());

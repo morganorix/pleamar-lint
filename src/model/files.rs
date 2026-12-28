@@ -36,6 +36,6 @@ impl<'files> Files<'files> {
             drawn.insert(read.source().path, shapes);
         }
         let sources: Vec<Source<'files>> = reads.iter().map(|read| read.source()).collect();
-        Self { by_path, drawn, links: Links::new(&sources), mounted: map.mounted.clone() }
+        Self { by_path, drawn, links: Links::new(&sources, &map.installed), mounted: map.mounted.clone() }
     }
 }

@@ -9,6 +9,7 @@ use crate::model::ReadFile;
 use crate::model::facts::generated::says_generated;
 use crate::model::facts::links::{Links, engine_library};
 use crate::model::facts::scenes::{Body, Join, Scenes, Target, read_scenes};
+use crate::model::installed::Installed;
 use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -263,6 +264,8 @@ pub struct Construction {
     pub calls: Vec<CallSite>,
     /// The files whose header says that a program writes them.
     pub generated: BTreeSet<String>,
+    /// The folders that take another place once installed.
+    pub installed: Installed,
 }
 
 /// The files a file reaches, by each way of joining.
@@ -318,7 +321,7 @@ fn reach_of_files(links: &Links<'_>, scenes: &Scenes) -> Vec<Reach> {
 
 impl<'files> Project<'files> {
     /// Reads the files and numbers their units, sorted by file then name.
-    fn new(sources: &'files [Source<'files>], reads: &[Arc<ReadFile<'_>>]) -> Self {
+    fn new(sources: &'files [Source<'files>], reads: &[Arc<ReadFile<'_>>], installed: &Installed) -> Self {
         let scenes = read_scenes(reads);
         let path = |file: usize| sources.get(file).map_or("", |source| source.path).to_owned();
         let mut found: Vec<(usize, String, usize, UnitKind)> = Vec::new();
@@ -344,7 +347,7 @@ impl<'files> Project<'files> {
             files.push(file);
             units.push(Unit { name, path: path(file), line, kind });
         }
-        let links = Links::new(sources);
+        let links = Links::new(sources, installed);
         let reach = reach_of_files(&links, &scenes);
         Self {
             sources,
@@ -709,11 +712,11 @@ impl<'files> Project<'files> {
 }
 
 /// The map of the project whose scene files are `reads`; `libraries` are the folders that hold a
-/// `pleamar-lib` manifest, from the root of the project.
+/// `pleamar-lib` manifest, from the root of the project; some folders take another place once `installed`.
 #[must_use]
-pub fn construction(reads: &[Arc<ReadFile<'_>>], libraries: &BTreeSet<String>) -> Construction {
+pub fn construction(reads: &[Arc<ReadFile<'_>>], libraries: &BTreeSet<String>, installed: &Installed) -> Construction {
     let sources: Vec<Source<'_>> = reads.iter().map(|read| read.source()).collect();
-    let mut project = Project::new(&sources, reads);
+    let mut project = Project::new(&sources, reads, installed);
     let roots: Vec<usize> = (0..project.units.len())
         .filter(|unit| project.units.get(*unit).is_some_and(|unit| unit.kind == UnitKind::Scene))
         .collect();
@@ -736,7 +739,17 @@ pub fn construction(reads: &[Arc<ReadFile<'_>>], libraries: &BTreeSet<String>) -
     let calls = project.calls;
     let generated = sources.iter().filter(|source| says_generated(source.text));
     let generated = generated.map(|source| source.path.to_owned()).collect();
-    Construction { units: project.units, scenes, unreached, doubts, mounted, calls, generated, is_skewed: false }
+    Construction {
+        is_skewed: false,
+        units: project.units,
+        scenes,
+        unreached,
+        doubts,
+        mounted,
+        calls,
+        generated,
+        installed: installed.clone(),
+    }
 }
 
 /// The dotted `name`, then what remains of it with one part less each time: `a.b.c`, `a.b`, `a`.

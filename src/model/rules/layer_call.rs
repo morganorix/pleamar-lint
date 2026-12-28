@@ -185,7 +185,7 @@ impl ReadingRule for LayerCall {
         let scenes: Vec<Source<'files>> =
             files.iter().copied().filter(|source| extension(source.path) == Some("plm")).collect();
         let mapped = maps.of(&scenes, &BTreeSet::new());
-        let (links, reads) = (Links::new(files), maps.cut(files));
+        let (links, reads) = (Links::new(files, maps.installed()), maps.cut(files));
         // Without a written order the Luau files say nothing here: they are not looked at.
         let requires = (!self.orders.is_empty()).then(|| require_links(&links, &reads, mapped.map()).1);
         let calls = links_with(mapped.map(), requires.into_iter().flatten(), &self.orders);

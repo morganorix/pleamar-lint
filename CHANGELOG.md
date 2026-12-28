@@ -4,6 +4,21 @@ All notable changes to this project are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-28
+
+### Added
+
+- `[[project.installed]]` in `config.toml` says where a folder lives once installed (`from = "widgets"`, `to = "shell"`).
+  The imports, includes, mounts, modules and images of its files are then found from that place too, by the check and by
+  `--structure`. The tools behind `scene-check`, `luau-types` and `shell-check` do not know it.
+
+### Changed
+
+- A template (`size: {{W}}, {{H}}`) was told "this `}` closes nothing", often far from the cause. The message now names
+  the blank, where it is, and says to leave the file out with `[project] ignore`. It is still an error: the engine refuses
+  such a file.
+- `--structure`, when a file is not found, also proposes to say where it is installed.
+
 ## [0.4.0] - 2026-12-27
 
 ### Security

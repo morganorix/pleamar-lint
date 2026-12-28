@@ -152,7 +152,7 @@ impl Rule for UnusedPermission {
 impl ReadingRule for UnusedPermission {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let reads = maps.cut(files);
-        let links = Links::new(files);
+        let links = Links::new(files, maps.installed());
         let asked = Asked { reads: &reads, scope: Scope::new(&links, &reads, maps) };
         let scenes = (0..reads.len()).filter_map(|file| Some((file, asked.scope.said(file)?)));
         let blocks = scenes.flat_map(|(file, said)| said.permissions.iter().map(move |block| (file, block)));

@@ -436,6 +436,15 @@ fn check(
             message: format!("rule `{}`: reference pattern `{pattern}` matches no file", rule.name()),
         });
     }
+    // Some files only say nothing of the others.
+    let is_whole = !matches!(request.selection, Selection::Files(_));
+    if let Some(folder) = configuration.installed().unmatched(candidates).filter(|_| is_whole) {
+        return Err(Error::Configuration {
+            path: request.configuration.display().to_string(),
+            line: None,
+            message: format!("project.installed: no file in `{folder}`"),
+        });
+    }
     let reference_paths: Vec<&str> =
         candidates.iter().map(String::as_str).filter(|path| rules.iter().any(|rule| rule.refers_to(path))).collect();
     // The references first: an unreadable one is told before an unreadable judged file.
@@ -445,7 +454,9 @@ fn check(
     let text_of = |path: &str| texts.get(path).map_or("", String::as_str);
     let sources: Vec<Source<'_>> = reference_paths.iter().map(|&path| Source { path, text: text_of(path) }).collect();
     let fingerprints = &Fingerprints::new(texts);
-    let keys = results.map(|(cache, program)| (cache, Keys::new(program, known_rules, rules, &sources, fingerprints)));
+    let keys = results.map(|(cache, program)| {
+        (cache, Keys::new(program, known_rules, configuration.installed(), rules, &sources, fingerprints))
+    });
     let context = Context { known_rules, references: &sources };
     // Texts of the files read by a rule comparing several files, checked together at the end.
     let mut together: BTreeMap<&str, &str> = BTreeMap::new();
@@ -491,7 +502,7 @@ fn check(
             fingerprints,
         },
         texts: &together,
-        maps: Maps::beside(|path| request.root.join(path).is_file()),
+        maps: Maps::beside(|path| request.root.join(path).is_file()).with_installed(configuration.installed().clone()),
         known_rules,
         results: keys.as_ref().map(|(cache, keys)| (*cache, keys)),
         every_rule,

@@ -112,7 +112,7 @@ impl Rule for UndeclaredWrite {
 impl ReadingRule for UndeclaredWrite {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let reads = maps.cut(files);
-        let scene = SceneNames::read(&reads);
+        let scene = SceneNames::read(&reads, maps.installed());
         let mut findings = Vec::new();
         let mut unread = UnreadNames::default();
         let logic = logic(&reads);

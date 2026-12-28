@@ -359,7 +359,7 @@ impl Rule for UnknownName {
 impl ReadingRule for UnknownName {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let reads = maps.cut(files);
-        let scene = SceneNames::read(&reads);
+        let scene = SceneNames::read(&reads, maps.installed());
         let models = models(&reads);
         let mut findings: Vec<(usize, LineFinding)> = Vec::new();
         for (file, read) in reads.iter().enumerate() {

@@ -77,6 +77,7 @@ The norms and good practices behind it, and what checks each one today: [docs/pr
 - Output for programs: `--format json`, or `--format github` for annotations in GitHub Actions
   ([docs/output.md](docs/output.md)).
 - Folders and files never read: `[project] ignore` in `config.toml`; what git ignores is left out too.
+- Files copied elsewhere at installation: `[[project.installed]]` says where they will live ([docs/config.md](docs/config.md)).
 - Faults already there can be noted, so that only new ones are reported ([docs/baseline.md](docs/baseline.md)).
 
 It also runs without Claude: [SKILL.md](SKILL.md) gives the commands. To work on it: `tests/verify.sh` runs every check.

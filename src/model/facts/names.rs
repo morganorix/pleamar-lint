@@ -7,6 +7,7 @@ use crate::model::facts::engine::{DOCUMENT_EVENT_PREFIX, ENGINE_EVENT_PREFIXES, 
 use crate::model::facts::links::{EngineLibrary, Links, engine_library};
 use crate::model::facts::said::HOLE;
 use crate::model::finding::LineFinding;
+use crate::model::installed::Installed;
 use crate::model::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -125,10 +126,10 @@ pub(in crate::model) struct SceneNames {
 }
 
 impl SceneNames {
-    /// What the files of a rule declare together.
-    pub(in crate::model) fn read(files: &[Arc<ReadFile<'_>>]) -> Self {
+    /// What the files of a rule declare together, some of which take another place once `installed`.
+    pub(in crate::model) fn read(files: &[Arc<ReadFile<'_>>], installed: &Installed) -> Self {
         let sources: Vec<Source<'_>> = files.iter().map(|file| file.source()).collect();
-        let links = Links::new(&sources);
+        let links = Links::new(&sources, installed);
         let mut scene = Self::default();
         let mut surnames: Vec<(usize, String)> = Vec::new();
         for (number, file) in files.iter().enumerate() {

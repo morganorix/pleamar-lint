@@ -99,6 +99,32 @@ fn a_scene_badly_written_is_a_critical_fault() {
     assert_eq!(code, 0, "{shown}");
 }
 
+/// Two `}` of `{{W}}` close the blocks around it: the last one of the file closes nothing, far from the cause.
+#[test]
+fn a_template_is_told_as_one_where_its_first_blank_is() {
+    let template = "scene Bar {\n    surface { size: {{W}}, {{ height }} }\n}\n";
+    let project = Project::new("syntax-template", &[(CONFIG, SPACES), ("a.plm", template)]);
+    let (code, shown) = project.run(&["--all"]);
+    assert_eq!((code, shown.matches("syntax").count()), (1, 1), "{shown}");
+    assert!(shown.contains("a.plm:2") && shown.contains("column 21: `{{W}}` is a blank"), "{shown}");
+    assert!(shown.contains("`ignore` in the `[project]` table") && !shown.contains("closes nothing"), "{shown}");
+
+    project.write(CONFIG, &format!("[project]\nignore = [\"a.plm\"]\n{SPACES}"));
+    assert_eq!(project.run(&["--all"]).0, 0);
+}
+
+#[test]
+fn a_brace_in_excess_is_not_taken_for_a_template() {
+    for text in [
+        "scene Bar {\n    text { value: \"{{W}}\" }\n}\n}\n",
+        "scene Bar {\n    }\n}\nscene B {\n    surface { size: {{W}}, 3 }\n}\n",
+    ] {
+        let project = Project::new("syntax-excess", &[(CONFIG, SPACES), ("a.plm", text)]);
+        let (code, shown) = project.run(&["--all"]);
+        assert!(code == 1 && shown.contains("closes nothing") && !shown.contains("is a blank"), "{shown}");
+    }
+}
+
 #[test]
 fn a_logic_badly_written_is_a_question() {
     let project = Project::new("syntax-logic", &[("bar.luau", UNENDED), (CONFIG, SPACES)]);

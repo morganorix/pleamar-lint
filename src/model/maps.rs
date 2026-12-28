@@ -4,6 +4,7 @@
 use crate::core::parallel::map_longest_first;
 use crate::model::ReadFile;
 use crate::model::files::Files;
+use crate::model::installed::Installed;
 use crate::model::source::Source;
 use crate::model::structure::{Construction, construction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,7 @@ type IsFile<'files> = Box<dyn Fn(&str) -> bool + Send + Sync + 'files>;
 #[derive(Default)]
 pub struct Maps<'files> {
     shared: Arc<Shared<'files>>,
+    installed: Installed,
     /// Each path asked about besides the files given to the rule, and whether it is a file.
     asked: Mutex<BTreeMap<String, bool>>,
 }
@@ -35,6 +37,7 @@ pub(in crate::model) struct Mapped<'files> {
     sources: Vec<Source<'files>>,
     reads: Vec<Arc<ReadFile<'files>>>,
     libraries: BTreeSet<String>,
+    installed: Installed,
     map: OnceLock<Construction>,
     files: OnceLock<Files<'files>>,
 }
@@ -48,18 +51,31 @@ impl<'files> Maps<'files> {
         Self { shared: Arc::new(shared), ..Self::default() }
     }
 
+    /// The same maps, where some folders take another place once `installed`.
+    #[must_use]
+    pub fn with_installed(self, installed: Installed) -> Self {
+        Self { installed, ..self }
+    }
+
+    /// The folders that take another place once installed.
+    pub(in crate::model) fn installed(&self) -> &Installed {
+        &self.installed
+    }
+
     /// The same maps, for one more rule: what it asks is noted apart from the others.
     #[must_use]
     pub fn for_one_rule(&self) -> Self {
-        Self { shared: Arc::clone(&self.shared), ..Self::default() }
+        Self { shared: Arc::clone(&self.shared), installed: self.installed.clone(), ..Self::default() }
     }
 
-    /// Whether `path`, that the rule was not given, is a file all the same. The answer is noted: the result of
+    /// Whether `path`, that the rule was not given, is a file all the same, there or once installed. The answer is noted: the result of
     /// the rule depends on it ([`Self::asked`]).
     pub(in crate::model) fn is_unread_file(&self, path: &str) -> bool {
-        let is_there = self.is_file(path);
-        self.asked.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_owned(), is_there);
-        is_there
+        std::iter::once(path.to_owned()).chain(self.installed.others(path)).any(|path| {
+            let is_there = self.is_file(&path);
+            self.asked.lock().unwrap_or_else(PoisonError::into_inner).insert(path, is_there);
+            is_there
+        })
     }
 
     /// Whether the run can tell which files exist besides those the rule is given.
@@ -115,6 +131,7 @@ impl<'files> Maps<'files> {
             sources: sources.to_vec(),
             reads,
             libraries: libraries.clone(),
+            installed: self.installed.clone(),
             map: OnceLock::new(),
             files: OnceLock::new(),
         });
@@ -126,7 +143,7 @@ impl<'files> Maps<'files> {
 impl<'files> Mapped<'files> {
     /// The map of the files.
     pub(in crate::model) fn map(&self) -> &Construction {
-        self.map.get_or_init(|| construction(&self.reads, &self.libraries))
+        self.map.get_or_init(|| construction(&self.reads, &self.libraries, &self.installed))
     }
 
     /// What each of the files writes.

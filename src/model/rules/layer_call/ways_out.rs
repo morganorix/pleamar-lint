@@ -3,7 +3,6 @@
 //! component names must mean the same from its new file, and the calls, counted again with the
 //! change, must say nothing new. In doubt a way is not told.
 
-use crate::core::path::path_from;
 use crate::core::plm::{Kind, Token, is_mark, name_of};
 use crate::model::ReadFile;
 use crate::model::facts::language::SCENE_WORDS;
@@ -468,7 +467,8 @@ impl<'run, 'files> WaysOut<'run, 'files> {
             && !self.files.is_circle(self.map, target, needing.iter().copied())
             && !self.has_surname(target)
             && !needing.iter().any(|path| self.is_clash(path, target));
-        let each = needing.iter().map(|path| format!("`import \"{}\"` in `{path}`", path_from(path, target)));
+        let written = |path: &str| self.map.installed.path_from(path, target);
+        let each = needing.iter().map(|path| format!("`import \"{}\"` in `{path}`", written(path)));
         is_possible.then(|| format!(", and write {}", each.collect::<Vec<_>>().join(", ")))
     }
 

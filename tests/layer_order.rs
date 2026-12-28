@@ -516,6 +516,19 @@ fn the_question_is_the_same_from_the_cache_and_follows_the_exceptions() {
     assert!(run().1.contains("config.toml:10: layer-call: exceptions between"), "{}", run().1);
 }
 
+/// The libraries that a scene imports from the place where it is installed are followed by both.
+#[test]
+fn the_question_follows_an_installed_scene() {
+    let found = allowed_calls("order-installed", 3, "");
+    let scene = std::fs::read_to_string(found.0.join("s.plm")).unwrap();
+    std::fs::remove_file(found.0.join("s.plm")).unwrap();
+    found.write("pages/s.plm", &scene);
+    let table = "[[project.installed]]\nfrom = \"pages\"\nto = \".\"\n\n";
+    found.write(CONFIG, &format!("{table}{}", excepted("")));
+    let (all, shown) = asked(&found);
+    assert_eq!((all.len(), shown.len()), (1, 1), "{all:?} {shown:?}");
+}
+
 #[test]
 fn an_exception_without_a_written_order_or_of_a_require_asks_as_it_should() {
     let found = allowed_calls("order-deduced", 3, "");

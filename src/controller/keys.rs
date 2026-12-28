@@ -2,13 +2,15 @@
 //! A part left out of a key is a stale result shown as true: `tests/cache_settings.rs` changes them one by one.
 
 use crate::core::fingerprint::{Fingerprints, fingerprint, joined};
+use crate::model::installed::Installed;
 use crate::model::rules::ActiveRule;
 use crate::model::source::Source;
 use std::collections::BTreeMap;
 
 /// The keys of the results of one run.
 pub(super) struct Keys<'run> {
-    /// Fingerprint of the program and of the names of all the rules: an exception may give each of them.
+    /// Fingerprint of the program, of the names of all the rules, which an exception may give, and of the folders
+    /// that take another place once installed.
     common: String,
     /// Fingerprint of each rule: its settings, and what it declares reading besides its files.
     rules: BTreeMap<&'static str, String>,
@@ -20,15 +22,19 @@ pub(super) struct Keys<'run> {
 
 impl<'run> Keys<'run> {
     /// Those of a run of `rules` by the program whose fingerprint is `program`, in a project where `known_rules`
-    /// are configured.
+    /// are configured and where some folders take another place once `installed`.
     pub(super) fn new(
         program: &str,
         known_rules: &[&str],
+        installed: &Installed,
         rules: &[ActiveRule],
         references: &'run [Source<'run>],
         fingerprints: &'run Fingerprints<'run>,
     ) -> Self {
-        let common: Vec<String> = std::iter::once(&program).chain(known_rules).map(|&part| part.to_owned()).collect();
+        let mut common: Vec<String> =
+            std::iter::once(&program).chain(known_rules).map(|&part| part.to_owned()).collect();
+        common.push("installed".to_owned());
+        common.extend(installed.settings());
         Self {
             common: fingerprint(joined(&common).as_bytes()),
             rules: rules.iter().map(|rule| (rule.name(), fingerprint_of(rule))).collect(),

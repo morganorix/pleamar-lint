@@ -215,7 +215,7 @@ impl Rule for MissingPermission {
 impl ReadingRule for MissingPermission {
     fn check_read_files<'files>(&self, files: &[Source<'files>], maps: &Maps<'files>) -> Vec<(usize, LineFinding)> {
         let reads = maps.cut(files);
-        let links = Links::new(files);
+        let links = Links::new(files, maps.installed());
         let logic = logic(&reads);
         let project = Project::new(logic.iter().map(|(_, file)| (file.code(), file.script())).collect());
         let number = |rank: usize| logic.get(rank).map(|(file, _)| *file);

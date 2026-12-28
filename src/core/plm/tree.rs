@@ -12,6 +12,9 @@ use std::ops::Range;
 /// The most faults kept for a file: one that is no scene must not pile them up.
 const MOST_FAULTS: usize = 100;
 
+/// What is wrong with a `}` that has no `{`.
+const CLOSES_NOTHING: &str = "this `}` closes nothing: remove it, or write the `{` that is missing above";
+
 /// What an entry is; the ranges are positions in [`Tree::words`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shape {
@@ -98,6 +101,7 @@ impl<'text> Tree<'text> {
         let told = tree.faults.len();
         tree.keep(lexed.words, lexed.spans);
         tree.parse();
+        tree.tell_the_blank(told);
         // A text left open swallows the brackets after it: those that then miss their other half prove nothing.
         if !lexed.unclosed.is_empty() {
             tree.faults.truncate(told);
@@ -302,10 +306,7 @@ impl<'text> Tree<'text> {
                     }
                     at = self.take_tail(closed, at + 1);
                 } else {
-                    self.fault(
-                        self.start_of(at),
-                        "this `}` closes nothing: remove it, or write the `{` that is missing above",
-                    );
+                    self.fault(self.start_of(at), CLOSES_NOTHING);
                     at += 1;
                 }
             } else if self.ends_statement(at) {
@@ -335,6 +336,44 @@ impl<'text> Tree<'text> {
         if let Some(at) = open.last().and_then(|&left| self.unclosed_block(left)) {
             self.fault(self.start_of(at), "this block is not closed: write the `}` that is missing after it");
         }
+    }
+
+    /// Tells the first `{{NAME}}` given as a value in place of the braces after it that close nothing: a program
+    /// fills such a blank, and the file is no scene yet. The faults before `told` are not of the brackets.
+    fn tell_the_blank(&mut self, told: usize) {
+        if !self.faults.iter().skip(told).any(|fault| fault.what == CLOSES_NOTHING) {
+            return;
+        }
+        let values = self.entries.iter().filter_map(|entry| match &entry.shape {
+            Shape::Property { value, .. } => Some(value.clone()),
+            Shape::Element { .. } => None,
+        });
+        let Some((start, blank)) = values.flatten().find_map(|at| Some((self.start_of(at), self.blank_at(at)?))) else {
+            return;
+        };
+        let place = self.place(start);
+        let mut rank = 0;
+        self.faults.retain(|fault| {
+            rank += 1;
+            rank <= told || (fault.line, fault.column) < place
+        });
+        self.fault(
+            start,
+            format!(
+                "`{blank}` is a blank that a program fills: when this file is a template, leave it out with `ignore` in the `[project]` table of the configuration"
+            ),
+        );
+    }
+
+    /// The `{{NAME}}` that starts at the word `at`, as written.
+    fn blank_at(&self, at: usize) -> Option<&'text str> {
+        let start = self.spans.get(at).filter(|_| self.is(at, "{") && self.is(at + 1, "{"))?.start;
+        let line = self.text.get(start..)?.lines().next()?;
+        let inside = line.strip_prefix("{{")?;
+        let end = inside.find("}}")?;
+        let name = inside.get(..end)?;
+        let is_name = !name.trim().is_empty() && !name.contains(['{', '}', '"']);
+        if is_name { line.get(..end + 4) } else { None }
     }
 
     /// A `mount … of { … }` takes what comes after its block on the same line: gives the position after it.
